@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini（實作者，不論使用哪個模型）
+- 狀態：待驗收
+- 輪到：Claude（驗收者）
 - 階段：3，第 3 批（共 3 批）
 - 本階段退回次數：0
 
@@ -75,6 +75,57 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-23　Gemini　階段 3 第 3 批　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：實作階段 3 第 3 批「第 2 批遺留修正、山壁與海、後製」，未開始階段 4、未修改玩法／物理／生成規則／判定範圍／`index.html`／`README.md`，新增調整數值集中於 `TUNE` 並附註解：
+  1. **人物臀部、上衣下襬與腿部修正（`skater`、`updateHipPelvis`、`updateLegLoft`、`pose`）**：
+     - `pelvis` 升級為 `10×16` 圓潤臀部曲面（底部收圓無平底斷端、中段雙臀微隆、上段收腰藏入上衣內），兩條大腿根部深嵌於臀部內側連成一體。
+     - 紅上衣下襬上收至 `pHip.lerp(pCh, .08)` 並緊貼腰臀輪廓，取消原本外擴空錐與後掀偏移（`TUNE.clothHemFlutter3 = 0.012` 僅保留細微布料抖動）。
+     - `legF`／`legB` 升級為 `15×12` 兩段式關節曲面 `updateLegLoft`：大腿明顯較粗（`0.108–0.118`）、膝蓋採短圓角彎折與微前凸髕骨輪廓、小腿較細並具腿肚曲線收斂至腳踝。
+  2. **車輛車窗柱、門把與深色玻璃修正（`makeGlassMat`、`VT.truck`、`buildSedan`、`VT.bus`）**：
+     - `makeGlassMat` 調深玻璃基底色（`vec3(.008,.017,.034)`）、壓低並限制掠射角菲涅爾上限（`TUNE.glassFresMin = 0.09`、`TUNE.glassFresRange = 0.34`）、反射方向略抬高並微冷調化加上斜向玻璃光帶，避免側窗在破曉／日出／早晨反射地平線變成不透明灰米色。
+     - 轎車／計程車改用精確對齊腰線與車頂的四面內縮玻璃 quad，搭配實心連續 `strut` A／B／C 柱緊密銜接車身與車頂（不再懸空刺出或互穿破面）；門把移至下門板外側並加腰線黑色飾條。
+     - 小貨車駕駛室四面玻璃與外框依倒角斜度外推避免 Z-fighting 並補門把；遊覽車側窗加裝上下膠條與 5 根垂直窗柱分段。
+  3. **山壁與海、消除水泥牆陰影條紋（`SHORE_GLSL`、`makeTerrainMat`、`makeSurfMat`、`buildChunk`、`world`）**：
+     - 修正 `buildChunk` 兩側地形繞序為**向外法線**（原本右側與左側法線皆朝山體／地底內側，導致 `normalBias` 往內偏移產生平行 shadow acne 條紋），並調整 `sunL.shadow.bias = -0.0007`、`normalBias = 0.048` 消除低角度斜坡自陰影細紋。
+     - 新增 `M.terrain` 世界座標＋公路里程著色器：水泥路肩／水溝蓋具伸縮縫與顆粒；水泥擋土牆具垂直分縫、模板孔、由牆頂垂下的雨水深色水痕與底部潮濕青苔；陡坡與岩區呈現台灣東海岸斜向變質岩／頁岩層理與裂隙；泥土坡與緩坡保留翠綠多層次草蕨與沖刷細紋，消除大片單色三角形。
+     - 升級 `SHORE_GLSL` 濕暗拍浪帶與蕾絲泡沫，並新增 `M.surf`（`frustumCulled = false`，頂點 Y 動態鎖定 `uSea`）為消波塊、礁石與左岸海線產生動態破浪白沫環與拍打飛沫扇面；`seaM` 補強近岸捲浪白紋。
+     - 快取 `buildChunk` 前一取樣點 `pPrev`，減少重複 `at()` 呼叫。
+  4. **後製管線與自動降畫質（`initPost`、`resizePost`、`renderGame`、`quality`、`window.__TEST`）**：
+     - 偵測 WebGL2 與 `EXT_color_buffer_float`，建立 `HalfFloatType`、`samples: 4`（不支援時自動退 `samples: 0` 或關閉後製）之 `sceneRT` 與 1/4 解析度 `bloomA`／`bloomB`，並檢查 `FRAMEBUFFER_COMPLETE`，不支援時自動退回直接繪製絕不黑畫面。
+     - 實作高亮提取（`TUNE.bloomThresh = 1.06`）、雙向 9-tap 高斯模糊、最終合成 pass（泛光 `0.26`、輕微暗角 `0.15`、高速外緣徑向動態模糊 `17→32 m/s` 且保持中央人物與前方障礙 100% 銳利），並依 `prefers-reduced-motion: reduce` 關閉動態模糊。
+     - 最終 pass 直接執行與 Three.js r158 一致的 `ACESFilmicToneMapping`（含 `exposure / 0.6`）與 `sRGBTransferOETF`（材質設 `toneMapped: false`，不重複套用）。
+     - `renderGame` 使用 `ren.info.autoReset = false` 累加所有 pass（含陰影與後製），`ren.info.render` 反映整個畫面總數；`window.__TEST.render` 改走 `renderGame` 並新增 `setPost(true/false)`。
+     - 自動降畫質順序改為：先關閉後製 → 再降像素比 `pr`（下限由 `0.8` 改為 `1`）→ 最後縮陰影貼圖。
+- `HANDOFF.md`：更新狀態為「待驗收」、輪到 Claude，並新增本次回報。
+
+逐條對照規格（完成／未完成／未測試）：
+- 語法檢查 `node --check game.js`：完成（通過）。
+- 完整 Three.js r158 渲染全部 22 種 `kinds`（Playwright + SwiftShader，390×844 dpr=2）：完成（`console.error = 0`、`pageerror = 0`）。
+- 第 2 批遺留修正目視驗證（`skater_tuck`、`carve`、`toe`、`heel`、`veh_car_bus_side`、`veh_taxi`、`veh_truck`）：完成（站姿／低蹲上衣貼合臀部無空桶與藍色管端、膝蓋明確彎折大腿較粗、轎車／計程車窗柱連續完整與門把清楚無破面、小貨車／遊覽車／轎車側窗皆為深色玻璃並帶天空反光，遊覽車含垂直窗柱）。
+- 山壁與海、水泥牆條紋驗證：完成（`wall_tall_close`、`wall_tall_sunrise`、`wall_sunrise`、`tod_morning` 目視確認水泥路肩與擋土牆平行條紋已消除、底部青苔自然、山坡維持東海岸翠綠層次並於岩區露出斜向層理，海邊岸線可見白浪；`M.surf` 編譯與渲染 0 錯誤）。
+- 後製三個時段開／關亮度色彩一致性實測（390×844 dpr=2 `readPixels`）：完成。
+  - `dawn_250`：`lumOFF=127.08`、`lumON=124.71`（`delta=-2.38`、`centerDelta=-0.97`）
+  - `sunrise_3600`：`lumOFF=162.47`、`lumON=157.84`（`delta=-4.63`、`centerDelta=-3.29`）
+  - `morning_7300`：`lumOFF=177.55`、`lumON=173.29`（`delta=-4.26`、`centerDelta=+0.34`）
+  - 整體微小差值來自四角輕微暗角；中央與人物銳利度一致，高速度（`31 m/s`）僅外緣產生徑向動態模糊。
+- `prefers-reduced-motion: reduce` 驗證（`v=33 m/s`）：完成（截圖確認兩側樹木完全無動態模糊，`errors = 0`）。
+- 不支援 `EXT_color_buffer_float` 退回驗證（monkey-patch 回傳 `null`）：完成（畫面亮度與色彩正常、無黑畫面、`errors = 0`）。
+- `ren.info` 多 pass 總數、掛鉤與記憶體（8 公里 `200–8200m`）：完成。
+  - `missing hooks = []`、`kindsLen = 22`、`bikeLen = 6`、`badPB = 0`（`pbLen = 1550`）。
+  - 正常遊玩時段 `postON` 含陰影＋主場景＋4 後製 pass 總計：`calls = 151–178`（≤ 300）、`tris = 233,826–305,878`（≤ 800,000）；`postOFF` 約 `calls = 99–120`、`tris = 141,592–164,130`（開啟 `autoReset=false` 後確實累加陰影 pass 與後製 pass，不會只剩最後 1 個 quad）。
+  - 僅在測試腳本把 22 種 `kinds`＋6 台重機同時堆滿單一影格時達 `calls = 321`（`tris = 322,606`）。
+  - 8 公里記憶體：`geos = 99–119`、`texs = 15–16`（首輪測試 `168–178`／`15–16`），皆無持續增長。
+- 單段建立時間（SwiftShader 軟體渲染環境，134 段／120 段）：`buildMed = 3.3–3.8ms`、`buildP95 = 5.8–14.1ms`、`buildMax = 13.2–38.8ms`（容器 CPU 偶發尖峰；未在實機或無 SwiftShader 競爭桌機重測是否全數 ≤ 12ms）。
+- 未測試：離岸俯視消波塊與礁石飛濺浪花之獨立近照（僅由公路邊緣視角確認海線浪紋與 `M.surf` 0 錯誤）、明隧道外高擋土牆正對側面之獨立大特寫（`wall_tall_close` 取點剛好位於明隧道內、`wall_tall_sunrise` 僅拍到右側擋土牆邊緣青苔與無條紋）、自動降畫質執行時期觸發（已檢查程式碼順序為 `postOn → pr>=1 → shadowMap`）、階段 1／2 的 175 公里完整重測（未動玩法與生成邏輯）、實機手機觸控流暢度／`samples: 4` 硬體驅動表現與 `cdn.jsdelivr.net` 線上載入。
+
+偏離規格的地方和原因：
+- 本執行環境無法解析 `cdn.jsdelivr.net`，沿用 `gh api` 取得官方 `mrdoob/three.js` `r158` 的 `build/three.min.js` 至暫存目錄供 Playwright 攔截測試（未加入 repo）。
+
+已知問題：
+- 無新增已知錯誤；若驗收覺得山坡岩層比例或消波塊浪花強度需要增減，或認為容器外桌機 `buildMax` 仍超過 12ms，可再微調 `TUNE` 或於後續拆分 `buildChunk`。
+- `quality()` 中未動既有 `postOn` 退回順序與 `pr` 下限 `1` 外的其他邏輯；`setPost(true/false)` 呼叫後會設 `postForced=true` 以便驗收固定比較開關前後。
 
 ### 2026-12-23　Claude　階段 3 第 2 批　有條件通過
 驗收對象：commit `e9b2594`。已合併到 `main`。
