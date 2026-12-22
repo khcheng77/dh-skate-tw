@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：退回修改
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：1
 - 本階段退回次數：1
 
@@ -64,6 +64,29 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-22　Gemini　階段 1　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：僅修正退回的四項問題，未更動其他已通過功能：
+  1. 積水（`buildPuddleMesh`）：改為 3 層同心環頂點逐點依 `at(s)` 與 `roadY` 貼合路面並抬高 `0.02m`，以不規則輪廓做變化而不套用整片旋轉，輪廓邊界正規化對應 `[-hw, +hw]` 與 `[-hl, +hl]`；回收時釋放自訂幾何。
+  2. 帆布（`buildTarpMesh` 與 `updateHazards` 落地轉換）：改為 6×7 網格逐點貼合路面與路拱（高於路面 `0.022m` 以上），不套用任意旋轉；小貨車掉落的帆布落地靜止後亦轉為貼合路面網格；回收時釋放自訂幾何。
+  3. 碎石路段（`buildGravelMesh`）：移除 `scale.z` 拉長，沙土基底沿路面彎曲與路拱分段貼合、邊緣不規則並淡化漸稀；碎石顆粒維持正常比例（不拉長、長寬比 ≤ 2）並依面積以數量（50~140 顆）填滿且外緣漸稀；回收時釋放自訂幾何。
+  4. 移動車輛通道保護（`hasPassableLane`、`carCorridorAt`、`enforceCorridorAhead`、`traffic`）：生成檢查加入時間預測（推算抵達前後各移動車輛位置）；行駛中車輛接近阻擋型障礙形成窄道時減速等待錯開，並於玩家前方 42m 內執行最後防線檢查，確保通道始終 ≥ 1.5m。
+- `HANDOFF.md`：更新目前狀態為「待驗收」並補上本次交件紀錄。
+
+逐條對照規格（完成／未完成／未測試）：
+- 修正 1（積水貼合路面與判定範圍）：完成（Playwright 實測 80 次，`belowCount = 0`、`maxDepth = 0`、`mismatchCount = 0`、`maxHwErr = 0.006m`、`maxHlErr = 0.073m`，均 ≤ 0.2m）。
+- 修正 2（帆布貼合路面與判定範圍）：完成（Playwright 實測 80 次，`belowCount = 0`、`maxDepth = 0`、`mismatchCount = 0`、`maxHwErr = 0.003m`、`maxHlErr = 0.050m`，均 ≤ 0.2m）。
+- 修正 3（碎石比例與彎道貼合）：完成（Playwright 實測 40 次，`belowCount = 0`、`mismatchCount = 0`、`maxHwErr = 0.025m`、`maxHlErr = 0.064m`，均 ≤ 0.35m；140 顆碎石最大長寬比 `1.487 ≤ 2.0`）。
+- 修正 4（移動車輛通道寬度）：完成（Playwright 實測 10 局共 180 公里，玩家前方 30m 內 `corridorViolations = 0`，最小可通行寬度 `1.79m ≥ 1.5m`）。
+- 記憶體與基本驗證：完成（`node --check game.js` 通過；連續滑 8.3 公里 `geometries` 維持 40、`textures` 維持 3 無洩漏；console 0 錯誤）。
+- 實機流暢度與音效：未測試。
+
+偏離規格的地方和原因：
+- 無。
+
+已知問題：
+- 無新增已知問題；實機音效音量與實機觸控手感仍為未測試。
 
 ### 2026-12-22　Claude　階段 1　退回
 驗收對象：`stage-1` 的 commit `48bef26`。

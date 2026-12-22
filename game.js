@@ -287,15 +287,29 @@ function traffic(dt){
    if(r<rockProb){kind='rock';x=2.1+Math.random()*1.7;v=0}
    else if(r<.6){const t=Math.random();if(t<.36){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<.7){kind='truck';x=2.15;v=11}else if(t<.85){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
    else{const t=Math.random();kind=t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':'bus';x=-2.2;v=-11-3*d}
-   if(kind&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl))addCar(kind,s,x,v);
+   if(kind&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v))addCar(kind,s,x,v);
   }
   nextCar+=lerp(115,62,d)*(.65+Math.random()*.7)}
  for(let i=cars.length-1;i>=0;i--){const c=cars[i];
   if(c.v>0)for(const o of cars)if(o!==c&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+6)c.v=min(c.v,o.v);
-  c.s+=c.v*dt;const a=c.s-G.s;if(a<-30||a>480||c.s<2){rmCar(i);continue}
+  // 階段 1 修正 4：移動車輛接近阻擋型障礙或其他車輛形成窄道時，減速等待錯開
+  let stepS=c.v*dt;
+  if(c.v!==0){
+   const nextS=c.s+stepS;
+   const aNext=nextS-G.s;
+   if(aNext>-12&&aNext<95){
+    const minReq=TUNE.minCorridor+.35;
+    const lookS=nextS+Math.sign(c.v)*(c.hl+4.5);
+    if(carCorridorAt(c,nextS)<minReq||carCorridorAt(c,lookS)<minReq){
+     if(carCorridorAt(c,c.s)>=TUNE.minCorridor+.2)stepS=0;
+     else stepS=-Math.sign(c.v)*max(abs(c.v),10)*dt;
+    }
+   }
+  }
+  c.s+=stepS;const a=c.s-G.s;if(a<-30||a>480||c.s<2){rmCar(i);continue}
   // 同向車遇到落石會往中線靠
   let x=c.x;if(c.v>0)for(const o of cars)if(o.k==='rock')x=lerp(x,min(x,o.x-c.hw-.75),sm(24,8,abs(o.s-c.s)));
-  c.cx=x;at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
+  c.cx=x;
   // 1D：前方同向小貨車當場掉落貨物
   if(!G.auto&&!G.dead&&c.k==='truck'&&c.v>0&&!c.dropped&&G.s>TUNE.hazardStartS){
    const fallTime=0.46;
@@ -305,6 +319,14 @@ function traffic(dt){
     if(Math.random()<TUNE.truckDropChance)tryTruckDrop(c);
    }
   }
+ }
+ // 最後防線：確保玩家前方 42m 內任何區段都不會因多車交會而小於 1.5m
+ enforceCorridorAhead();
+ for(const c of cars){
+  const x=c.cx??c.x;
+  at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);
+  c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
+  c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
  }
 }
 
@@ -599,7 +621,180 @@ function getHazardMesh(kind){
  return m;
 }
 
+const Q2={};
+const GRAVEL_COL=col('#8d8476'),SAND_COL=col('#a59882'),ASPHALT_EDGE=col('#87827c');
+const TARP_BLUE=col('#2b6cb0'),TARP_ORG=col('#e67a2e');
+
+// 修正 1：積水頂點逐點依 at(s) 與 roadY 貼合路面，輪廓做不規則變化而不旋轉整片
+function buildPuddleMesh(s,x,hw,hl,sd){
+ const rrP=rng((sd|0)*7919+131);
+ const ph1=rrP()*6.28,ph2=rrP()*6.28;
+ const O=at(s,{});
+ const N=24,rings=[0,.35,.7,1];
+ const rawX=[],rawS=[];
+ let minX=1e9,maxX=-1e9,minS=1e9,maxS=-1e9;
+ for(let i=0;i<N;i++){
+  const a=i/N*2*PI;
+  const r=.86+.09*sin(a*3+ph1)+.05*cos(a*5+ph2);
+  const dx=cos(a)*r,ds=sin(a)*r;
+  rawX.push(dx);rawS.push(ds);
+  minX=min(minX,dx);maxX=max(maxX,dx);
+  minS=min(minS,ds);maxS=max(maxS,ds);
+ }
+ const midX=(minX+maxX)*.5,spanX=(maxX-minX)*.5||1;
+ const midS=(minS+maxS)*.5,spanS=(maxS-minS)*.5||1;
+ const pos=[],uv=[],idx=[];
+ // 中心點
+ {
+  const wy=roadY(O,x)+.02-O.y;
+  pos.push(cos(O.h)*x,wy,sin(O.h)*x);
+  uv.push(.5,.5);
+ }
+ // 3 層同心環貼合路面彎曲與路拱
+ for(let ri=1;ri<rings.length;ri++){
+  const rf=rings[ri];
+  for(let i=0;i<N;i++){
+   const dx=(rawX[i]-midX)/spanX*hw*rf;
+   const ds=(rawS[i]-midS)/spanS*hl*rf;
+   const p=at(s+ds,Q2),xv=x+dx;
+   const wx=p.x+cos(p.h)*xv-O.x;
+   const wz=p.z+sin(p.h)*xv-O.z;
+   const wy=roadY(p,xv)+.02-O.y;
+   pos.push(wx,wy,wz);
+   uv.push(.5+.46*rf*cos(i/N*2*PI),.5+.46*rf*sin(i/N*2*PI));
+  }
+ }
+ // 內圈扇形
+ for(let i=0;i<N;i++){
+  const ni=(i+1)%N;
+  idx.push(0,1+ni,1+i);
+ }
+ // 外圈環帶
+ for(let ri=1;ri<rings.length-1;ri++){
+  const b0=1+(ri-1)*N,b1=1+ri*N;
+  for(let i=0;i<N;i++){
+   const ni=(i+1)%N;
+   idx.push(b0+i,b0+ni,b1+ni,b0+i,b1+ni,b1+i);
+  }
+ }
+ const geo=new T.BufferGeometry();
+ geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+ geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+ geo.setIndex(idx);
+ geo.computeVertexNormals();
+ const m=new T.Mesh(geo,M.water);
+ m.position.set(O.x,O.y,O.z);
+ m.renderOrder=2;
+ return m;
+}
+
+// 修正 2：帆布逐點貼合路面與路拱，不套用任意旋轉，確保可見範圍與 hw/hl 一致
+function buildTarpMesh(s,x,hw,hl,sd){
+ const rrT=rng((sd|0)*6271+277);
+ const ph1=rrT()*6.28,ph2=rrT()*6.28;
+ const O=at(s,{});
+ const nx=6,nz=7,raw=[];
+ let maxX=0,maxS=0;
+ for(let iz=0;iz<=nz;iz++){
+  const row=[],v=iz/nz*2-1;
+  for(let ix=0;ix<=nx;ix++){
+   const u=ix/nx*2-1;
+   const dx=u*(.93+.07*sin(v*3.1+ph1));
+   const ds=v*(.93+.07*cos(u*2.7+ph2));
+   maxX=max(maxX,abs(dx));maxS=max(maxS,abs(ds));
+   row.push([dx,ds,u,v]);
+  }
+  raw.push(row);
+ }
+ const pts=[];
+ for(let iz=0;iz<=nz;iz++){
+  const row=[];
+  for(let ix=0;ix<=nx;ix++){
+   const[rdx,rds,u,v]=raw[iz][ix];
+   const dx=rdx/maxX*hw,ds=rds/maxS*hl;
+   const p=at(s+ds,Q2),xv=x+dx;
+   const wx=p.x+cos(p.h)*xv-O.x;
+   const wz=p.z+sin(p.h)*xv-O.z;
+   const fold=.022+.036*abs(sin(u*3.3+v*2.4+ph1))+.014*h2(ix,iz);
+   const wy=roadY(p,xv)+fold-O.y;
+   row.push([wx,wy,wz]);
+  }
+  pts.push(row);
+ }
+ const g=new Geo();
+ for(let iz=0;iz<nz;iz++){
+  for(let ix=0;ix<nx;ix++){
+   const k=(ix+iz)%3===0?TARP_ORG:(ix%2===0?TARP_BLUE:K.white);
+   g.quad(pts[iz][ix],pts[iz][ix+1],pts[iz+1][ix+1],pts[iz+1][ix],k,mul(k,.92));
+  }
+ }
+ const m=new T.Mesh(g.make(),M.obj);
+ m.position.set(O.x,O.y,O.z);
+ m.receiveShadow=true;
+ return m;
+}
+
+// 修正 3：碎石路段沿路面彎曲、邊緣不規則且漸稀，石頭維持正常比例（長寬比<=2）以數量填滿
+function buildGravelMesh(s,x,hw,hl,sd){
+ const rrG=rng((sd|0)*9137+509);
+ const ph1=rrG()*6.28,ph2=rrG()*6.28;
+ const O=at(s,{});
+ const g=new Geo();
+ const nz=max(8,Math.ceil(hl*2/1.1)),nx=4;
+ const wLs=[],wRs=[];
+ let maxW=0;
+ for(let iz=0;iz<=nz;iz++){
+  const v=iz/nz*2-1;
+  const endTaper=.76+.24*Math.pow(max(0,1-v*v),.45);
+  const wl=endTaper*(.84+.16*sin(v*5.1+ph1));
+  const wr=endTaper*(.84+.16*cos(v*4.6+ph2));
+  wLs.push(wl);wRs.push(wr);
+  maxW=max(maxW,wl,wr);
+ }
+ const pts=[];
+ for(let iz=0;iz<=nz;iz++){
+  const v=iz/nz*2-1,ds=v*hl;
+  const wl=wLs[iz]/maxW*hw,wr=wRs[iz]/maxW*hw;
+  const p=at(s+ds,Q2),ch=cos(p.h),sh=sin(p.h);
+  const row=[];
+  for(let ix=0;ix<=nx;ix++){
+   const dx=lerp(-wl,wr,ix/nx),xv=x+dx;
+   row.push([p.x+ch*xv-O.x,roadY(p,xv)+.016-O.y,p.z+sh*xv-O.z]);
+  }
+  pts.push(row);
+ }
+ for(let iz=0;iz<nz;iz++){
+  for(let ix=0;ix<nx;ix++){
+   const isEdge=ix===0||ix===nx-1||iz===0||iz===nz-1;
+   const baseK=mix(SAND_COL,GRAVEL_COL,rrG());
+   const k=isEdge?mix(baseK,ASPHALT_EDGE,.5):baseK;
+   g.quad(pts[iz][ix],pts[iz][ix+1],pts[iz+1][ix+1],pts[iz+1][ix],k,mul(k,.94));
+  }
+ }
+ // 以數量填滿長度，每顆石頭維持正常比例（不拉長）且靠近邊緣逐漸變稀
+ const count=clamp(Math.round(hw*hl*11),50,140);
+ for(let i=0;i<count;i++){
+  const v=rrG()*2-1;
+  const uRaw=rrG()*2-1;
+  // 向內微集中，使外緣石頭逐漸變稀
+  const u=Math.sign(uRaw)*Math.pow(abs(uRaw),.82);
+  const ds=v*hl*.96,dx=u*hw*.94;
+  const p=at(s+ds,Q2),xv=x+dx;
+  const bx=p.x+cos(p.h)*xv-O.x;
+  const bz=p.z+sin(p.h)*xv-O.z;
+  const sz=.04+rrG()*.055;
+  const ax=sz*(.88+rrG()*.32),az=sz*(.88+rrG()*.32),ay=sz*(.42+rrG()*.26);
+  const by=roadY(p,xv)+.018+ay*1.2-O.y;
+  g.blob((X,Y,Z)=>[bx+X,by+Y,bz+Z],0,0,0,ax,ay,az,mix(K.rock,GRAVEL_COL,rrG()),0,.18);
+ }
+ const m=new T.Mesh(g.make(),M.obj);
+ m.position.set(O.x,O.y,O.z);
+ m.receiveShadow=true;
+ return m;
+}
+
 function positionHazard(h){
+ if(h.roadAligned)return;
  at(h.s,Q);
  const ry=roadY(Q,h.x);
  h.m.position.set(Q.x+cos(Q.h)*h.x,ry+h.y,Q.z+sin(Q.h)*h.x);
@@ -612,33 +807,42 @@ function positionHazard(h){
 function addHazard(kind,s,x,opts={}){
  const t=HT[kind];
  if(!t)return null;
- let sx=1,sz=1,hw=t.hw,hl=t.hl,sev=.5;
- if(kind==='pothole'){
-  const diam=opts.diam??lerp(.6,1.4,Math.random());
-  sx=diam;sz=diam*(.85+Math.random()*.3);
-  hw=.5*sx;hl=.5*sz;
-  sev=clamp((diam-.6)/.8,0,1);
+ let sx=1,sz=1,hw=t.hw,hl=t.hl,sev=.5,customGeo=false,roadAligned=false;
+ const state=opts.state||'rest';
+ let m;
+ if(kind==='puddle'){
+  hw=opts.sx??lerp(1.0,1.9,Math.random());
+  hl=opts.sz??lerp(2.0,4.2,Math.random());
+  m=buildPuddleMesh(s,x,hw,hl,s*13+x*7+Math.random()*999);
+  customGeo=true;roadAligned=true;
+ }else if(kind==='tarp'&&state==='rest'){
+  m=buildTarpMesh(s,x,hw,hl,s*17+x*11+Math.random()*999);
+  customGeo=true;roadAligned=true;
  }else if(kind==='gravel'){
   const len=opts.len??lerp(8,20,Math.random());
-  sx=opts.sx??lerp(.85,1.4,Math.random());
-  sz=len/2;
-  hw=sx;hl=len/2;
- }else if(kind==='bump'){
-  const len=opts.len??lerp(3,6,Math.random());
-  sx=opts.sx??lerp(.85,1.4,Math.random());
-  sz=len/2;
-  hw=sx;hl=len/2;
- }else if(kind==='puddle'){
-  sx=opts.sx??lerp(1.0,1.9,Math.random());
-  sz=opts.sz??lerp(2.0,4.2,Math.random());
-  hw=sx*.92;hl=sz*.92;
- }else if(kind==='plate'){
-  sx=opts.sx??lerp(.95,1.25,Math.random());
-  sz=opts.sz??lerp(.9,1.25,Math.random());
-  hw=t.hw*sx;hl=t.hl*sz;
+  hw=opts.sx??lerp(.95,1.45,Math.random());
+  hl=len/2;
+  m=buildGravelMesh(s,x,hw,hl,s*19+x*5+Math.random()*999);
+  customGeo=true;roadAligned=true;
+ }else{
+  if(kind==='pothole'){
+   const diam=opts.diam??lerp(.6,1.4,Math.random());
+   sx=diam;sz=diam*(.85+Math.random()*.3);
+   hw=.5*sx;hl=.5*sz;
+   sev=clamp((diam-.6)/.8,0,1);
+  }else if(kind==='bump'){
+   const len=opts.len??lerp(3,6,Math.random());
+   sx=opts.sx??lerp(.85,1.4,Math.random());
+   sz=len/2;
+   hw=sx;hl=len/2;
+  }else if(kind==='plate'){
+   sx=opts.sx??lerp(.95,1.25,Math.random());
+   sz=opts.sz??lerp(.9,1.25,Math.random());
+   hw=t.hw*sx;hl=t.hl*sz;
+  }
+  m=getHazardMesh(kind);
+  m.scale.set(sx,1,sz);
  }
- const m=getHazardMesh(kind);
- m.scale.set(sx,1,sz);
  scene.add(m);
  const h={
   kind,s,x,hw,hl,
@@ -646,13 +850,15 @@ function addHazard(kind,s,x,opts={}){
   category:t.category||'road',
   sev,
   m,
+  customGeo,
+  roadAligned,
   hit:false,
-  state:opts.state||'rest',
+  state,
   y:opts.y||0,
   vs:opts.vs||0,
   vx:opts.vx||0,
   vy:opts.vy||0,
-  yaw:opts.yaw||(kind==='plate'||kind==='gravel'||kind==='bump'?0:(Math.random()-.5)*6.28),
+  yaw:roadAligned?0:(opts.yaw||(kind==='plate'||kind==='bump'||kind==='tarp'?0:(Math.random()-.5)*6.28)),
   rx:opts.rx||0,
   rz:opts.rz||0,
   rvx:0,rvy:0,rvz:0,
@@ -666,8 +872,12 @@ function addHazard(kind,s,x,opts={}){
 function rmHazard(i){
  const h=hazards[i];
  scene.remove(h.m);
- h.m.scale.set(1,1,1);
- (hPool[h.kind]=hPool[h.kind]||[]).push(h.m);
+ if(h.customGeo){
+  h.m.geometry.dispose();
+ }else{
+  h.m.scale.set(1,1,1);
+  (hPool[h.kind]=hPool[h.kind]||[]).push(h.m);
+ }
  hazards.splice(i,1);
 }
 
@@ -713,38 +923,91 @@ function maxClearGap(intervals){
  return bestGap;
 }
 
-function hasPassableLane(s,x,hw,hl,ignoreObj){
+function corridorAtS(sCheck,halfSpan,extraIv,ignoreObj){
+ const iv=extraIv?extraIv.slice():[];
+ for(const c of cars){
+  if(c===ignoreObj)continue;
+  if(abs(c.s-sCheck)<=c.hl+halfSpan){
+   const cx=c.cx??c.x;
+   iv.push([cx-c.hw,cx+c.hw]);
+  }
+ }
+ for(const h of hazards){
+  if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
+  if(abs(h.s-sCheck)<=h.hl+halfSpan)iv.push([h.x-h.hw,h.x+h.hw]);
+ }
+ return maxClearGap(iv);
+}
+
+function carCorridorAt(c,testS){
+ const cx=c.cx??c.x;
+ const selfIv=[[cx-c.hw,cx+c.hw]];
+ return min(
+  corridorAtS(testS,c.hl+2.5,selfIv,c),
+  corridorAtS(testS-c.hl,2.5,selfIv,c),
+  corridorAtS(testS+c.hl,2.5,selfIv,c)
+ );
+}
+
+function enforceCorridorAhead(){
+ const minReq=TUNE.minCorridor+.18;
+ // 檢查玩家前方 0~42m 內每 2m 切面，若移動車與其他障礙重疊導致通道過窄則把移動車錯開
+ for(let ds=-2;ds<=42;ds+=2){
+  const sc=G.s+ds;
+  if(corridorAtS(sc,2.2,null,null)>=minReq)continue;
+  // 找重疊在 sc 上的移動車輛，優先推開距離玩家較遠或對向的車
+  let best=null,bestScore=-1e9;
+  for(const c of cars){
+   if(c.v===0)continue;
+   if(abs(c.s-sc)<=c.hl+2.5){
+    const score=(c.s-G.s)+(c.v<0?12:0);
+    if(score>bestScore){bestScore=score;best=c}
+   }
+  }
+  if(!best)continue;
+  // 決定往哪個方向錯開（避開目前這個窄點）
+  const dir=best.s>=sc?1:-1;
+  let moved=false;
+  for(let step=1;step<=8;step++){
+   const tryS=best.s+dir*(best.hl+step*3.2);
+   if(carCorridorAt(best,tryS)>=minReq){
+    best.s=tryS;moved=true;break;
+   }
+  }
+  if(!moved){
+   best.s+=dir*(best.hl+14);
+  }
+ }
+}
+
+function hasPassableLane(s,x,hw,hl,ignoreObj,candV=0){
  const req=TUNE.minCorridor+TUNE.corridorMargin;
- const slices=[s-hl,s,s+hl];
- for(const sc of slices){
+ // 檢查現在以及玩家抵達前後數個時間點的預測位置
+ const tArr=s>G.s?(s-G.s)/max(G.v,18):0;
+ const times=[0];
+ if(tArr>0.3){
+  times.push(max(0,tArr-1.2),tArr,tArr+1.2);
+ }else{
+  times.push(1.5,3.0);
+ }
+ for(const t of times){
+  const sT=s+candV*t;
   const iv=[[x-hw,x+hw]];
   for(const c of cars){
    if(c===ignoreObj)continue;
-   if(abs(c.s-sc)<=c.hl+2.5){
+   const csT=c.s+c.v*t;
+   if(abs(csT-sT)<=c.hl+hl+3.5){
     const cx=c.cx??c.x;
     iv.push([cx-c.hw,cx+c.hw]);
    }
   }
   for(const h of hazards){
    if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
-   if(abs(h.s-sc)<=h.hl+2)iv.push([h.x-h.hw,h.x+h.hw]);
+   if(abs(h.s-sT)<=h.hl+hl+3.5)iv.push([h.x-h.hw,h.x+h.hw]);
   }
   if(maxClearGap(iv)<req)return false;
  }
- // 檢查前後連續區間，避免交錯封死道路
- const winIv=[[x-hw,x+hw]];
- for(const c of cars){
-  if(c===ignoreObj)continue;
-  if(abs(c.s-s)<=c.hl+hl+3.5){
-   const cx=c.cx??c.x;
-   winIv.push([cx-c.hw,cx+c.hw]);
-  }
- }
- for(const h of hazards){
-  if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
-  if(abs(h.s-s)<=h.hl+hl+3.5)winIv.push([h.x-h.hw,h.x+h.hw]);
- }
- return maxClearGap(winIv)>=TUNE.minCorridor;
+ return true;
 }
 
 function isSharpCurve(s){
@@ -866,6 +1129,14 @@ function updateHazards(dt){
      h.vx*=exp(-dt*3.5);
      if(abs(h.vs)<.3&&abs(h.vx)<.2){
       h.vs=h.vx=0;h.state='rest';
+      if(h.kind==='tarp'&&!h.roadAligned){
+       scene.remove(h.m);
+       h.m.scale.set(1,1,1);
+       (hPool.tarp=hPool.tarp||[]).push(h.m);
+       h.m=buildTarpMesh(h.s,h.x,h.hw,h.hl,h.s*17+h.x*11);
+       h.customGeo=true;h.roadAligned=true;h.yaw=0;h.rx=0;h.rz=0;
+       scene.add(h.m);
+      }
      }
     }
    }
