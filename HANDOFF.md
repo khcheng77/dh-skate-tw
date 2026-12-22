@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini（實作者，不論使用哪個模型）
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：3，第 2 批（共 3 批）
 - 本階段退回次數：0
 
@@ -71,6 +71,38 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-23　Gemini　階段 3 第 2 批　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：實作階段 3 第 2 批「人物、車輛與重機」，未動路面／植物／積水／山壁／海／後製，未改玩法、物理與生成規則，調整數值集中於 `TUNE` 並附註解：
+  1. **人物細緻化（`makeClothTextures`、`makeLoftMesh`、`updateSplineLoft`、`makeSkateShoe`、`makeSlideGlove`、`makeSkateWheelGeo`、`skater`、`pose`、`view`）**：
+     - 以平行傳輸連續管狀曲面取代原本分段圓柱與球體（紅上衣軀幹、骨盆橋接、雙腿丹寧褲、雙袖與小臂、頸部），關節銜接平滑、消除下襬鋸齒與腰側穿模，維持黃安全帽、紅上衣、藍褲配色。
+     - 程式產生紅上衣織紋皺褶貼圖與藍褲丹寧斜紋貼圖；高速時上衣下襬與袖口依速度產生波浪受風飄動（`TUNE.clothHemFlutter`、`TUNE.clothCuffFlutter`）。
+     - 細緻化黃色安全帽（內襯邊框、頂部飾條、天空反射護目鏡與綁帶、下巴扣帶）、下坡專用磨塊手套（白色圓形 slide puck＋護腕）、低筒滑板鞋（橡膠底、硫化中底、側飾條、鞋帶）。
+     - 細緻化長板：頂面程式產生細顆粒黑砂紙貼圖（含中央鏤空木紋賽道線與踩踏痕）、側邊與底面為倒角層壓楓木紋貼圖、金屬輪架＋紅色緩衝墊，以及 4 顆帶 5 輻軸心的青綠色滑板輪，於 `view(dt)` 依玩家速度 `G.v` 轉動。
+     - 完整保留站姿、低蹲、左右甩尾（toe／heel）、失控擺動與摔車動作。
+  2. **車輛細緻化（`litStd`、`makeGlassMat`、`Geo.chamferBox`、`makeWheelGeo`、`vehicles`、`getVehMesh`、`addCar`、`rmCar`、`traffic`）**：
+     - 小貨車、轎車、計程車、遊覽車、機車全面改用 45 度倒角車身（`Geo.chamferBox` + `M.vehBody` PBR 材質）、天空反射車窗與鏡面著色器（`M.vehGlass` 依 `SKY` 反射三時段天色與陽光）、兩側後照鏡、獨立 5 輻合金輪框旋轉車輪（依車速轉動）、獨立煞車燈網格（於 `traffic(dt)` 偵測減速／低於巡航速時切換 `M.tailBright`／`M.tailDim`）。
+     - 保留小貨車 14 顆鳳梨與當場掉貨動作；維持原本 `hw`、`hl` 判定範圍且無真實品牌／商標／車牌文字。
+  3. **重機細緻化與同隊防穿模（`buildBikeVariant`、`getBikeMesh`、`applyBikeVisual`、`separatePackBikes`、`spawnBikePack`、`updateBikePacks`）**：
+     - 6 款配色（3 跑車＋3 嬉皮）重機全面升級倒角車殼／油箱／馬鞍袋、天空反射風鏡與安全帽鏡片、後照鏡、獨立旋轉合金輪框前後輪與圓潤騎士輪廓，完整保留轉頭、揮手、並行聊天、過彎傾斜與煞車燈。
+     - 新增 `separatePackBikes(pk, dt)`（於 `spawnBikePack` 與每幀 `updateBikePacks` 結尾執行），對縱向重疊的同隊重機強制維持橫向淨間隙 `>= TUNE.bikeMinSepX (0.16m)` 並尊重 `driftFrozen` 狀態，徹底消除同隊穿模。
+- `HANDOFF.md`：更新狀態為「待驗收」、輪到 Claude，並新增本次交件紀錄。
+
+逐條對照規格（完成／未完成／未測試）：
+- 語法檢查 `node --check game.js`：完成（通過）。
+- 完整 Three.js r158 實機渲染全部 22 種 `kinds`（Playwright 390×844 dpr=2）：完成（console error = 0、page error = 0，修正初測時 `makeGlassMat` 重複宣告 uniform 的著色器錯誤後 0 錯誤）。
+- 人物 6 種姿勢（站姿 `carve`、低蹲 `tuck`、右甩尾 `toe`、左甩尾 `heel`、失控擺動 `wobble`、摔車 `crash`）與車輛／重機展示近照目視檢查：完成（首輪目視發現頸部偏長、布料皺褶對比偏重與甩尾腰側微穿模，已修正並二次截圖目視確認平滑無穿模；長板砂紙面、側邊木紋與 5 輻滑板輪清晰可見）。
+- 車輪轉動驗證：完成（Playwright 實測 `truckDelta = -1.667 rad`、`bikeDelta = -1.897 rad`、長板輪依 `G.v * dt / 0.045` 轉動）。
+- 重機同隊防穿模（350 公里實測）：完成（Playwright 實測 14 局共 350 公里、遇到 308 隊重機，`overlaps = 0`、`maxOverlapW = 0`）。
+- 效能與記憶體（8 公里實測 `20m -> 8200m`，390×844 dpr=2）：完成（`maxCalls = 140 <= 300`、`maxTris = 174,216 <= 800,000`；`geometries` 穩定於 `107–149`、`textures` 穩定於 `12–13`，無洩漏）。
+- 實機手機觸控流暢度、載入體感與實際音效：未測試。
+
+偏離規格的地方和原因：
+- 無。
+
+已知問題：
+- 無新增已知問題；第 3 批（山壁與海、後製）尚未開始。
 
 ### 2026-12-23　Claude　階段 3 第 1 批　通過
 驗收對象：commit `1bd8327`。已合併到 `main`。

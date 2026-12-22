@@ -127,7 +127,15 @@ const TUNE={
   plantFlutterGrass:0.05,     // 芒草葉梢抖動最大水平位移（m）
   plantTransAmt:1.05,         // 逆光透光強度
   plantPlumeTrans:0.62,       // 芒草羽狀花穗逆光透光加成
-  plantClearScan:56           // 植物淨空沿線檢查半寬（m，涵蓋急彎內側大型樹冠）
+  plantClearScan:56,          // 植物淨空沿線檢查半寬（m，涵蓋急彎內側大型樹冠）
+  // 階段 3 第 2 批：人物、車輛、重機細緻化與防穿模
+  clothWindSpeedRef:24,       // 衣物下襬與袖口受風吹動達滿幅的參考速度（m/s）
+  clothHemFlutter:0.032,      // 高速時上衣下襬最大波浪擺幅（m）
+  clothCuffFlutter:0.015,     // 高速時袖口最大波浪擺幅（m）
+  clothWindFreq:22,           // 衣物風吹抖動頻率（rad/s）
+  vehBrakeDecelThresh:0.42,   // 車輛煞車燈亮起的減速度門檻（m/s^2）
+  vehBrakeSpeedDrop:0.45,     // 車輛低於巡航速度此值時亮煞車燈（m/s）
+  bikeMinSepX:0.16            // 同隊重機縱向重疊時保證的最小橫向淨間隙（m）
 };
 
 // 台 11 線由北往南的地名，距離為遊戲縮短過
@@ -176,6 +184,11 @@ function lit(o,shore){const m=new T.MeshLambertMaterial(o);m.onBeforeCompile=s=>
    ${shore?`float hh=vWp.y-uSea;if(hh<4.){float w=ns(vWp.xz*.35+uT*.25)*2.6+sin(uT*.9+ns(vWp.xz*.05)*9.)*.9;float fo=smoothstep(w+.9,w-.2,hh);outgoingLight=mix(outgoingLight*mix(.55,1.,smoothstep(0.,4.,hh)),uFogA*.55+uSunC*.45,fo*.85);}`:''}
    outgoingLight=haze(outgoingLight,dd,ll);
    #include <opaque_fragment>`)};m.customProgramCacheKey=()=>'l'+(shore?1:0);return m}
+function litStd(o){const m=new T.MeshStandardMaterial(o);m.onBeforeCompile=s=>{Object.assign(s.uniforms,fu);
+  s.vertexShader='varying vec3 vWp;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;');
+  s.fragmentShader=FOG+'\n'+s.fragmentShader.replace('#include <opaque_fragment>',`vec3 dd=vWp-cameraPosition;float ll=length(dd);dd/=max(ll,.0001);
+   outgoingLight=haze(outgoingLight,dd,ll);
+   #include <opaque_fragment>`)};m.customProgramCacheKey=()=>'lstd1';return m}
 const V3=T.Vector3;
 let ren,scene,cam,sunL,hemi,skyM,seaM,ridges,isle,boats=[],glow;
 const M={};
@@ -187,6 +200,28 @@ class Geo{constructor(){this.p=[];this.n=[];this.c=[]}
  quad(a,b,c,d,k,k2){this.tri(a,b,c,k);this.tri(a,c,d,k2||k)}
  box(f,x,y,z,w,h,d,k,tw=1,td=1){w/=2;d/=2;const y1=y+h,W=w*tw,D=d*td,a=f(x-w,y,z+d),b=f(x+w,y,z+d),c=f(x+w,y,z-d),e=f(x-w,y,z-d),A=f(x-W,y1,z+D),B=f(x+W,y1,z+D),C=f(x+W,y1,z-D),E=f(x-W,y1,z-D);
   this.quad(a,b,B,A,k);this.quad(b,c,C,B,k);this.quad(c,e,E,C,k);this.quad(e,a,A,E,k);this.quad(A,B,C,E,k);if(y>.05)this.quad(e,c,b,a,k)}
+ // 帶 45 度倒角的車體方塊（頂面與四周邊緣皆有倒角）
+ chamferBox(f,x,y,z,w,h,d,k,bv=.06,tw=1,td=1){
+  const b=min(bv,w*.24,h*.28,d*.24);
+  const hw=w/2,hd=d/2,Hw=hw*tw,Hd=hd*td;
+  const r0=(Y,rx,rz)=>{
+   const ix=max(0,rx-b),iz=max(0,rz-b);
+   return[f(x-ix,Y,z+rz),f(x+ix,Y,z+rz),f(x+rx,Y,z+iz),f(x+rx,Y,z-iz),f(x+ix,Y,z-rz),f(x-ix,Y,z-rz),f(x-rx,Y,z-iz),f(x-rx,Y,z+iz)];
+  };
+  const ring=[
+   r0(y,hw-b*.6,hd-b*.6),
+   r0(y+b*.7,hw,hd),
+   r0(y+h-b,lerp(hw,Hw,1-b/max(h,.001)),lerp(hd,Hd,1-b/max(h,.001))),
+   r0(y+h,Hw-b*.85,Hd-b*.85)
+  ];
+  for(let ri=0;ri<3;ri++){
+   const A=ring[ri],B=ring[ri+1],m=ri===2?mul(k,1.04):(ri===0?mul(k,.92):k);
+   for(let i=0;i<8;i++){const j=(i+1)%8;this.quad(A[i],A[j],B[j],B[i],m)}
+  }
+  const top=ring[3],tc=f(x,y+h,z),kt=mul(k,1.06);
+  for(let i=0;i<8;i++)this.tri(top[i],top[(i+1)%8],tc,kt);
+  if(y>.05){const bot=ring[0],bc=f(x,y,z),kb=mul(k,.82);for(let i=0;i<8;i++)this.tri(bot[(i+1)%8],bot[i],bc,kb)}
+ }
  cyl(f,x,y,z,r0,r1,h,n,k,ox=0,oz=0){for(let i=0;i<n;i++){const a=i/n*2*PI,b=(i+1)/n*2*PI;this.quad(f(x+cos(a)*r0,y,z+sin(a)*r0),f(x+cos(b)*r0,y,z+sin(b)*r0),f(x+ox+cos(b)*r1,y+h,z+oz+sin(b)*r1),f(x+ox+cos(a)*r1,y+h,z+oz+sin(a)*r1),k)}}
  wheel(f,x,y,z,r,w,k){const n=9;for(let i=0;i<n;i++){const a=i/n*2*PI,b=(i+1)/n*2*PI,p=(q,X)=>f(X,y+sin(q)*r,z+cos(q)*r);this.quad(p(a,x-w/2),p(b,x-w/2),p(b,x+w/2),p(a,x+w/2),k);this.tri(p(a,x-w/2),p(b,x-w/2),f(x-w/2,y,z),mul(k,1.6));this.tri(p(a,x+w/2),p(b,x+w/2),f(x+w/2,y,z),mul(k,1.6))}}
  blob(f,x,y,z,a,b,c,k,d=0,j=.28){const v=ICO[d],o=f(x,y,z);for(let i=0;i<v.length;i+=3){const X=v[i],Y=v[i+1],Z=v[i+2],r=1-j+2*j*h2(X*97+o[0]*3,Y*89+Z*53+o[2]*3);const q=f(x+X*a*r,y+Y*b*r,z+Z*c*r);this.p.push(...q);const n=[X/a,Y/b+.15,Z/c],l=Math.hypot(...n);const e=f(n[0]/l,n[1]/l,n[2]/l),g=f(0,0,0);this.n.push(e[0]-g[0],e[1]-g[1],e[2]-g[2]);const s=.72+.38*(Y*.5+.5);this.c.push(k[0]*s,k[1]*s,k[2]*s)}}
@@ -913,130 +948,207 @@ const BIKE_VARS=[];
 const bikePool=[];
 let bikePacks=[],nextBikeS=850,nextGroupId=1;
 
+const wheelGeoCache=new Map();
+function makeWheelGeo(r,w,rimCol){
+ const key=`${r.toFixed(3)}_${w.toFixed(3)}_${rimCol[0].toFixed(2)}`;
+ if(wheelGeoCache.has(key))return wheelGeoCache.get(key);
+ const g=new Geo(),N=14,tire=col('#1b1d20'),sideK=col('#26282e'),hub=col('#3d424a');
+ const hw=w*.5,rRim=r*.64,rHub=r*.24,bevel=min(w*.16,r*.12);
+ const pt=(a,X,rad)=>[X,sin(a)*rad,cos(a)*rad];
+ for(let i=0;i<N;i++){
+  const a=i/N*2*PI,b=(i+1)/N*2*PI;
+  // 胎面與胎肩倒角
+  g.quad(pt(a,-hw+bevel,r),pt(b,-hw+bevel,r),pt(b,hw-bevel,r),pt(a,hw-bevel,r),tire);
+  g.quad(pt(a,-hw,r-bevel*.6),pt(b,-hw,r-bevel*.6),pt(b,-hw+bevel,r),pt(a,-hw+bevel,r),sideK);
+  g.quad(pt(a,hw-bevel,r),pt(b,hw-bevel,r),pt(b,hw,r-bevel*.6),pt(a,hw,r-bevel*.6),sideK);
+  // 胎壁
+  g.quad(pt(a,-hw,rRim),pt(b,-hw,rRim),pt(b,-hw,r-bevel*.6),pt(a,-hw,r-bevel*.6),sideK);
+  g.quad(pt(a,hw,r-bevel*.6),pt(b,hw,r-bevel*.6),pt(b,hw,rRim),pt(a,hw,rRim),sideK);
+  // 內凹輪框外環
+  const rimInL=-hw+bevel*.7,rimInR=hw-bevel*.7;
+  g.quad(pt(a,-hw,rRim),pt(b,-hw,rRim),pt(b,rimInL,rRim*.92),pt(a,rimInL,rRim*.92),rimCol);
+  g.quad(pt(a,rimInR,rRim*.92),pt(b,rimInR,rRim*.92),pt(b,hw,rRim),pt(a,hw,rRim),rimCol);
+  // 輪框背板（深色煞車碟底）
+  g.tri([rimInL,0,0],pt(b,rimInL,rRim*.92),pt(a,rimInL,rRim*.92),hub);
+  g.tri([rimInR,0,0],pt(a,rimInR,rRim*.92),pt(b,rimInR,rRim*.92),hub);
+ }
+ // 5 輻合金輪輻（兩側皆有，轉動時清晰可見）
+ for(let s=0;s<5;s++){
+  const a=s/5*2*PI,da=.16;
+  const xL=-hw+bevel*.25,xR=hw-bevel*.25;
+  g.quad(pt(a-da,xL,rHub),pt(a+da,xL,rHub),pt(a+da*.65,xL,rRim*.95),pt(a-da*.65,xL,rRim*.95),mul(rimCol,1.08));
+  g.quad(pt(a+da,xR,rHub),pt(a-da,xR,rHub),pt(a-da*.65,xR,rRim*.95),pt(a+da*.65,xR,rRim*.95),mul(rimCol,1.08));
+ }
+ // 中心軸蓋
+ for(let i=0;i<7;i++){
+  const a=i/7*2*PI,b=(i+1)/7*2*PI;
+  const xL=-hw+bevel*.12,xR=hw-bevel*.12;
+  g.tri([xL,0,0],pt(b,xL,rHub),pt(a,xL,rHub),mul(rimCol,1.15));
+  g.tri([xR,0,0],pt(a,xR,rHub),pt(b,xR,rHub),mul(rimCol,1.15));
+ }
+ const geo=g.make();
+ wheelGeoCache.set(key,geo);
+ return geo;
+}
+
+function makeGlassMat(){
+ const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den};
+ return new T.ShaderMaterial({
+  side:T.DoubleSide,
+  uniforms:u,
+  vertexShader:'varying vec3 vWp;varying vec3 vWn;void main(){vec4 wp=modelMatrix*vec4(position,1.);vWp=wp.xyz;vWn=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*wp;}',
+  fragmentShader:SKY+`\nuniform vec3 uFogA,uFogB;uniform float uDen;varying vec3 vWp;varying vec3 vWn;
+   vec3 hazeG(vec3 c,vec3 d,float l){float f=1.-exp(-pow(l*uDen,1.7));float s=max(dot(normalize(d*vec3(1.,.6,1.)),uSun),0.);return mix(c,mix(uFogA,uFogB,pow(s,3.)),f);}
+   void main(){
+    vec3 d=vWp-cameraPosition;float l=length(d);d/=max(l,.0001);
+    vec3 n=normalize(gl_FrontFacing?vWn:-vWn);
+    float ndv=max(dot(-d,n),0.);
+    float fres=.24+.70*pow(1.-ndv,3.);
+    vec3 r=reflect(d,n);r.y=max(r.y,.03);
+    vec3 refl=sky(r)*1.08;
+    float s=max(dot(r,uSun),0.);
+    refl+=uSunC*(pow(s,96.)*2.4+pow(s,18.)*.28);
+    vec3 base=vec3(.04,.07,.11);
+    vec3 c=mix(base,refl,fres);
+    c=hazeG(c,d,l);
+    gl_FragColor=vec4(c,1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+   }`
+ });
+}
+
 function buildBikeVariant(sp){
  const isSport=sp.style==='sport';
  const bCol=col(sp.body),tCol=col(sp.trim),sCol=col(sp.seat),pCol=col(sp.pipe);
  const jCol=col(sp.jacket),jtCol=col(sp.jTrim),ptCol=col(sp.pant),hCol=col(sp.hel),htCol=col(sp.hTrim);
- const skin=col('#d99a72'),chrome=col('#d4dadf'),tire=col('#1b1d20'),rim=col('#9aa2aa'),head=[3,2.7,2];
- const g=new Geo(),f=idf;
- let headPos,armLPos,tailGeo;
+ const skin=col('#d99a72'),chrome=col('#d4dadf'),rimCol=col('#b6bec6'),head=[3,2.7,2];
+ const g=new Geo(),gl=new Geo(),f=idf;
+ let headPos,armLPos,tailGeo,wheels;
  if(isSport){
-  // 跑車型：低趴全罩整流罩、風鏡、上揚尾殼、高角度排氣管
-  g.wheel(f,0,.29,-.76,.29,.13,tire);g.wheel(f,0,.29,-.76,.19,.14,rim);
-  g.wheel(f,0,.31,.74,.31,.19,tire);g.wheel(f,0,.31,.74,.2,.2,rim);
-  // 前叉與前土除
-  for(const x of[-.11,.11])g.cyl(f,x,.29,-.74,.03,.032,.56,6,chrome,0,.24);
-  g.box(f,0,.53,-.74,.2,.06,.34,bCol,.85,.8);
-  // 主車架、油箱、全罩側殼
-  g.box(f,0,.38,-.02,.34,.36,1.02,bCol,.9,.92);
-  g.box(f,0,.74,-.16,.4,.26,.54,bCol,.78,.82);
-  g.box(f,0,.52,-.22,.44,.22,.62,tCol,.85,.78);
-  // 引擎下擾流與排氣管
-  g.box(f,0,.23,-.02,.3,.18,.68,K.blk);
-  g.cyl(f,.22,.34,.22,.038,.055,.68,7,pCol,.02,.0);
-  // 整流罩車頭與氣泡風鏡
-  g.box(f,0,.64,-.66,.46,.32,.4,bCol,.8,.66);
-  g.box(f,0,.92,-.58,.32,.2,.32,K.glass,.62,.45);
-  // 頭燈
+  // 跑車型：獨立旋轉前後輪（含合金輪框）、倒角整流罩、天空反射風鏡、後照鏡
+  wheels=[[0,.29,-.76,.29,.13,rimCol],[0,.31,.74,.31,.19,rimCol]];
+  for(const x of[-.11,.11])g.cyl(f,x,.29,-.74,.032,.034,.56,7,chrome,0,.24);
+  g.chamferBox(f,0,.53,-.74,.2,.065,.36,bCol,.02,.85,.8);
+  // 倒角主車架、雕塑油箱、全罩側殼
+  g.chamferBox(f,0,.38,-.02,.34,.36,1.02,bCol,.05,.9,.92);
+  g.chamferBox(f,0,.74,-.16,.4,.26,.54,bCol,.07,.78,.82);
+  g.chamferBox(f,0,.52,-.22,.44,.22,.62,tCol,.045,.85,.78);
+  // 引擎下擾流與上揚排氣管
+  g.chamferBox(f,0,.23,-.02,.3,.18,.68,K.blk,.03);
+  g.cyl(f,.22,.34,.22,.038,.056,.68,8,pCol,.02,0);
+  // 整流罩車頭與天空反射氣泡風鏡
+  g.chamferBox(f,0,.64,-.66,.46,.32,.4,bCol,.06,.8,.66);
+  gl.chamferBox(f,0,.91,-.58,.32,.21,.34,K.glass,.04,.6,.45);
+  // 雙頭燈
   g.box(f,-.11,.74,-.87,.14,.1,.04,head);g.box(f,.11,.74,-.87,.14,.1,.04,head);
-  // 分離式把手與後照鏡
-  g.box(f,0,.9,-.44,.64,.045,.045,K.blk);
-  for(const s of[-1,1]){g.cyl(f,s*.24,.92,-.55,.016,.016,.14,5,K.blk,s*.08,-.02);g.box(f,s*.33,1.05,-.58,.11,.06,.04,bCol)}
-  // 階梯座墊與上揚尾殼、後土除、無字空白車牌
-  g.box(f,0,.75,.36,.29,.09,.44,sCol,.88,.9);
-  g.box(f,0,.79,.76,.28,.16,.48,bCol,.7,.52);
-  g.box(f,0,.58,1.02,.18,.2,.05,K.blk);
-  g.box(f,0,.55,1.055,.22,.11,.02,K.white);
-  // 騎士（前傾跑姿）
-  g.box(f,0,.84,.26,.42,.2,.34,ptCol,.88,.9);
+  // 分離式把手與後照鏡（含鏡面）
+  g.box(f,0,.9,-.44,.64,.042,.042,K.blk);
   for(const s of[-1,1]){
-   g.box(f,s*.18,.68,.06,.14,.18,.44,ptCol);
-   g.box(f,s*.2,.39,.26,.12,.38,.16,ptCol);
-   g.box(f,s*.2,.32,.34,.13,.1,.22,K.blk);
+   g.cyl(f,s*.24,.92,-.55,.016,.016,.14,5,K.blk,s*.08,-.02);
+   g.chamferBox(f,s*.33,1.04,-.58,.11,.06,.042,bCol,.012);
+   gl.box(f,s*.33,1.05,-.558,.085,.042,.01,K.glass);
   }
-  g.box(f,0,.96,.04,.4,.52,.28,jCol,.88,.85);
-  g.box(f,0,1.02,.19,.24,.34,.08,jtCol,.8,.65);
+  // 階梯座墊、倒角上揚尾殼、後土除、無字空白車牌
+  g.chamferBox(f,0,.75,.36,.29,.09,.44,sCol,.02,.88,.9);
+  g.chamferBox(f,0,.79,.76,.28,.16,.48,bCol,.04,.7,.52);
+  g.box(f,0,.58,1.02,.18,.2,.05,K.blk);
+  g.box(f,0,.55,1.05,.22,.11,.02,K.white);
+  // 細緻騎士（圓潤肩背、腿部與護具）
+  g.chamferBox(f,0,.83,.26,.4,.21,.34,ptCol,.05,.9,.9);
+  for(const s of[-1,1]){
+   g.chamferBox(f,s*.18,.67,.06,.14,.18,.44,ptCol,.035);
+   g.blob(f,s*.19,.66,-.14,.08,.08,.08,K.blk,0,0);
+   g.chamferBox(f,s*.2,.38,.26,.12,.38,.16,ptCol,.03);
+   g.chamferBox(f,s*.2,.31,.34,.13,.1,.22,K.blk,.025);
+  }
+  g.chamferBox(f,0,.96,.04,.4,.52,.28,jCol,.07,.9,.86);
+  g.chamferBox(f,0,1.02,.19,.24,.34,.08,jtCol,.025,.8,.65);
+  for(const s of[-1,1])g.blob(f,s*.22,1.28,.02,.095,.085,.095,jCol,1,0);
   // 右手固定握把
-  g.box(f,.26,1.08,-.18,.11,.12,.52,jCol);
+  g.chamferBox(f,.26,1.06,-.18,.11,.12,.5,jCol,.03);
   g.blob(f,.29,.93,-.43,.06,.055,.06,K.blk,0,0);
   headPos=[0,1.43,-.14];
   armLPos=[-.24,1.22,.02];
-  // 尾燈幾何（獨立切換煞車亮暗）
   const tg=new Geo();tg.box(f,0,.85,1.01,.22,.085,.045,K.white);tailGeo=tg.make();
  }else{
-  // 美式嬉皮車型：長傾角前叉、高把手、雙排氣管、馬鞍袋、靠背椅
-  g.wheel(f,0,.32,-.92,.32,.12,tire);g.wheel(f,0,.32,-.92,.22,.13,rim);
-  g.wheel(f,0,.32,.78,.32,.21,tire);g.wheel(f,0,.32,.78,.21,.22,rim);
-  // 傾角長前叉與前土除
-  for(const x of[-.11,.11])g.cyl(f,x,.32,-.92,.03,.032,.74,7,chrome,0,.46);
-  g.box(f,0,.58,-.9,.18,.08,.4,bCol,.85,.8);
-  // V 型雙缸引擎與空濾
-  g.box(f,0,.28,-.14,.32,.36,.72,K.blk);
-  g.cyl(f,0,.42,-.2,.12,.11,.32,7,chrome,.0,-.12);
-  g.cyl(f,0,.42,-.06,.12,.11,.32,7,chrome,.0,.14);
-  g.cyl(f,.19,.46,-.12,.09,.09,.07,8,chrome);
-  // 水滴油箱、後土除、馬鞍袋
-  g.box(f,0,.64,-.2,.42,.26,.58,bCol,.76,.74);
-  g.box(f,0,.68,-.22,.43,.09,.44,tCol,.7,.7);
-  g.box(f,0,.52,.78,.3,.2,.62,bCol,.86,.86);
+  // 美式嬉皮車型：獨立旋轉前後輪、長傾角鍍鉻前叉、水滴油箱、馬鞍袋、雙排氣管
+  wheels=[[0,.32,-.86,.32,.12,chrome],[0,.32,.78,.32,.21,chrome]];
+  for(const x of[-.11,.11])g.cyl(f,x,.32,-.86,.032,.034,.74,8,chrome,0,.44);
+  g.chamferBox(f,0,.58,-.84,.18,.08,.38,bCol,.025,.85,.8);
+  // V 型雙缸引擎與鍍鉻空濾
+  g.chamferBox(f,0,.28,-.14,.32,.36,.72,K.blk,.04);
+  g.cyl(f,0,.42,-.2,.12,.11,.32,8,chrome,0,-.12);
+  g.cyl(f,0,.42,-.06,.12,.11,.32,8,chrome,0,.14);
+  g.cyl(f,.19,.46,-.12,.09,.09,.07,9,chrome);
+  // 倒角水滴油箱、後土除、馬鞍袋
+  g.chamferBox(f,0,.64,-.2,.42,.26,.58,bCol,.075,.76,.74);
+  g.chamferBox(f,0,.68,-.22,.43,.09,.44,tCol,.025,.7,.7);
+  g.chamferBox(f,0,.52,.78,.3,.2,.62,bCol,.05,.86,.86);
   for(const s of[-1,1]){
-   g.box(f,s*.31,.42,.66,.18,.3,.48,sCol,.9,.92);
+   g.chamferBox(f,s*.31,.42,.66,.18,.3,.48,sCol,.035,.9,.92);
    g.box(f,s*.31,.58,.66,.19,.04,.5,chrome);
-   g.cyl(f,s*.24,.24,.04,.04,.042,.98,7,pCol,0,0);
-   g.cyl(f,s*.24,.34,.12,.038,.04,.86,7,pCol,0,0);
+   g.cyl(f,s*.24,.24,.04,.04,.042,.98,8,pCol,0,0);
+   g.cyl(f,s*.24,.34,.12,.038,.04,.86,8,pCol,0,0);
   }
   // 圓形鍍鉻頭燈
   g.cyl(f,0,.78,-.74,.11,.12,.12,10,chrome);
   g.box(f,0,.78,-.8,.14,.14,.04,head);
-  // 高寬把手與後照鏡
+  // 高寬把手與鍍鉻後照鏡
   g.cyl(f,-.14,.94,-.46,.02,.02,.24,6,chrome,-.18,.12);
   g.cyl(f,.14,.94,-.46,.02,.02,.24,6,chrome,.18,.12);
-  g.box(f,0,1.16,-.32,.78,.045,.045,chrome);
-  for(const s of[-1,1])g.box(f,s*.4,1.25,-.36,.1,.08,.03,chrome);
-  // 低座墊、後座靠背、無字空白車牌
-  g.box(f,0,.54,.24,.36,.1,.52,sCol,.85,.88);
-  g.box(f,0,.6,.7,.28,.12,.38,sCol,.85,.85);
-  for(const s of[-1,1])g.cyl(f,s*.1,.66,.88,.018,.018,.48,5,chrome,0,.04);
-  g.box(f,0,1.02,.92,.22,.16,.07,sCol);
-  g.box(f,0,.54,1.11,.22,.12,.02,K.white);
-  // 騎士（後仰放鬆坐姿）
-  g.box(f,0,.64,.24,.44,.22,.32,ptCol,.9,.9);
+  g.box(f,0,1.16,-.32,.76,.042,.042,chrome);
   for(const s of[-1,1]){
-   g.box(f,s*.2,.58,-.08,.15,.16,.52,ptCol);
-   g.box(f,s*.22,.3,-.36,.13,.38,.16,ptCol);
-   g.box(f,s*.22,.24,-.48,.14,.11,.24,sCol);
+   g.cyl(f,s*.34,1.18,-.33,.014,.014,.08,5,chrome,s*.04,-.02);
+   g.chamferBox(f,s*.39,1.25,-.36,.09,.075,.03,chrome,.012);
+   gl.box(f,s*.39,1.255,-.342,.072,.055,.01,K.glass);
   }
-  g.box(f,0,.78,.28,.44,.58,.29,jCol,.88,.85);
-  g.box(f,0,.84,.42,.26,.34,.06,jtCol,.8,.7);
+  // 低座墊、後座靠背、無字空白車牌
+  g.chamferBox(f,0,.54,.24,.36,.1,.52,sCol,.025,.85,.88);
+  g.chamferBox(f,0,.6,.7,.28,.12,.38,sCol,.025,.85,.85);
+  for(const s of[-1,1])g.cyl(f,s*.1,.66,.88,.018,.018,.48,6,chrome,0,.04);
+  g.chamferBox(f,0,1.02,.92,.22,.16,.07,sCol,.02);
+  g.box(f,0,.54,1.11,.22,.12,.02,K.white);
+  // 細緻騎士（後仰放鬆坐姿）
+  g.chamferBox(f,0,.64,.24,.44,.22,.32,ptCol,.05,.9,.9);
+  for(const s of[-1,1]){
+   g.chamferBox(f,s*.2,.58,-.08,.15,.16,.52,ptCol,.035);
+   g.chamferBox(f,s*.22,.3,-.36,.13,.38,.16,ptCol,.03);
+   g.chamferBox(f,s*.22,.24,-.48,.14,.11,.24,sCol,.025);
+  }
+  g.chamferBox(f,0,.78,.28,.44,.58,.29,jCol,.075,.88,.85);
+  g.chamferBox(f,0,.84,.42,.26,.34,.06,jtCol,.02,.8,.7);
+  for(const s of[-1,1])g.blob(f,s*.24,1.26,.26,.1,.09,.1,jCol,1,0);
   // 右手固定握高把手
-  g.box(f,.3,1.1,-.02,.11,.12,.58,jCol);
+  g.chamferBox(f,.3,1.1,-.02,.11,.12,.56,jCol,.03);
   g.blob(f,.34,1.16,-.32,.06,.06,.06,K.blk,0,0);
   headPos=[0,1.4,.28];
   armLPos=[-.26,1.2,.24];
   const tg=new Geo();tg.box(f,0,.66,1.1,.2,.09,.05,K.white);tailGeo=tg.make();
  }
- // 獨立頭部幾何（用於轉頭看後面、聊天）
- const hg=new Geo();
- hg.blob(f,0,.1,0,.165,.175,.185,skin,1,0);
+ // 獨立頭部幾何（含天空反射安全帽鏡片）
+ const hg=new Geo(),hgl=new Geo();
+ hg.blob(f,0,.1,0,.16,.17,.18,skin,1,0);
  if(isSport){
   hg.blob(f,0,.13,.02,.19,.185,.22,hCol,1,0);
-  hg.box(f,0,.18,.12,.14,.09,.2,htCol,.8,.6);
-  hg.box(f,0,.11,-.17,.26,.11,.08,K.blk);
+  hg.chamferBox(f,0,.18,.12,.14,.09,.2,htCol,.02,.8,.6);
+  hgl.chamferBox(f,0,.09,-.165,.25,.1,.07,K.glass,.02);
  }else{
   hg.blob(f,0,.18,.02,.195,.135,.21,hCol,1,0);
-  hg.box(f,0,.22,.02,.21,.05,.24,htCol);
-  hg.box(f,0,.1,-.16,.24,.07,.06,K.blk);
+  hg.chamferBox(f,0,.22,.02,.21,.05,.24,htCol,.015);
+  hgl.chamferBox(f,0,.09,-.16,.23,.065,.05,K.glass,.015);
  }
- // 獨立左臂幾何（相對左肩，預設向前伸向把手；揮手時繞肩旋轉）
+ // 獨立左臂幾何（揮手時繞肩旋轉）
  const ag=new Geo();
  if(isSport){
-  ag.box(f,-.03,-.2,-.2,.11,.12,.48,jCol);
+  ag.chamferBox(f,-.03,-.2,-.2,.11,.12,.48,jCol,.03);
   ag.blob(f,-.05,-.28,-.45,.058,.052,.058,K.blk,0,0);
  }else{
-  ag.box(f,-.06,-.08,-.28,.11,.12,.56,jCol);
+  ag.chamferBox(f,-.06,-.08,-.28,.11,.12,.56,jCol,.03);
   ag.blob(f,-.08,-.04,-.56,.06,.058,.06,K.blk,0,0);
  }
- return{style:sp.style,hw:sp.hw,hl:sp.hl,bodyGeo:g.make(),headGeo:hg.make(),armLGeo:ag.make(),tailGeo,headPos,armLPos};
+ return{style:sp.style,hw:sp.hw,hl:sp.hl,bodyGeo:g.make(),glassGeo:gl.p.length?gl.make():null,
+  headGeo:hg.make(),headGlassGeo:hgl.make(),armLGeo:ag.make(),tailGeo,headPos,armLPos,wheels};
 }
 
 function getBikeMesh(vi){
@@ -1045,33 +1157,176 @@ function getBikeMesh(vi){
  const v=BIKE_VARS[vi];
  const grp=new T.Group(),lean=new T.Group();
  grp.add(lean);
- const body=new T.Mesh(v.bodyGeo,M.obj);body.castShadow=body.receiveShadow=true;
- const head=new T.Mesh(v.headGeo,M.obj);head.castShadow=true;head.position.set(...v.headPos);
- const armL=new T.Mesh(v.armLGeo,M.obj);armL.castShadow=true;armL.position.set(...v.armLPos);
+ const body=new T.Mesh(v.bodyGeo,M.vehBody);body.castShadow=body.receiveShadow=true;
+ lean.add(body);
+ if(v.glassGeo){const glM=new T.Mesh(v.glassGeo,M.vehGlass);lean.add(glM)}
+ const headGrp=new T.Group();headGrp.position.set(...v.headPos);
+ const headMesh=new T.Mesh(v.headGeo,M.vehBody);headMesh.castShadow=true;
+ const visorMesh=new T.Mesh(v.headGlassGeo,M.vehGlass);
+ headGrp.add(headMesh,visorMesh);
+ const armL=new T.Mesh(v.armLGeo,M.vehBody);armL.castShadow=true;armL.position.set(...v.armLPos);
  const tail=new T.Mesh(v.tailGeo,M.tailDim);
- lean.add(body,head,armL,tail);
- grp.userData={lean,head,armL,tail,variant:vi};
+ lean.add(headGrp,armL,tail);
+ const wheels=[];
+ for(const[wx,wy,wz,r,w,rc]of v.wheels){
+  const wm=new T.Mesh(makeWheelGeo(r,w,rc),M.vehBody);
+  wm.position.set(wx,wy,wz);wm.castShadow=true;wm.userData={r};
+  lean.add(wm);wheels.push(wm);
+ }
+ grp.userData={lean,head:headGrp,armL,tail,wheels,variant:vi};
  return grp;
 }
 
 const VT={};
 function vehicles(){
- const lamp=[3,.25,.15],head=[3,2.7,2],defs={
- truck:[.88,2.35,g=>{const f=idf,b=K.blue;g.box(f,0,.42,-1.35,1.62,.75,1.7,b);g.box(f,0,1.17,-1.3,1.58,.78,1.5,b,.9,.8);g.box(f,0,1.27,-2.02,1.35,.5,.06,K.glass);g.box(f,-.78,1.27,-1.25,.06,.46,.85,K.glass);g.box(f,.78,1.27,-1.25,.06,.46,.85,K.glass);g.box(f,0,1.3,-.56,1.2,.42,.05,K.glass);g.box(f,0,.55,.95,1.7,.1,2.8,b);g.box(f,-.83,.65,.95,.05,.42,2.8,b);g.box(f,.83,.65,.95,.05,.42,2.8,b);g.box(f,0,.65,2.33,1.7,.42,.05,b);g.box(f,0,.35,.9,.9,.2,2.7,K.blk);
-  for(let i=0;i<14;i++){const x=-.55+(i%4)*.37,z=0+floor(i/4)*.55;g.blob(f,x,.95+(i%3)*.12,z,.2,.27,.2,K.yel,0,.1);g.tri([x-.12,1.18,z],[x+.12,1.18,z],[x,1.55,z],K.g1)}
-  for(const x of[-.7,.7]){g.wheel(f,x,.33,-1.45,.33,.2,K.blk);g.wheel(f,x,.33,1.35,.33,.24,K.blk);g.box(f,x*.95,.68,2.37,.22,.16,.04,lamp);g.box(f,x*.85,.7,-2.21,.24,.17,.04,head)}g.box(f,0,.42,2.38,.44,.16,.03,K.white)}],
- car:[.88,2.1,(g)=>{const f=idf,b=col('#e8e6df');g.box(f,0,.35,0,1.72,.55,4.1,b,.96,.96);g.box(f,0,.9,.2,1.6,.55,2.3,K.glass,.8,.66);g.box(f,0,1.45,.2,1.25,.05,1.5,b);for(const x of[-.75,.75]){g.wheel(f,x,.32,-1.25,.32,.2,K.blk);g.wheel(f,x,.32,1.3,.32,.2,K.blk);g.box(f,x*.88,.65,2.03,.32,.14,.04,lamp);g.box(f,x*.85,.6,-2.03,.32,.14,.04,head)}}],
- taxi:[.88,2.1,(g)=>{const f=idf,b=K.yel;g.box(f,0,.35,0,1.72,.55,4.1,b,.96,.96);g.box(f,0,.9,.2,1.6,.55,2.3,K.glass,.8,.66);g.box(f,0,1.45,.2,1.25,.05,1.5,b);g.box(f,0,1.5,.1,.5,.16,.2,[2,1.8,1]);for(const x of[-.75,.75]){g.wheel(f,x,.32,-1.25,.32,.2,K.blk);g.wheel(f,x,.32,1.3,.32,.2,K.blk);g.box(f,x*.88,.65,2.03,.32,.14,.04,lamp);g.box(f,x*.85,.6,-2.03,.32,.14,.04,head)}}],
- bus:[1.12,4.6,g=>{const f=idf,b=K.white;g.box(f,0,.4,0,2.24,2.7,9.1,b,.95,.99);for(const x of[-1.1,1.1]){g.box(f,x,1.6,0,.05,.85,8.2,K.glass);g.box(f,x*1.01,.95,0,.05,.25,9,K.red);g.box(f,x*1.01,.72,0,.05,.14,9,K.org);for(const z of[-2.9,2.8])g.wheel(f,x*.93,.48,z,.48,.28,K.blk);g.box(f,x*.82,.9,4.56,.24,.4,.05,lamp);g.box(f,x*.8,.75,-4.56,.36,.2,.05,head)}g.box(f,0,1.25,-4.53,2,1.35,.06,K.glass);g.box(f,0,1.75,4.53,1.7,.8,.06,K.glass);g.box(f,0,1.0,4.55,1.5,.5,.05,K.red)}],
- moto:[.34,.95,g=>{const f=idf,b=col('#3fae8e'),j=col('#e9742c');g.box(f,0,.35,.35,.32,.4,.95,b,.8,.9);g.box(f,0,.3,-.2,.34,.08,.55,b);g.box(f,0,.35,-.55,.34,.62,.16,b);g.box(f,0,.76,.35,.28,.1,.75,K.blk);g.box(f,0,.98,-.52,.64,.06,.08,K.blk);g.wheel(f,0,.25,-.75,.25,.1,K.blk);g.wheel(f,0,.25,.7,.25,.12,K.blk);g.box(f,0,.6,.85,.2,.1,.05,lamp);g.box(f,0,.82,-.66,.18,.14,.05,head);
-  g.box(f,0,.86,.28,.4,.58,.26,j,.85,.9);g.box(f,-.14,.72,.08,.14,.16,.5,K.glass);g.box(f,.14,.72,.08,.14,.16,.5,K.glass);g.box(f,-.14,.36,-.16,.12,.42,.13,K.glass);g.box(f,.14,.36,-.16,.12,.42,.13,K.glass);g.box(f,-.24,1.08,-.08,.1,.12,.6,j);g.box(f,.24,1.08,-.08,.1,.12,.6,j);g.blob(f,0,1.62,.22,.18,.18,.2,K.white,1,0);g.box(f,0,1.53,.06,.24,.14,.06,K.blk)}],
- rock:[.5,.45,g=>{g.blob(idf,0,.25,0,.55,.45,.5,K.rock,0,.2);g.blob(idf,.62,.1,.25,.22,.2,.22,K.rock2,0,.2);g.blob(idf,-.5,.1,-.4,.26,.2,.2,K.rock,0,.2)}]};
- for(const k in defs){const g=new Geo();defs[k][2](g);VT[k]={hw:defs[k][0],hl:defs[k][1],geo:g.make()}}
+ M.vehBody=litStd({vertexColors:true,roughness:.36,metalness:.14,side:T.DoubleSide});
+ M.vehGlass=makeGlassMat();
  M.tailDim=lit({color:'#781210'});
- M.tailBright=new T.MeshBasicMaterial({color:new T.Color(1.65,.06,.04)});
+ M.tailBright=new T.MeshBasicMaterial({color:new T.Color(1.75,.07,.04)});
+ const head=[3,2.7,2],chrome=col('#cfd6dc'),rimCol=col('#b6bec6'),bumper=col('#2b2d32');
+ const buildVeh=(hw,hl,fn)=>{
+  const g=new Geo(),gl=new Geo(),tg=new Geo(),wheels=[];
+  fn(g,gl,tg,wheels);
+  return{hw,hl,bodyGeo:g.make(),glassGeo:gl.p.length?gl.make():null,tailGeo:tg.p.length?tg.make():null,wheels};
+ };
+ // 1. 藍色小貨車（保留 14 顆鳳梨與掉貨、新增倒角、反射車窗、後照鏡、獨立轉動輪框與煞車燈）
+ VT.truck=buildVeh(.88,2.35,(g,gl,tg,wh)=>{
+  const f=idf,b=K.blue;
+  g.chamferBox(f,0,.4,-1.35,1.62,.76,1.68,b,.07);
+  g.chamferBox(f,0,1.15,-1.28,1.56,.78,1.48,b,.08,.91,.82);
+  g.chamferBox(f,0,.38,-2.17,1.64,.2,.14,bumper,.03);
+  g.box(f,0,.78,-2.19,.98,.16,.04,K.blk);
+  // 天空反射擋風玻璃、側窗與後窗
+  gl.box(f,0,1.27,-1.99,1.32,.48,.05,K.glass,.95,1);
+  gl.box(f,-.75,1.27,-1.25,.05,.44,.82,K.glass);
+  gl.box(f,.75,1.27,-1.25,.05,.44,.82,K.glass);
+  gl.box(f,0,1.3,-.55,1.16,.4,.05,K.glass);
+  // 兩側後照鏡（不超出 hw=0.88）
+  for(const s of[-1,1]){
+   g.box(f,s*.78,1.28,-1.84,.12,.035,.035,K.blk);
+   g.chamferBox(f,s*.84,1.24,-1.86,.06,.18,.08,K.blk,.015);
+   gl.box(f,s*.84,1.26,-1.815,.045,.14,.01,K.glass);
+  }
+  // 倒角貨斗與護欄
+  g.chamferBox(f,0,.55,.95,1.68,.12,2.76,b,.025);
+  g.chamferBox(f,-.81,.66,.95,.06,.42,2.76,b,.015);
+  g.chamferBox(f,.81,.66,.95,.06,.42,2.76,b,.015);
+  g.chamferBox(f,0,.66,2.31,1.68,.42,.06,b,.015);
+  g.box(f,0,.35,.9,.9,.2,2.65,bumper);
+  // 保留 14 顆鳳梨
+  for(let i=0;i<14;i++){const x=-.55+(i%4)*.37,z=0+floor(i/4)*.55;g.blob(f,x,.95+(i%3)*.12,z,.2,.27,.2,K.yel,0,.1);g.tri([x-.12,1.18,z],[x+.12,1.18,z],[x,1.55,z],K.g1)}
+  for(const x of[-.7,.7]){
+   wh.push([x,.33,-1.45,.33,.21,rimCol],[x,.33,1.35,.33,.24,rimCol]);
+   tg.box(f,x*.94,.66,2.34,.22,.16,.04,K.white);
+   g.box(f,x*.84,.72,-2.2,.24,.16,.04,head);
+  }
+  g.box(f,0,.44,2.34,.42,.15,.03,K.white);
+ });
+ // 2. 轎車（倒角車身、反射車窗、後照鏡、獨立輪框與煞車燈）
+ const buildSedan=(bCol,hasSign)=>buildVeh(.88,2.1,(g,gl,tg,wh)=>{
+  const f=idf;
+  g.chamferBox(f,0,.34,0,1.7,.56,4.06,bCol,.09,.97,.97);
+  g.chamferBox(f,0,.34,-2.01,1.68,.2,.12,bumper,.03);
+  g.chamferBox(f,0,.34,2.01,1.68,.2,.12,bumper,.03);
+  g.box(f,0,.58,-2.04,.82,.14,.04,K.blk);
+  // 倒角車頂與 A/B/C 柱框架
+  g.chamferBox(f,0,1.4,.2,1.26,.09,1.56,bCol,.04,.94,.94);
+  for(const s of[-1,1]){
+   g.cyl(f,s*.72,.9,-.55,.035,.03,.54,5,bCol,-s*.12,.22);
+   g.cyl(f,s*.72,.9,.22,.035,.03,.52,5,K.blk,-s*.1,0);
+   g.cyl(f,s*.72,.9,1.02,.04,.035,.52,5,bCol,-s*.12,-.22);
+   // 後照鏡（不超出 hw=0.88）
+   g.box(f,s*.78,.92,-.54,.12,.03,.04,bCol);
+   g.chamferBox(f,s*.84,.9,-.55,.08,.09,.08,bCol,.02);
+   gl.box(f,s*.84,.91,-.508,.06,.065,.01,K.glass);
+  }
+  // 天空反射車窗（前後傾斜擋風與側窗）
+  gl.chamferBox(f,0,.89,.2,1.54,.53,2.24,K.glass,.06,.8,.68);
+  if(hasSign)g.chamferBox(f,0,1.49,.1,.48,.16,.2,[2,1.8,1],.03);
+  for(const x of[-.74,.74]){
+   wh.push([x,.32,-1.25,.32,.2,rimCol],[x,.32,1.3,.32,.2,rimCol]);
+   tg.box(f,x*.86,.67,2.03,.32,.14,.04,K.white);
+   g.box(f,x*.82,.62,-2.03,.3,.13,.04,head);
+  }
+  g.box(f,0,.52,2.04,.4,.14,.02,K.white);
+ });
+ VT.car=buildSedan(col('#e8e6df'),false);
+ VT.taxi=buildSedan(K.yel,true);
+ // 4. 遊覽車（倒角大車體、全景反射窗、加長後照鏡、獨立大輪框與煞車燈）
+ VT.bus=buildVeh(1.12,4.6,(g,gl,tg,wh)=>{
+  const f=idf,b=K.white;
+  g.chamferBox(f,0,.4,0,2.18,2.68,9.06,b,.12,.97,.99);
+  g.chamferBox(f,0,3.06,-.2,1.36,.24,4.4,col('#dcdfe2'),.06,.92,.96);
+  g.chamferBox(f,0,.4,-4.52,2.18,.32,.12,bumper,.04);
+  g.chamferBox(f,0,.4,4.52,2.18,.32,.12,bumper,.04);
+  for(const x of[-1.07,1.07]){
+   gl.box(f,x,1.58,0,.05,.9,8.1,K.glass);
+   g.box(f,x*1.008,.96,0,.04,.24,8.9,K.red);
+   g.box(f,x*1.008,.73,0,.04,.14,8.9,K.org);
+   // 遊覽車長臂後照鏡（不超出 hw=1.12）
+   const s=Math.sign(x);
+   g.box(f,s*1.08,2.24,-4.34,.08,.04,.34,K.blk);
+   g.chamferBox(f,s*1.09,1.98,-4.5,.06,.34,.1,K.blk,.015);
+   gl.box(f,s*1.09,2.0,-4.445,.045,.28,.01,K.glass);
+   for(const z of[-2.9,2.8])wh.push([x*.93,.48,z,.48,.28,rimCol]);
+   tg.box(f,x*.8,.94,4.54,.24,.44,.05,K.white);
+   g.box(f,x*.78,.78,-4.54,.36,.18,.05,head);
+  }
+  gl.box(f,0,1.25,-4.52,1.96,1.38,.05,K.glass);
+  gl.box(f,0,1.76,4.52,1.68,.82,.05,K.glass);
+  g.box(f,0,1.0,4.53,1.46,.46,.04,K.red);
+  g.box(f,0,.56,4.55,.46,.16,.02,K.white);
+ });
+ // 5. 速克達機車（倒角車殼、小風鏡、後照鏡、獨立輪框、煞車燈與細緻騎士）
+ VT.moto=buildVeh(.34,.95,(g,gl,tg,wh)=>{
+  const f=idf,b=col('#3fae8e'),j=col('#e9742c'),pt=col('#2b3b52');
+  g.chamferBox(f,0,.34,.35,.32,.4,.92,b,.045,.82,.9);
+  g.chamferBox(f,0,.3,-.2,.34,.09,.55,b,.02);
+  g.chamferBox(f,0,.35,-.54,.34,.62,.18,b,.04);
+  g.chamferBox(f,0,.75,.35,.28,.1,.72,K.blk,.025);
+  g.box(f,0,.98,-.52,.62,.05,.07,K.blk);
+  gl.box(f,0,1.03,-.58,.24,.16,.03,K.glass);
+  for(const s of[-1,1]){
+   g.cyl(f,s*.24,1.0,-.52,.012,.012,.14,5,chrome,s*.06,0);
+   g.chamferBox(f,s*.3,1.14,-.52,.075,.055,.025,K.blk,.01);
+  }
+  wh.push([0,.25,-.72,.25,.1,rimCol],[0,.25,.68,.25,.12,rimCol]);
+  tg.box(f,0,.6,.83,.2,.1,.045,K.white);
+  g.box(f,0,.82,-.65,.18,.14,.04,head);
+  g.chamferBox(f,0,.86,.28,.38,.56,.26,j,.065,.88,.9);
+  for(const s of[-1,1]){
+   g.chamferBox(f,s*.14,.72,.08,.13,.15,.48,pt,.03);
+   g.chamferBox(f,s*.14,.36,-.16,.11,.42,.13,pt,.025);
+   g.chamferBox(f,s*.23,1.06,-.08,.1,.11,.56,j,.025);
+   g.blob(f,s*.21,1.32,.22,.085,.08,.085,j,1,0);
+  }
+  g.blob(f,0,1.62,.22,.175,.175,.195,K.white,1,0);
+  gl.chamferBox(f,0,1.53,.06,.23,.12,.05,K.glass,.015);
+ });
+ // 6. 落石維持原狀
+ {const g=new Geo();g.blob(idf,0,.25,0,.55,.45,.5,K.rock,0,.2);g.blob(idf,.62,.1,.25,.22,.2,.22,K.rock2,0,.2);g.blob(idf,-.5,.1,-.4,.26,.2,.2,K.rock,0,.2);VT.rock={hw:.5,hl:.45,geo:g.make()}}
  BIKE_VARS.length=0;
  for(const sp of BIKE_SPECS)BIKE_VARS.push(buildBikeVariant(sp));
  VT.bike={hw:.44,hl:1.18,geo:BIKE_VARS[0].bodyGeo};
+}
+function getVehMesh(k){
+ const p=pool[k]=pool[k]||[];
+ if(p.length)return p.pop();
+ const t=VT[k];
+ if(t.geo){const m=new T.Mesh(t.geo,M.obj);m.castShadow=m.receiveShadow=true;return m}
+ const grp=new T.Group();
+ const body=new T.Mesh(t.bodyGeo,M.vehBody);body.castShadow=body.receiveShadow=true;grp.add(body);
+ if(t.glassGeo){const glM=new T.Mesh(t.glassGeo,M.vehGlass);grp.add(glM)}
+ let tail=null;
+ if(t.tailGeo){tail=new T.Mesh(t.tailGeo,M.tailDim);grp.add(tail)}
+ const wheels=[];
+ for(const[wx,wy,wz,r,w,rc]of t.wheels){
+  const wm=new T.Mesh(makeWheelGeo(r,w,rc),M.vehBody);
+  wm.position.set(wx,wy,wz);wm.castShadow=true;wm.userData={r};
+  grp.add(wm);wheels.push(wm);
+ }
+ grp.userData={tail,wheels};
+ return grp;
 }
 let cars=[],nextCar=0;const pool={};
 function addCar(k,s,x,v,extra){
@@ -1089,8 +1344,8 @@ function addCar(k,s,x,v,extra){
   cars.push(c);
   return c;
  }
- let m=(pool[k]=pool[k]||[]).pop();if(!m){m=new T.Mesh(VT[k].geo,M.obj);m.castShadow=m.receiveShadow=true}scene.add(m);
- const c={k,s,x,cx:x,v,spd:v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0};cars.push(c);return c;
+ const m=getVehMesh(k);scene.add(m);
+ const c={k,s,x,cx:x,v,spd:v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0,braking:false};cars.push(c);return c;
 }
 function rmCar(i){
  const c=cars[i];scene.remove(c.m);
@@ -1099,7 +1354,10 @@ function rmCar(i){
   u.lean.rotation.set(0,0,0);u.head.rotation.set(0,0,0);u.armL.rotation.set(0,0,0);
   u.tail.material=M.tailDim;
   (bikePool[u.variant]=bikePool[u.variant]||[]).push(c.m);
- }else pool[c.k].push(c.m);
+ }else{
+  if(c.m.userData&&c.m.userData.tail)c.m.userData.tail.material=M.tailDim;
+  (pool[c.k]=pool[c.k]||[]).push(c.m);
+ }
  cars.splice(i,1);
 }
 const Q={};
@@ -1383,6 +1641,11 @@ function spawnBikePack(sTail,opts={}){
   bikes,hit:false,cleared:false,yieldsUsed:0,yieldCooldown:0,braking:false,
   yieldedRows:new Set(),lastYieldInfo:null,gaps:lay.gaps
  };
+ separatePackBikes(pk,0);
+ for(const c of bikes){
+  at(c.s,Q);
+  c.m.position.set(Q.x+cos(Q.h)*c.x,Q.y+.02,Q.z+sin(Q.h)*c.x);
+ }
  bikePacks.push(pk);
  return pk;
 }
@@ -1483,6 +1746,55 @@ function updateBikePacksSpawn(){
   return;
  }
 }
+function separatePackBikes(pk,dt){
+ const bikes=pk.bikes;
+ if(bikes.length<2)return;
+ for(let pass=0;pass<4;pass++){
+  let moved=false;
+  for(let i=0;i<bikes.length;i++){
+   const a=bikes[i];
+   for(let j=i+1;j<bikes.length;j++){
+    const b=bikes[j];
+    if(abs(a.s-b.s)>=a.hl+b.hl+.18)continue;
+    const minSep=a.hw+b.hw+TUNE.bikeMinSepX;
+    const dx=b.x-a.x;
+    if(abs(dx)>=minSep)continue;
+    moved=true;
+    const dir=dx>1e-4?1:(dx<-1e-4?-1:(b.baseX>=a.baseX?1:-1));
+    const need=minSep-abs(dx);
+    const aMin=-LIM+a.hw,aMax=LIM-a.hw,bMin=-LIM+b.hw,bMax=LIM-b.hw;
+    if(a.driftFrozen&&!b.driftFrozen){
+     const nb=clamp(b.x+dir*need,bMin,bMax);
+     const rem=need-abs(nb-b.x);
+     b.x=nb;
+     if(rem>1e-4)a.x=clamp(a.x-dir*rem,aMin,aMax);
+    }else if(b.driftFrozen&&!a.driftFrozen){
+     const na=clamp(a.x-dir*need,aMin,aMax);
+     const rem=need-abs(na-a.x);
+     a.x=na;
+     if(rem>1e-4)b.x=clamp(b.x+dir*rem,bMin,bMax);
+    }else{
+     const half=need*.5;
+     const na=clamp(a.x-dir*half,aMin,aMax);
+     const nb=clamp(b.x+dir*half,bMin,bMax);
+     const got=abs(na-a.x)+abs(nb-b.x);
+     a.x=na;b.x=nb;
+     if(got<need-1e-4){
+      const rem=need-got;
+      if(dir>0){b.x=clamp(b.x+rem,bMin,bMax);a.x=clamp(a.x-max(0,minSep-(b.x-a.x)),aMin,aMax)}
+      else{a.x=clamp(a.x+rem,aMin,aMax);b.x=clamp(b.x-max(0,minSep-(a.x-b.x)),bMin,bMax)}
+     }
+    }
+   }
+  }
+  if(!moved)break;
+ }
+ for(const b of bikes){
+  b.x=clamp(b.x,-LIM+b.hw,LIM-b.hw);
+  b.cx=b.x;
+  if(dt>1e-4&&b._prevX!==undefined)b.latV=(b.x-b._prevX)/dt;
+ }
+}
 function updateBikePacks(dt){
  for(let pi=bikePacks.length-1;pi>=0;pi--){
   const pk=bikePacks[pi];
@@ -1531,7 +1843,7 @@ function updateBikePacks(dt){
    if(b.yieldT>0)b.yieldT=max(0,b.yieldT-dt);
    if(b.lookBackT>0)b.lookBackT=max(0,b.lookBackT-dt);
    if(b.waveT>0)b.waveT=max(0,b.waveT-dt);
-   const prevX=b.x;
+   b._prevX=b.x;
    if(b.yieldT>0&&b.yieldTargetX!==null){
     const tgt=compactRight?clamp(b.yieldTargetX,.48,LIM-b.hw):clamp(b.yieldTargetX,-LIM+b.hw,LIM-b.hw);
     b.x+=clamp(tgt-b.x,-maxYieldStep,maxYieldStep);
@@ -1554,14 +1866,14 @@ function updateBikePacks(dt){
     b.x+=clamp(tgt-b.x,-maxDriftStep,maxDriftStep);
    }
    b.x=clamp(b.x,-LIM+b.hw,LIM-b.hw);
-   b.latV=dt>1e-4?(b.x-prevX)/dt:0;
-   b.cx=b.x;
    b.braking=pk.braking||b.yieldT>2.2;
    // 偶爾轉頭看後面或揮手
    const dsP=b.s-G.s;
    if(b.lookBackT<=0&&dsP>4&&dsP<45&&Math.random()<dt*.06)b.lookBackT=1.2+Math.random()*.8;
    if(b.waveT<=0&&dsP>-2&&dsP<24&&Math.random()<dt*.04)b.waveT=1.1;
   }
+  // 強制保證同隊任何兩台重機絕不穿模重疊
+  separatePackBikes(pk,dt);
   // 再次刷新隊首隊尾範圍並檢查是否無碰撞穿越整隊
   minS=1e9;maxS=-1e9;
   for(const b of pk.bikes){if(b.s-b.hl<minS)minS=b.s-b.hl;if(b.s+b.hl>maxS)maxS=b.s+b.hl}
@@ -1582,6 +1894,7 @@ function applyBikeVisual(c,dt){
  c.lean=(c.lean||0)+(wantLean-(c.lean||0))*(dt?min(1,dt*6):1);
  u.lean.rotation.z=c.lean;
  u.tail.material=c.braking?M.tailBright:M.tailDim;
+ if(dt&&u.wheels)for(const w of u.wheels)w.rotation.x-=abs(c.spd)*dt/w.userData.r;
  // 騎士動作：轉頭看後面、並行聊天、揮手
  let headY=0,headX=0;
  if(c.lookBackT>0){
@@ -1787,6 +2100,8 @@ function traffic(dt){
    const curMag=max(0,c.spd*sg);
    const want=clamp(tMag[i],0,abs(c.v));
    const nextMag=max(0,curMag+clamp(want-curMag,-maxDec,maxAcc));
+   const decel=(curMag-nextMag)/max(dt,1e-4);
+   c.braking=(decel>TUNE.vehBrakeDecelThresh)||(nextMag<abs(c.v)-TUNE.vehBrakeSpeedDrop);
    c.spd=sg*nextMag;
    c.s+=c.spd*dt;
   }
@@ -1796,6 +2111,11 @@ function traffic(dt){
   at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);
   c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
   c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
+  const u=c.m.userData;
+  if(u){
+   if(u.tail)u.tail.material=c.braking?M.tailBright:M.tailDim;
+   if(dt&&u.wheels)for(const w of u.wheels)w.rotation.x-=abs(c.spd)*dt/w.userData.r;
+  }
   // 1D：前方同向小貨車當場掉落貨物（車隊前後 80m 內不掉貨）
   if(!G.auto&&!G.dead&&c.k==='truck'&&c.v>0&&!c.dropped&&G.s>TUNE.hazardStartS&&!inAnyPackZone(c.s,TUNE.bikeZoneMargin)){
    const fallTime=0.46;
@@ -2845,31 +3165,302 @@ function spawnTestObj(kind,opts={}){
  return null;
 }
 
-/* ---------- 滑手：以關節點姿勢混合 ---------- */
+/* ---------- 滑手：平滑連續曲面、衣物皺褶與風吹、細節裝備與滑板 ---------- */
 const JN=['fF','fB','kF','kB','hip','ch','hd','sF','sB','eF','eB','hF','hB'];
 const POSE={
  carve:[0,.17,-.27,0,.17,.27,.2,.5,-.27,.19,.47,.22,-.16,.62,.03,.02,1.0,-.07,.1,1.29,-.18,.04,1.08,-.27,.02,1.07,.12,.2,.96,-.52,.02,.88,.38,.36,.9,-.76,.1,.8,.62],
  tuck:[0,.17,-.3,0,.17,.24,.24,.47,-.32,.22,.38,.14,-.2,.52,.13,.08,.76,-.2,.14,.88,-.52,.08,.84,-.36,.05,.83,-.02,-.12,.8,-.22,-.14,.84,.22,-.26,.72,.0,-.3,.76,.2],
  toe:[0,.17,-.3,0,.17,.3,.34,.36,-.27,.32,.33,.26,.3,.46,.05,.7,.62,-.06,.92,.83,-.17,.74,.68,-.24,.7,.7,.14,.9,.34,-.32,.62,.95,.36,1.05,.05,-.34,.4,1.12,.56],
  heel:[0,.17,-.3,0,.17,.3,.08,.5,-.27,.06,.48,.26,-.46,.4,.05,-.56,.8,-.08,-.5,1.1,-.2,-.5,.88,-.27,-.62,.84,.12,-.24,.94,-.5,-.86,.48,.26,.04,1.0,-.66,-1.0,.05,.32]};
-const BONE=[['fF','kF',.075,'pant'],['kF','hip',.095,'pant'],['fB','kB',.075,'pant'],['kB','hip',.095,'pant'],['hip','ch',.15,'shirt'],['sF','eF',.055,'shirt'],['eF','hF',.043,'skin'],['sB','eB',.055,'shirt'],['eB','hB',.043,'skin'],['sF','sB',.095,'shirt'],['ch','hd',.06,'skin']];
 let sk;
+
+function makeClothTextures(){
+ // 1. 紅上衣織紋與自然皺褶貼圖（柔和布料明暗）
+ const cS=document.createElement('canvas');cS.width=cS.height=256;
+ const gs=cS.getContext('2d'),rs=rng(4101);
+ gs.fillStyle='#f0563a';gs.fillRect(0,0,256,256);
+ for(let y=0;y<256;y+=2){
+  for(let x=0;x<256;x+=4){
+   const n=noise(x/34,y/26),f=sin(y*.12+n*3.8)*.5+.5;
+   const a=lerp(.015,.065,f);
+   gs.fillStyle=f>.5?`rgba(255,225,205,${a*.55})`:`rgba(125,24,14,${a})`;
+   gs.fillRect(x,y,4,2);
+  }
+ }
+ // 領口深紅滾邊與下襬車縫線
+ gs.fillStyle='rgba(125,24,15,.38)';gs.fillRect(0,0,256,12);
+ gs.fillStyle='rgba(95,18,12,.25)';gs.fillRect(0,242,256,4);
+ for(let i=0;i<1800;i++){gs.fillStyle=`rgba(255,255,255,${rs()*.035})`;gs.fillRect(rs()*256,rs()*256,1,2)}
+ // 2. 藍褲丹寧斜紋與膝部皺褶貼圖
+ const cP=document.createElement('canvas');cP.width=cP.height=256;
+ const gp=cP.getContext('2d'),rp=rng(4102);
+ gp.fillStyle='#3d5688';gp.fillRect(0,0,256,256);
+ for(let i=0;i<256;i+=3){
+  gp.strokeStyle='rgba(255,255,255,.04)';gp.lineWidth=1;
+  gp.beginPath();gp.moveTo(i,0);gp.lineTo(i-128,256);gp.stroke();
+ }
+ for(let y=0;y<256;y+=2){
+  const crease=exp(-Math.pow((y-128)/38,2));
+  const w=sin(y*.16+noise(y*.08,3)*3)*.5+.5;
+  gp.fillStyle=w>.5?`rgba(170,195,235,${.02+crease*.045})`:`rgba(20,30,55,${.025+crease*.055})`;
+  gp.fillRect(0,y,256,2);
+ }
+ gp.fillStyle='rgba(18,28,50,.28)';gp.fillRect(124,0,5,256);
+ for(let i=0;i<1400;i++){gp.fillStyle=`rgba(220,232,255,${rp()*.04})`;gp.fillRect(rp()*256,rp()*256,1,2)}
+ // 3. 滑板砂紙面貼圖（細微黑砂粒＋中央暖木色條紋鏤空）
+ const cG=document.createElement('canvas');cG.width=256;cG.height=512;
+ const gg=cG.getContext('2d'),rg=rng(4103);
+ gg.fillStyle='#1d1f23';gg.fillRect(0,0,256,512);
+ for(let i=0;i<14000;i++){
+  const v=rg();
+  gg.fillStyle=v<.6?`rgba(10,11,13,${.25+rg()*.3})`:`rgba(175,182,190,${.08+rg()*.18})`;
+  gg.fillRect(rg()*256,rg()*512,1.5,1.5);
+ }
+ // 中央鏤空木紋賽道線與踩踏痕
+ gg.fillStyle='#c48947';gg.fillRect(118,26,20,460);
+ gg.fillStyle='#f0563a';gg.fillRect(125,26,6,460);
+ gg.fillStyle='rgba(205,198,185,.12)';
+ gg.beginPath();gg.ellipse(128,145,56,42,0,0,PI*2);gg.fill();
+ gg.beginPath();gg.ellipse(128,370,56,42,0,0,PI*2);gg.fill();
+ // 4. 滑板側邊層壓楓木紋貼圖
+ const cW=document.createElement('canvas');cW.width=cW.height=256;
+ const gw=cW.getContext('2d');
+ gw.fillStyle='#c88a45';gw.fillRect(0,0,256,256);
+ const plies=['#d9a566','#8e5729','#d39a58','#6f3f1d','#d9a566','#9a5f2e','#c88a45'];
+ for(let i=0;i<plies.length;i++){
+  gw.fillStyle=plies[i];gw.fillRect(0,i*36,256,36);
+ }
+ for(let y=0;y<256;y+=2){
+  gw.fillStyle=`rgba(65,34,12,${.05+.08*noise(y*.15,7)})`;
+  gw.fillRect(0,y,256,2);
+ }
+ const tS=makeCanvasTex(cS,true),tP=makeCanvasTex(cP,true),tG=makeCanvasTex(cG,true),tW=makeCanvasTex(cW,true);
+ tS.wrapS=tS.wrapT=tP.wrapS=tP.wrapT=tW.wrapS=tW.wrapT=T.RepeatWrapping;
+ return{shirt:tS,pant:tP,grip:tG,wood:tW};
+}
+
+function makeSkateWheelGeo(){
+ const g=new Geo(),N=12,r=.045,hw=.028,rHub=.021,bv=.007;
+ const cy=col('#29c2b5'),cyD=col('#1b9187'),core=col('#262a32'),sp=col('#dbe2e8');
+ const pt=(a,X,rad)=>[X,sin(a)*rad,cos(a)*rad];
+ for(let i=0;i<N;i++){
+  const a=i/N*2*PI,b=(i+1)/N*2*PI;
+  g.quad(pt(a,-hw+bv,r),pt(b,-hw+bv,r),pt(b,hw-bv,r),pt(a,hw-bv,r),cy);
+  g.quad(pt(a,-hw,r-bv),pt(b,-hw,r-bv),pt(b,-hw+bv,r),pt(a,-hw+bv,r),cyD);
+  g.quad(pt(a,hw-bv,r),pt(b,hw-bv,r),pt(b,hw,r-bv),pt(a,hw,r-bv),cyD);
+  g.quad(pt(a,-hw,rHub),pt(b,-hw,rHub),pt(b,-hw,r-bv),pt(a,-hw,r-bv),cy);
+  g.quad(pt(a,hw,r-bv),pt(b,hw,r-bv),pt(b,hw,rHub),pt(a,hw,rHub),cy);
+  g.tri([-hw+.004,0,0],pt(b,-hw+.004,rHub),pt(a,-hw+.004,rHub),core);
+  g.tri([hw-.004,0,0],pt(a,hw-.004,rHub),pt(b,hw-.004,rHub),core);
+ }
+ for(let s=0;s<5;s++){
+  const a=s/5*2*PI,da=.2;
+  g.quad(pt(a-da,-hw+.002,.005),pt(a+da,-hw+.002,.005),pt(a+da*.7,-hw+.002,rHub*.95),pt(a-da*.7,-hw+.002,rHub*.95),sp);
+  g.quad(pt(a+da,hw-.002,.005),pt(a-da,hw-.002,.005),pt(a-da*.7,hw-.002,rHub*.95),pt(a+da*.7,hw-.002,rHub*.95),sp);
+ }
+ return g.make();
+}
+
+function makeLoftMesh(rings,segs,mat,capStart=true,capEnd=true){
+ const vCount=rings*segs+(capStart?1:0)+(capEnd?1:0);
+ const pos=new Float32Array(vCount*3),nor=new Float32Array(vCount*3),uv=new Float32Array(vCount*2);
+ for(let ri=0;ri<rings;ri++){
+  const v=1-ri/max(1,rings-1);
+  for(let si=0;si<segs;si++){
+   const idx=(ri*segs+si)*2;
+   uv[idx]=si/segs;uv[idx+1]=v;
+  }
+ }
+ let capS=-1,capE=-1,cur=rings*segs;
+ if(capStart){capS=cur++;uv[capS*2]=.5;uv[capS*2+1]=1}
+ if(capEnd){capE=cur++;uv[capE*2]=.5;uv[capE*2+1]=0}
+ const ix=[];
+ for(let ri=0;ri<rings-1;ri++){
+  for(let si=0;si<segs;si++){
+   const nsi=(si+1)%segs;
+   const a0=ri*segs+si,a1=ri*segs+nsi,b0=(ri+1)*segs+si,b1=(ri+1)*segs+nsi;
+   ix.push(a0,a1,b1,a0,b1,b0);
+  }
+ }
+ if(capStart){
+  for(let si=0;si<segs;si++)ix.push(capS,(si+1)%segs,si);
+ }
+ if(capEnd){
+  const base=(rings-1)*segs;
+  for(let si=0;si<segs;si++)ix.push(capE,base+si,base+(si+1)%segs);
+ }
+ const geo=new T.BufferGeometry();
+ geo.setAttribute('position',new T.BufferAttribute(pos,3).setUsage(T.DynamicDrawUsage));
+ geo.setAttribute('normal',new T.BufferAttribute(nor,3).setUsage(T.DynamicDrawUsage));
+ geo.setAttribute('uv',new T.BufferAttribute(uv,2));
+ geo.setIndex(ix);
+ const mesh=new T.Mesh(geo,mat);
+ mesh.castShadow=true;mesh.receiveShadow=true;
+ mesh.userData={rings,segs,capS,capE};
+ return mesh;
+}
+
+const _pA=new V3(),_pB=new V3(),_pC=new V3(),_p0=new V3(),_p1=new V3(),_p2=new V3();
+const _tV=new V3(),_uV=new V3(),_vV=new V3(),_nV=new V3();
+
+function evalQuadSpline(out,p0,p1,p2,t){
+ const it=1-t;
+ out.set(
+  it*it*p0.x+2*it*t*p1.x+t*t*p2.x,
+  it*it*p0.y+2*it*t*p1.y+t*t*p2.y,
+  it*it*p0.z+2*it*t*p1.z+t*t*p2.z
+ );
+}
+function evalQuadTang(out,p0,p1,p2,t){
+ const it=1-t;
+ out.set(
+  2*it*(p1.x-p0.x)+2*t*(p2.x-p1.x),
+  2*it*(p1.y-p0.y)+2*t*(p2.y-p1.y),
+  2*it*(p1.z-p0.z)+2*t*(p2.z-p1.z)
+ );
+ const l=out.length();
+ if(l>1e-5)out.divideScalar(l);else out.set(0,1,0);
+}
+
+// 更新平滑連續管狀曲面（平行傳輸座標系，任何彎折都不會扭轉或分段）
+function updateSplineLoft(mesh,p0,p1,p2,rFn,refAxis,t0=0,t1=1,flutterFn=null){
+ const{rings,segs,capS,capE}=mesh.userData;
+ const pos=mesh.geometry.attributes.position.array;
+ let hasU=false;
+ for(let ri=0;ri<rings;ri++){
+  const f=ri/max(1,rings-1),t=lerp(t0,t1,f);
+  evalQuadSpline(_pA,p0,p1,p2,t);
+  evalQuadTang(_tV,p0,p1,p2,t);
+  if(!hasU){
+   _uV.copy(refAxis).addScaledVector(_tV,-refAxis.dot(_tV));
+   if(_uV.lengthSq()<1e-5)_uV.set(1,0,0).addScaledVector(_tV,-_tV.x);
+   if(_uV.lengthSq()<1e-5)_uV.set(0,0,1).addScaledVector(_tV,-_tV.z);
+   _uV.normalize();
+   hasU=true;
+  }else{
+   _uV.addScaledVector(_tV,-_uV.dot(_tV));
+   if(_uV.lengthSq()<1e-5)_uV.set(1,0,0);
+   _uV.normalize();
+  }
+  _vV.crossVectors(_tV,_uV).normalize();
+  const rad=rFn(f),rx=Array.isArray(rad)?rad[0]:rad,rz=Array.isArray(rad)?rad[1]:rad;
+  for(let si=0;si<segs;si++){
+   const ang=si/segs*2*PI,ca=cos(ang),sa=sin(ang);
+   let ox=_uV.x*rx*ca+_vV.x*rz*sa;
+   let oy=_uV.y*rx*ca+_vV.y*rz*sa;
+   let oz=_uV.z*rx*ca+_vV.z*rz*sa;
+   if(flutterFn){
+    const fl=flutterFn(f,ang,_uV,_vV);
+    ox+=fl[0];oy+=fl[1];oz+=fl[2];
+   }
+   const o=(ri*segs+si)*3;
+   pos[o]=_pA.x+ox;pos[o+1]=_pA.y+oy;pos[o+2]=_pA.z+oz;
+  }
+  if(ri===0&&capS>=0){pos[capS*3]=_pA.x;pos[capS*3+1]=_pA.y;pos[capS*3+2]=_pA.z}
+  if(ri===rings-1&&capE>=0){pos[capE*3]=_pA.x;pos[capE*3+1]=_pA.y;pos[capE*3+2]=_pA.z}
+ }
+ mesh.geometry.attributes.position.needsUpdate=true;
+ mesh.geometry.computeVertexNormals();
+}
+
+function makeSkateShoe(ma){
+ const grp=new T.Group();
+ const addM=(geo,m)=>{const o=new T.Mesh(geo,m);o.castShadow=true;grp.add(o);return o};
+ // 深色橡膠鞋底＋白色硫化中底
+ const sole=new T.Mesh(new T.BoxGeometry(.105,.022,.23),ma.blk);sole.position.set(0,-.024,-.01);grp.add(sole);
+ const fox=addM(new T.BoxGeometry(.11,.028,.238),ma.shoe);fox.position.set(0,-.006,-.01);
+ // 圓潤帆布鞋面與護頭
+ const upper=addM(new T.SphereGeometry(1,12,9),ma.shoe);upper.scale.set(.056,.042,.115);upper.position.set(0,.022,-.01);
+ const toe=addM(new T.SphereGeometry(1,10,8),ma.shoe);toe.scale.set(.052,.032,.058);toe.position.set(0,.014,-.088);
+ // 深藍鞋側飾條與鞋帶條紋
+ const side=addM(new T.BoxGeometry(.113,.024,.09),ma.pant);side.position.set(0,.02,.015);
+ for(let i=0;i<3;i++){
+  const lc=addM(new T.BoxGeometry(.056,.008,.012),ma.shoe);lc.position.set(0,.052-i*.004,-.055+i*.024);
+ }
+ return grp;
+}
+
+function makeSlideGlove(ma){
+ const grp=new T.Group();
+ // 手套主體＋護腕
+ const palm=new T.Mesh(new T.SphereGeometry(.048,10,8),ma.blk);palm.scale.set(1.05,.72,1.25);palm.castShadow=true;grp.add(palm);
+ const cuff=new T.Mesh(new T.CylinderGeometry(.042,.045,.045,10),ma.shirt);cuff.rotation.x=PI/2;cuff.position.z=.045;cuff.castShadow=true;grp.add(cuff);
+ // 下坡專用白色圓形磨塊（slide puck）
+ const puck=new T.Mesh(new T.CylinderGeometry(.032,.032,.014,12),ma.shoe);puck.position.set(0,-.034,-.005);puck.castShadow=true;grp.add(puck);
+ return grp;
+}
+
 function skater(){
  const g=new T.Group(),tilt=new T.Group(),lean=new T.Group(),fig=new T.Group();g.add(tilt);tilt.add(lean);lean.add(fig);
- const ma={};for(const[k,c]of Object.entries({pant:'#3d5688',shirt:'#f0563a',skin:'#d99a72',shoe:'#f3f0e6',hel:'#ffd23e',blk:'#22252b',deck:'#c88a45',wheel:'#29c2b5'}))ma[k]=lit({color:c});
- const add=(geo,m,p=fig)=>{const o=new T.Mesh(geo,ma[m]);o.castShadow=true;p.add(o);return o};
+ const tex=makeClothTextures();
+ const ma={
+  pant:litStd({map:tex.pant,roughness:.85,metalness:0}),
+  shirt:litStd({map:tex.shirt,roughness:.82,metalness:0}),
+  skin:litStd({color:'#d99a72',roughness:.68,metalness:0}),
+  shoe:litStd({color:'#f3f0e6',roughness:.7,metalness:0}),
+  hel:litStd({color:'#ffd23e',roughness:.24,metalness:.08}),
+  blk:litStd({color:'#22252b',roughness:.55,metalness:.1}),
+  metal:litStd({color:'#bcc4cc',roughness:.28,metalness:.75}),
+  grip:litStd({map:tex.grip,roughness:.95,metalness:0}),
+  wood:litStd({map:tex.wood,roughness:.52,metalness:.04})
+ };
+ // 詳細長板（砂紙面、層壓楓木側邊、鋁合金輪架＋紅培林、4 顆旋轉滑板輪）
  const deck=new T.Group();fig.add(deck);
  const sh=new T.Shape();sh.moveTo(-.07,-.5);sh.quadraticCurveTo(-.13,-.3,-.125,0);sh.quadraticCurveTo(-.13,.3,-.07,.5);sh.quadraticCurveTo(0,.56,.07,.5);sh.quadraticCurveTo(.13,.3,.125,0);sh.quadraticCurveTo(.13,-.3,.07,-.5);sh.quadraticCurveTo(0,-.56,-.07,-.5);
- const dg=new T.ExtrudeGeometry(sh,{depth:.022,bevelEnabled:false,curveSegments:6});dg.rotateX(-PI/2);add(dg,'deck',deck).position.y=.115;
- const wg=new T.CylinderGeometry(.045,.045,.06,10);wg.rotateZ(PI/2);for(const x of[-.12,.12])for(const z of[-.34,.34]){const w=add(wg,'wheel',deck);w.position.set(x,.046,z)}
- for(const z of[-.34,.34]){const t=add(new T.BoxGeometry(.2,.03,.05),'blk',deck);t.position.set(0,.075,z)}
- const bones=BONE.map(([a,b,r,m])=>{const o=add(new T.CylinderGeometry(r*(m==='shirt'&&r===.15?1.12:.9),r,1,10),m);o.userData={a:JN.indexOf(a),b:JN.indexOf(b)};return o});
- const balls=[['kF',.085,'pant'],['kB',.085,'pant'],['hip',.15,'pant'],['ch',.17,'shirt'],['sF',.095,'shirt'],['sB',.095,'shirt'],['eF',.052,'shirt'],['eB',.052,'shirt'],['hF',.062,'blk'],['hB',.062,'blk']].map(([a,r,m])=>{const o=add(new T.SphereGeometry(r,12,9),m);o.userData={a:JN.indexOf(a)};return o});
- const shoes=['fF','fB'].map(a=>{const o=add(new T.SphereGeometry(1,10,8),'shoe');o.scale.set(.15,.065,.07);o.userData={a:JN.indexOf(a)};return o});
- const head=new T.Group();fig.add(head);const f=add(new T.SphereGeometry(.105,14,12),'skin',head);f.scale.set(.95,1.12,1);const hg=new T.SphereGeometry(.135,16,10,0,2*PI,0,PI*.56),hm=add(hg,'hel',head);hm.position.y=.03;hm.scale.set(.95,1,1.12);const vis=add(new T.BoxGeometry(.18,.05,.06),'blk',head);vis.position.set(0,.02,-.1);
- scene.add(g);sk={g,tilt,lean,fig,deck,bones,balls,shoes,head,j:POSE.carve.slice()}}
-const va=new V3(),vb=new V3(),UP=new V3(0,1,0);
-function pose(tk,sl,wob,wobAmt=0){const j=sk.j,S=sl>0?POSE.toe:POSE.heel,a=abs(sl);for(let i=0;i<j.length;i++)j[i]=lerp(lerp(POSE.carve[i],POSE.tuck[i],tk),S[i],a);
+ const dg=new T.ExtrudeGeometry(sh,{depth:.018,bevelEnabled:true,bevelThickness:.004,bevelSize:.004,bevelSegments:2,curveSegments:10});
+ dg.rotateX(-PI/2);
+ const deckMesh=new T.Mesh(dg,ma.wood);deckMesh.position.y=.115;deckMesh.castShadow=deckMesh.receiveShadow=true;deck.add(deckMesh);
+ // 頂部砂紙面（正規化 UV 使砂粒與中線清晰對齊）
+ const gpGeo=new T.ShapeGeometry(sh,10);gpGeo.rotateX(-PI/2);
+ const gPos=gpGeo.attributes.position,gUv=gpGeo.attributes.uv;
+ for(let i=0;i<gPos.count;i++){gUv.setXY(i,gPos.getX(i)/.26+.5,gPos.getZ(i)/1.12+.5)}
+ const gripMesh=new T.Mesh(gpGeo,ma.grip);gripMesh.position.y=.138;gripMesh.receiveShadow=true;deck.add(gripMesh);
+ // 輪架（底板、金屬輪軸、紅色 PU 緩衝墊）與 4 顆會轉的滑板輪
+ const swGeo=makeSkateWheelGeo(),wheels=[];
+ for(const z of[-.34,.34]){
+  const base=new T.Mesh(new T.BoxGeometry(.07,.014,.085),ma.blk);base.position.set(0,.108,z);deck.add(base);
+  const bush=new T.Mesh(new T.CylinderGeometry(.016,.018,.024,8),ma.shirt);bush.position.set(0,.088,z);deck.add(bush);
+  const hang=new T.Mesh(new T.CylinderGeometry(.012,.012,.22,8),ma.metal);hang.rotation.z=PI/2;hang.position.set(0,.046,z);hang.castShadow=true;deck.add(hang);
+  for(const x of[-.122,.122]){
+   const w=new T.Mesh(swGeo,M.vehBody);w.position.set(x,.046,z);w.castShadow=true;deck.add(w);wheels.push(w);
+  }
+ }
+ // 連續平滑人體曲面（完全取代舊分段圓柱與球體）
+ const torso=makeLoftMesh(10,16,ma.shirt,true,true);
+ const pelvis=makeLoftMesh(6,14,ma.pant,true,true);
+ const legF=makeLoftMesh(12,12,ma.pant,true,true);
+ const legB=makeLoftMesh(12,12,ma.pant,true,true);
+ const slvF=makeLoftMesh(7,12,ma.shirt,true,false);
+ const slvB=makeLoftMesh(7,12,ma.shirt,true,false);
+ const armF=makeLoftMesh(7,10,ma.skin,true,true);
+ const armB=makeLoftMesh(7,10,ma.skin,true,true);
+ const neck=makeLoftMesh(5,10,ma.skin,true,true);
+ fig.add(torso,pelvis,legF,legB,slvF,slvB,armF,armB,neck);
+ // 滑板鞋與下坡磨塊手套
+ const shoes=[makeSkateShoe(ma),makeSkateShoe(ma)];
+ shoes[0].userData={a:0};shoes[1].userData={a:1};
+ const gloves=[makeSlideGlove(ma),makeSlideGlove(ma)];
+ fig.add(shoes[0],shoes[1],gloves[0],gloves[1]);
+ // 細緻頭部與黃色下坡安全帽（含通風槽、內襯邊框、反射護目鏡與綁帶）
+ const head=new T.Group();fig.add(head);
+ const face=new T.Mesh(new T.SphereGeometry(.102,16,12),ma.skin);face.scale.set(.94,1.12,1);face.castShadow=true;head.add(face);
+ const hm=new T.Mesh(new T.SphereGeometry(.134,20,14,0,2*PI,0,PI*.59),ma.hel);hm.position.y=.028;hm.scale.set(.96,1.02,1.13);hm.castShadow=true;head.add(hm);
+ const hmRim=new T.Mesh(new T.TorusGeometry(.125,.012,8,20),ma.blk);hmRim.rotation.x=PI/2;hmRim.position.set(0,.01,.005);hmRim.scale.set(.96,1.12,1);head.add(hmRim);
+ // 安全帽頂部通風孔與深色飾條
+ const stripe=new T.Mesh(new T.BoxGeometry(.028,.025,.21),ma.blk);stripe.position.set(0,.152,.01);head.add(stripe);
+ // 反射護目鏡與綁帶
+ const visor=new T.Mesh(new T.CylinderGeometry(.116,.116,.052,14,1,true,PI*.68,PI*.64),M.vehGlass);
+ visor.position.set(0,.02,-.015);visor.scale.set(.98,1,1.08);head.add(visor);
+ const strap=new T.Mesh(new T.TorusGeometry(.128,.011,6,18),ma.blk);strap.rotation.x=PI/2;strap.position.set(0,.028,.01);strap.scale.set(.97,1.13,1);head.add(strap);
+ // 下巴扣帶
+ const chin=new T.Mesh(new T.TorusGeometry(.088,.007,6,14,PI),ma.blk);chin.rotation.z=PI;chin.position.set(0,-.028,-.01);head.add(chin);
+ scene.add(g);
+ sk={g,tilt,lean,fig,deck,wheels,torso,pelvis,legF,legB,slvF,slvB,armF,armB,neck,shoes,gloves,head,j:POSE.carve.slice()};
+}
+const va=new V3(),vb=new V3(),vc=new V3(),vd=new V3(),UP=new V3(0,1,0);
+function pose(tk,sl,wob,wobAmt=0){
+ const j=sk.j,S=sl>0?POSE.toe:POSE.heel,a=abs(sl);
+ for(let i=0;i<j.length;i++)j[i]=lerp(lerp(POSE.carve[i],POSE.tuck[i],tk),S[i],a);
  for(const i of[4,5,6,7,8,9,10])j[i*3+1]+=wob;
  if(wobAmt>0){
   const sw=sin((G?G.t:0)*TUNE.wobFreq)*.14*wobAmt;
@@ -2879,9 +3470,79 @@ function pose(tk,sl,wob,wobAmt=0){const j=sk.j,S=sl>0?POSE.toe:POSE.heel,a=abs(s
   j[10*3]-=.22*wobAmt;j[10*3+1]+=.12*wobAmt-sw;j[10*3+2]+=.18*wobAmt;
   j[12*3]-=.44*wobAmt;j[12*3+1]+=.22*wobAmt-sw*1.4;j[12*3+2]+=.28*wobAmt;
  }
- for(const b of sk.bones){const A=b.userData.a*3,B=b.userData.b*3;va.set(j[A],j[A+1],j[A+2]);vb.set(j[B],j[B+1],j[B+2]).sub(va);const l=vb.length();b.position.copy(va).addScaledVector(vb,.5);b.scale.y=l;b.quaternion.setFromUnitVectors(UP,vb.divideScalar(l))}
- for(const b of[...sk.balls,...sk.shoes]){const A=b.userData.a*3;b.position.set(j[A],j[A+1],j[A+2])}
- sk.head.position.set(j[18],j[19]+.03,j[20])}
+ const J=(idx,out)=>out.set(j[idx*3],j[idx*3+1],j[idx*3+2]);
+ const tNow=G?G.t:0,wind=G&&!G.dead?clamp(G.v/TUNE.clothWindSpeedRef,0,1):0;
+ // 讀取各關節
+ const pFF=J(0,new V3()),pFB=J(1,new V3()),pKF=J(2,new V3()),pKB=J(3,new V3());
+ const pHip=J(4,new V3()),pCh=J(5,new V3()),pHd=J(6,new V3());
+ const pSF=J(7,new V3()),pSB=J(8,new V3()),pEF=J(9,new V3()),pEB=J(10,new V3()),pHF=J(11,new V3()),pHB=J(12,new V3());
+ // 肩膀軸線（作為軀幹橫向參考）
+ const shAxis=va.subVectors(pSF,pSB);
+ if(shAxis.lengthSq()<1e-5)shAxis.set(0,0,-1);else shAxis.normalize();
+ const shMid=vb.addVectors(pSF,pSB).multiplyScalar(.5);
+ // 1. 連續平滑紅上衣軀幹（下襬略外展且高速時受風自然飄動，無鋸齒）
+ const hemPt=_p0.copy(pHip).lerp(pCh,-.1);
+ const midTorso=_p1.copy(pHip).lerp(pCh,.56);
+ const colPt=_p2.copy(shMid).lerp(pHd,.46);
+ const hemFl=TUNE.clothHemFlutter*wind;
+ updateSplineLoft(sk.torso,hemPt,midTorso,colPt,f=>{
+  // 沿軀幹剖面：寬鬆下襬（包覆褲頭無穿模）-> 收腰 -> 寬厚胸肩 -> 貼合圓領口
+  const rx=f<.2?lerp(.188,.165,f/.2):f<.76?lerp(.165,.215,(f-.2)/.56):lerp(.215,.082,(f-.76)/.24);
+  const rz=f<.2?lerp(.164,.144,f/.2):f<.76?lerp(.144,.152,(f-.2)/.56):lerp(.152,.074,(f-.76)/.24);
+  return[rx,rz];
+ },shAxis,0,1,hemFl>.001?(f,ang,U_,V_)=>{
+  const w=max(0,1-f*2.6);
+  if(w<=0)return[0,0,0];
+  const wave=(sin(tNow*TUNE.clothWindFreq+ang*2)+.45*sin(tNow*TUNE.clothWindFreq*1.45-ang*3))*hemFl*w*w;
+  return[U_.x*wave*cos(ang)+V_.x*wave*sin(ang),wave*.25,U_.z*wave*cos(ang)+V_.z*wave*sin(ang)+.028*wind*w*w];
+ }:null);
+ // 2. 無縫骨盆／褲頭橋接（收斂在上衣下襬內，確保深蹲與甩尾絕不穿模）
+ const pelvTop=_p0.copy(pHip).lerp(pCh,.08);
+ const pelvMid=_p1.copy(pHip).addScaledVector(UP,-.02);
+ const pelvBot=_p2.copy(pHip).addScaledVector(UP,-.08);
+ updateSplineLoft(sk.pelvis,pelvBot,pelvMid,pelvTop,f=>[lerp(.118,.134,sin(f*PI)),lerp(.104,.118,sin(f*PI))],shAxis,0,1);
+ // 3. 連續平滑雙腿（骨盆 -> 圓滑膝蓋 -> 褲腳包覆滑板鞋）
+ const legRootF=_p0.copy(pHip).lerp(pKF,.15).addScaledVector(shAxis,.045);
+ const legRootB=_p0.clone().copy(pHip).lerp(pKB,.15).addScaledVector(shAxis,-.045);
+ const ankF=_p2.copy(pFF).addScaledVector(UP,.02);
+ updateSplineLoft(sk.legF,legRootF,pKF,ankF,f=>lerp(.102,.064,f)+.007*sin(f*PI),UP,0,1);
+ const ankB=_p2.copy(pFB).addScaledVector(UP,.02);
+ updateSplineLoft(sk.legB,legRootB,pKB,ankB,f=>lerp(.102,.064,f)+.007*sin(f*PI),UP,0,1);
+ // 4. 連續平滑雙臂（袖子＋小臂無縫銜接，高速時袖口微飄動）
+ const cuffFl=TUNE.clothCuffFlutter*wind;
+ const cuffFn=cuffFl>.001?(f,ang,U_,V_)=>{
+  const w=max(0,(f-.45)/.55);
+  if(w<=0)return[0,0,0];
+  const wave=sin(tNow*TUNE.clothWindFreq*1.15+ang*2)*cuffFl*w*w;
+  return[U_.x*wave*cos(ang)+V_.x*wave*sin(ang),0,U_.z*wave*cos(ang)+V_.z*wave*sin(ang)+.012*wind*w];
+ }:null;
+ const shFIn=_p0.copy(pSF).lerp(shMid,.18);
+ const shBIn=vc.copy(pSB).lerp(shMid,.18);
+ updateSplineLoft(sk.slvF,shFIn,pEF,pHF,f=>lerp(.088,.066,f),UP,0,.48,cuffFn);
+ updateSplineLoft(sk.armF,shFIn,pEF,pHF,f=>lerp(.054,.038,f),UP,.43,1);
+ updateSplineLoft(sk.slvB,shBIn,pEB,pHB,f=>lerp(.088,.066,f),UP,0,.48,cuffFn);
+ updateSplineLoft(sk.armB,shBIn,pEB,pHB,f=>lerp(.054,.038,f),UP,.43,1);
+ // 5. 平滑短頸部（自然人體比例）
+ const nkBot=_p0.copy(shMid).lerp(pHd,.36);
+ const nkMid=_p1.copy(nkBot).lerp(pHd,.55);
+ updateSplineLoft(sk.neck,nkBot,nkMid,pHd,f=>lerp(.062,.054,f),shAxis,0,1);
+ // 6. 滑板鞋定位與方向（貼合板面）
+ sk.shoes[0].position.set(pFF.x,pFF.y-.005,pFF.z);sk.shoes[0].rotation.set(0,PI*.38,0);
+ sk.shoes[1].position.set(pFB.x,pFB.y-.005,pFB.z);sk.shoes[1].rotation.set(0,PI*.46,0);
+ // 7. 下坡手套沿前臂方向定位
+ const orientGlove=(glv,pE,pH)=>{
+  glv.position.copy(pH);
+  vd.subVectors(pH,pE);
+  if(vd.lengthSq()>1e-5){
+   vd.normalize();
+   glv.quaternion.setFromUnitVectors(new V3(0,0,-1),vd);
+  }
+ };
+ orientGlove(sk.gloves[0],pEF,pHF);
+ orientGlove(sk.gloves[1],pEB,pHB);
+ // 8. 頭部與安全帽
+ sk.head.position.set(pHd.x,pHd.y+.012,pHd.z);
+}
 
 /* ---------- 粒子與胎痕 ---------- */
 const PN=160;let pt,pi=0,mk,mi=0,mPrev=[null,null];const PP=[];
@@ -3212,6 +3873,7 @@ function view(dt){
  if(G.dead){const q=min(1,G.dead*3);sk.fig.rotation.x=-G.spin;sk.fig.position.y=.35*q+abs(sin(G.spin))*.35*min(1,G.v/4);sk.deck.position.set(.6*q*2,.25*sin(min(G.dead*2.5,PI)),-G.dead*1.2);sk.deck.rotation.y=0;pose(.8,0,0,0)}
  else{sk.fig.rotation.x=0;sk.fig.position.y=0;sk.deck.position.set(0,0,0);sk.deck.rotation.y=wobOsc*.28;sk.deck.rotation.z=G.st*.12+wobOsc*.18;pose(G.tk*(1-a),G.sl,sin(G.t*21)*.006*k+sin(G.t*2.1)*.008,wobVis)}
  sk.head.rotation.y=G.sl*1.0-.0+(1-a)*.0;sk.head.rotation.x=G.tk*.15;
+ if(dt&&sk.wheels)for(const w of sk.wheels)w.rotation.x-=G.v*dt/.045;
  // 甩尾煙、胎痕
  if(!G.dead&&a>.45&&G.v>5){const yw=hd+G.sl*1.15,fx_=sin(yw),fz=-cos(yw);[-.34,.34].forEach((o,i)=>{wp.set(X+fx_*o,Y,Z+fz*o);mark(i,wp,rx,rz);if(dt&&Math.random()<dt*34)puff({x:wp.x,y:wp.y+.08,z:wp.z},[sin(hd)*G.v*.35+(Math.random()-.5),.5+Math.random()*.6,-cos(hd)*G.v*.35],[.95,.9,.86,.3],.5,.75)})}else mPrev=[null,null];
  if(G.scr>0&&dt)for(let i=0;i<2;i++)puff({x:X+rx*Math.sign(G.x)*.4,y:Y+.5,z:Z+rz*Math.sign(G.x)*.4},[(Math.random()-.5)*4+sin(hd)*G.v*.6,Math.random()*3,(Math.random()-.5)*4-cos(hd)*G.v*.6],[4,2,.6,1],.07,.4,9);
