@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>濱海下坡</title>
+<meta name="claude:search" content="濱海下坡，台灣東海岸公路的長板下坡遊戲。手指左右拖曳轉向，按住甩尾過彎，閃過小貨車、機車和落石，從花蓮一路滑到台東。3D 低多邊形畫面，太平洋日出景色，手機觸控或鍵盤都能玩。Downhill longboard racing game.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@900&display=swap&text=濱海下坡0123456789,">
+<style>
+:root{color-scheme:dark;--sign:#0b6b46;--blue:#1c4fa0;--y:#ffd23e;--ink:#fff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#6d6f93;color:var(--ink);font:16px/1.5 "PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+canvas{display:block;position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+.n{font-family:"Noto Sans TC","PingFang TC",sans-serif;font-weight:900;font-variant-numeric:tabular-nums}
+.hud{position:fixed;pointer-events:none;text-shadow:0 1px 10px #0007,0 0 2px #0008;transition:opacity .3s}
+body:not(.play) .hud{opacity:0}
+#sc{left:18px;top:14px;font-size:34px;line-height:1}#cb{display:block;margin-top:6px;font-size:18px;color:var(--y)}
+#nx{left:0;right:0;bottom:22px;text-align:center;font-size:15px;font-weight:600}#nx b{display:block;font-size:20px}
+#sp{left:18px;bottom:20px;line-height:1}#sp b{font-size:46px}#sp small{font-size:15px;font-weight:600;margin-left:4px}
+#pop{left:0;right:0;top:21%;text-align:center;font-size:30px;font-weight:800;line-height:1.25;opacity:0}
+#pop small{display:block;font-size:19px;color:var(--y)}
+#warn{left:50%;top:34%;margin-left:-34px;width:68px;height:68px;opacity:0!important}
+.play #warn.on{opacity:1!important}#warn.l svg{transform:scaleX(-1)}
+#sl{position:fixed;right:16px;bottom:18px;width:104px;height:104px;border-radius:50%;border:3px solid #fff;background:#0b6b46d9;color:#fff;font-family:inherit;font-size:22px;font-weight:700;line-height:1;padding:0;touch-action:none;transition:transform .1s,background .1s}
+#sl.on{background:var(--y);color:#1b2430;transform:scale(.93)}body:not(.play) #sl,body:not(.play) #pa{display:none}
+.ic{position:fixed;top:12px;width:44px;height:44px;border:0;border-radius:10px;background:#0005;color:#fff;padding:11px}
+#pa{right:64px}#mu{right:12px}.ic svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}#mu.off .w{display:none}#mu:not(.off) .x{display:none}
+#st{position:fixed;width:120px;height:44px;margin:-22px 0 0 -60px;border-radius:22px;border:2px solid #fff8;pointer-events:none;opacity:0;transition:opacity .15s}#st.on{opacity:.85}
+#st i{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px;border-radius:50%;background:#fff}
+.pane{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:9vh 20px 5vh;text-align:center;background:linear-gradient(#10204a99,#10204a00 42%,#0b173000 55%,#0b1730c0);transition:opacity .35s}
+.pane[hidden]{display:none}
+h1{margin:0;font-size:clamp(64px,21vw,118px);line-height:1;letter-spacing:-.02em;text-shadow:0 4px 30px #10204a80}
+.sub{margin:12px 0 0;font-size:18px;font-weight:600;text-shadow:0 1px 8px #0008}
+.sign{width:min(100%,400px);background:var(--sign);border:3px solid #fff;outline:3px solid var(--sign);border-radius:14px;padding:16px 18px 18px;box-shadow:0 14px 40px #0006}
+.sign p{margin:0 0 6px;font-size:16px;display:flex;gap:12px;text-align:left}.sign p b{flex:none;width:5.2em}
+button.go{display:block;width:100%;min-height:56px;margin-top:14px;border:0;border-radius:9px;background:var(--y);color:#1b2430;font-family:inherit;font-size:22px;font-weight:800;line-height:1;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px}
+#res{font-size:clamp(56px,18vw,92px);line-height:1}#over h2{margin:0 0 4px;font-size:26px}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:0;text-align:left}dt{font-size:14px;opacity:.9}dd{margin:0;font-size:22px;font-weight:800;line-height:1.2}
+#err{position:fixed;inset:0;display:grid;place-items:center;padding:30px;text-align:center;background:#24305a}#err[hidden]{display:none}
+@media (max-height:520px){.pane{padding:4vh 20px;flex-direction:row;gap:24px}h1{font-size:72px}#res{font-size:60px}#sl{right:26px}#pop{top:10%}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<canvas id="c" aria-label="長板下坡遊戲畫面"></canvas>
+<div id="sc" class="hud"><span class="n" id="scn">0</span><span id="cb" class="n"></span></div>
+<div id="sp" class="hud"><b class="n" id="spn">0</b><small>km/h</small></div>
+<div id="nx" class="hud"><span id="nxd"></span><b id="nxn"></b></div>
+<div id="pop" class="hud"></div>
+<div id="warn" class="hud"><svg viewBox="0 0 68 68"><path d="M34 5 64 60H4Z" fill="#fff" stroke="#d3222a" stroke-width="7" stroke-linejoin="round"/><path d="M28 53V42q0-6 6-6h4" fill="none" stroke="#111" stroke-width="5"/><path d="m37 28 10 8-10 8z" fill="#111"/></svg></div>
+<div id="st"><i></i></div>
+<button id="sl" type="button">甩尾</button>
+<button id="pa" class="ic" type="button" aria-label="暫停"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+<button id="mu" class="ic" type="button" aria-label="聲音開關"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/><path class="x" d="m17 10 4 4m0-4-4 4"/></svg></button>
+<div class="pane" id="home"><div><h1 class="n">濱海<br>下坡</h1><p class="sub">迎著日出，從花蓮一路滑到台東</p></div>
+<div class="sign"><p><b>左右拖曳</b><span>轉向，手指放哪都行</span></p><p><b>按住甩尾</b><span>急彎減速、轉更緊，還能得分</span></p><p><b>貼身超車</b><span>擦過車邊，分數倍率往上疊</span></p><button class="go" id="go" type="button">出發</button></div></div>
+<div class="pane" id="over" hidden><div><h2 id="ot"></h2><div class="n" id="res">0</div><p class="sub" id="ob"></p></div>
+<div class="sign"><dl id="od"></dl><button class="go" id="again" type="button">再滑一次</button></div></div>
+<div class="pane" id="hold" hidden><div><h1 class="n" style="font-size:64px">暫停</h1></div><div class="sign" style="padding-top:4px"><button class="go" id="res2" type="button">繼續</button></div></div>
+<div id="err" hidden>這台裝置的瀏覽器無法啟動 3D 畫面（WebGL）。更新瀏覽器，或換一台裝置再試。</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="game.js"></script>
+</body></html>
