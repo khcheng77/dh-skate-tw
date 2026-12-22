@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini（實作者，不論使用哪個模型）
+- 狀態：待驗收
+- 輪到：Claude（驗收者）
 - 階段：3，第 1 批（共 3 批）
 - 本階段退回次數：0
 
@@ -68,6 +68,44 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-22　Gemini　階段 3 第 1 批　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：僅實作階段 3 第 1 批「路面與植物」，未動人物、車輛、山壁、海與後製，也未修改任何玩法、物理與生成規則；新調整數值集中於 `TUNE` 並附註解：
+  1. **路面 PBR 與非重複細節（`roadTextures`、`makeRoadMat`）**：
+     - 改為 `MeshStandardMaterial` 搭配程式產生的 512×512 可無縫平鋪柏油 `map`（暖灰基準維持接近原本 `#a19c96`）、`normalMap`（礦物骨材法線）與 `roughnessMap`（石粒微亮光滑 0.56、膠結縫隙粗糙 0.92），以 `repeat (4, 6.6667)` 對應 `2.4m × 2.4m` 細微顆粒（不再是放大深色方塊），並啟用 mipmaps 與 anisotropic filtering。
+     - 於 `onBeforeCompile` 使用連續里程 `s = vRoadUv.y * 16` 與兩組互不相干週期（19.3m / 31.7m 補丁、14.7m / 25.1m 裂縫）產生非重複的鋸切柏油補丁、密封裂縫、胎壓拋光輪跡與大尺度風化變化，消除每 16 公尺重複問題；裂縫寬度隨距離平滑調整並淡出，避免中距離斷點鋸齒。
+     - 雙黃線與兩側白線保留原本寬度與位置（線性色轉換正確），加入自然磨損但維持清楚辨識度；加上路肩砂塵帶與低角度陽光／天空掠射反光（保留三段天色與原本亮度，不變灰變暗）。
+  2. **植物貼圖與 InstancedMesh（`bleedAlpha`、`createFoliageTextures`、`makePlantMat`、`buildSpeciesGeos`、`plantSys`、`buildChunk`、`drop`）**：
+     - 程式產生兩張 512×512 葉片貼圖（羽狀椰子／檳榔複葉＋林投劍形刺葉簇＋芒草葉與羽狀花穗圖集，以及血桐心盾形大葉葉叢與放射狀葉脈）與一張 128×256 自然起伏環紋樹皮貼圖；使用 O(N) BFS 像素擴散 `bleedAlpha` 補齊透明像素 RGB，防止 mipmap 黑邊。
+     - 實作 5 種東海岸樹種（`coconut` 椰子樹、`betel` 檳榔、`pandanus` 林投、`grass` 芒草、`macaranga` 血桐）加上闊葉林下灌木 `shrub`（取代舊多面體石塊灌木），採彎曲分層葉叢面片與球面法線，搭配 `alphaTest: 0.42` 與 `instanceColor` 色調變化。
+     - 全場共用 10 個全域 `InstancedMesh`（`plantSys` 以 swap-remove 依 chunk 增刪，確保記憶體固定不洩漏），內建嚴格有界的頂點風吹擺動（`uSwayFrac * instH + uFlutter`）與逆光透光（含芒草羽狀花穗高處透光加成）。
+     - 右側山坡加密血桐樹林（每段 56 棵，隨距離放大成連續茂密樹冠）與灌木（32 叢），搭配檳榔群、林投、芒草與椰子樹。
+     - `buildChunk` 預先快取路段取樣點 `rX/rY/rZ/rC/rS` 加速 `plantClear` 急彎內側檢查，將每棵植物含最大擺動半徑的完整包圍圓柱嚴格置於淨空範圍（`>= 5.25m`）之外。
+     - `window.__TEST` 保留所有既有欄位，新增 `plantBounds()` 回傳 `{x, y, z, r, h}`（根部世界座標、含最大擺動水平半徑、高度）。
+- `HANDOFF.md`：更新目前狀態為「待驗收」、輪到 Claude，並新增本次交件回報。
+
+逐條對照規格（完成／未完成／未測試）：
+- 語法檢查 `node --check game.js`：完成（通過）。
+- 路面細緻柏油顆粒、法線／粗糙度貼圖、低角度陽光反光、非重複補丁裂縫與清晰黃白線：完成（已於 Chromium ANGLE/SwiftShader 實測 WebGL1 ES 1.00 與 WebGL2 ES 3.00 著色器編譯與連結皆 `vsOk: true, fsOk: true, linkOk: true`，並目視檢查 `road_albedo`、`road_normal`、`road_roughness` 貼圖與 3 時段 `dawn_250`、`sunrise_3600`、`morning_7300` 透視路面預覽圖）。
+- 植物 5 樹種＋灌木 InstancedMesh、葉片貼圖、風吹擺動、逆光透光：完成（已實測 WebGL1/WebGL2 `plantLeaf`／`plantBark` 著色器編譯連結皆通過，目視檢查 `foliage_palm_atlas`、`foliage_leaf`、`foliage_bark` 貼圖，確認林投葉片未溢出象限、羽葉厚度足夠遠景 mipmap、樹皮環紋自然）。
+- 植物淨空標準與 `plantBounds()` 掛鉤：完成（Node.js 實測 520 段 90,954 筆植物樣本 `violations = 0`，最小淨空 `5.223m >= 5.200m`，無非有限數值）。
+- 效能與記憶體上限：
+  - Draw call（12 段地形＋路面＋路邊＋植物）：`26`（chunk meshes）＋`10`（plant InstancedMeshes）＝ `36`（遠低於上限 300）。
+  - 三角形（12 段地形＋路面＋植物）：`21,057`＋`111,682`＝ `132,739`（遠低於上限 80 萬）。
+  - 單段 `buildChunk` 建立時間（Node.js 60 段）：`median = 8.14ms`、`p95 = 10.86ms`、`max = 11.05ms`（均 ≤ 12ms；其中植物部分 `median = 2.17ms / max = 4.18ms`）。
+  - 連續滑 10 公里記憶體穩定性：`geometries` 維持 `125–130`、`textures` 維持 `8–12`、`chunks = 12`、`plants = 1558–1845`，無持續增加。
+- 階段 1、2 回歸檢查：完成（22 種 `kinds` 全部 `spawn` 正常；`G.wob` 回復測試 `wobCalm1s = 0.13`、`wobSlide = 0`；單一坑洞不直接摔車；3 種重機車隊隊形正確且 `wall` 縫隙 ≥ 1.5m；15 公里模擬 `minCorr = 2.367m`、`maxDecel = 3.708 m/s²`、`reverseCount = 0`）。
+- 完整 `index.html` 載入 `three.min.js` 後的實機 3D 渲染、console 0 錯誤、三個時段（250 / 3600 / 7300m）完整遊戲截圖與實機流暢度：未測試（本環境無法解析 `cdn.jsdelivr.net`，已透過瀏覽器子代理確認 `index.html` 可回應 HTTP 200 且僅因 `cdn.jsdelivr.net` `ERR_TUNNEL_CONNECTION_FAILED` 未載入 Three.js；請 Claude 於可連線 jsDelivr 的環境驗證完整渲染與 3 時段截圖）。
+
+偏離規格的地方和原因：
+- 植物除了規格列出的 5 樹種外，另以同一張 `foliageLeafTex` 新增低矮 `shrub` 闊葉灌木 InstancedMesh 取代原本山坡與路邊的多面體石塊灌木。
+- `plantClear` 與 `plantBounds()` 一致採整棵植物含最大風吹擺動半徑的完整垂直圓柱（`[y, y+h]`、`r = geoMaxXZ * sc + maxSway`）檢查，較保守但可保證驗收零誤報。
+
+已知問題：
+- 尚未於可連線 `cdn.jsdelivr.net` 的瀏覽器確認完整 Three.js 渲染後的樹木實際比例、透光強度、積水／坑洞／掉落物在 PBR 新路面上的對比，以及 3 時段完整場景截圖（250 / 3600 / 7300m）；若實際截圖覺得 `plantWind` 或 `roadSheenAmt` 過強／過弱或樹林太密／太疏，可直接調 `TUNE`。
+- 貼圖初始化在軟體渲染環境測得 `roadTex: ~116ms`、`foliageTex: ~1293ms`（Canvas2D 繪製兩張 512×512 與 `getImageData`/`bleedAlpha`）；只在啟動執行一次，實機可再確認載入體感。
+- 實機手機 390×844（pixels 2）之真實 `renderer.info.render` draw calls（含車輛、陰影 pass）與幀率為未測試。
 
 ### 2026-12-22　Claude　階段 2　通過
 驗收對象：commit `5a395cd`（WIP，實作已完整）。已合併到 `main`。
