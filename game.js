@@ -107,13 +107,15 @@ const TUNE={
   bikeLosMaxRight:4.6,       // 視線檢查右側山壁遮擋界線（m）
   bikeLosMaxLeft:14,          // 視線檢查左側（面向大海，避免過度左彎出鏡）
   // 階段 3 第 1 批：路面 PBR 與非重複細節
-  roadTileU:4,                // 柏油微顆粒貼圖橫向重複次數（9.6m/4 = 2.4m）
-  roadTileV:6.6667,           // 柏油微顆粒貼圖縱向重複次數（16m/6.6667 = 2.4m）
-  roadNormalScale:0.95,       // 柏油顆粒法線強度
-  roadSheenAmt:0.24,          // 低角度陽光與天空掠射反光強度
+  roadTileU:5,                // 柏油微顆粒貼圖橫向重複次數（9.6m/5 = 1.92m，顆粒更細）
+  roadTileV:8.3333,           // 柏油微顆粒貼圖縱向重複次數（16m/8.3333 = 1.92m）
+  roadNormalScale:0.28,       // 柏油顆粒法線強度（避免像皺紙）
+  roadSheenAmt:0.11,          // 低角度陽光與天空掠射反光強度（柔和柏油光澤）
   roadPatchChance:0.38,       // 每個非重複區段出現補丁的機率
   roadCrackChance:0.46,       // 每個非重複區段出現不規則裂縫的機率
-  roadWearAmt:0.28,           // 標線自然磨損強度（維持黃白線清晰）
+  roadWearAmt:0.22,           // 標線自然磨損強度（維持黃白線清晰）
+  puddleWetRim:0.88,          // 積水外圍深色濕柏油環內徑比例（0.88~1.0 為淡出濕邊）
+  puddleSkyRefl:0.78,         // 積水反射天空亮度倍率（保留水體深色對比，避免日出發白）
   // 階段 3 第 1 批：植物葉叢與風吹擺動
   plantWindCoconut:0.04,      // 椰子樹頂端風吹擺動比例（相對於樹高）
   plantWindBetel:0.046,       // 檳榔樹頂端風吹擺動比例
@@ -1827,29 +1829,37 @@ function roadY(p,x){
 }
 
 function makeWaterMat(){
- const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den};
+ const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uWetRim:{value:TUNE.puddleWetRim},uSkyRefl:{value:TUNE.puddleSkyRefl}};
  return new T.ShaderMaterial({
   transparent:true,depthWrite:false,side:T.DoubleSide,
   polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
   uniforms:u,
   vertexShader:'varying vec3 vWp;varying vec2 vUv;void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}',
-  fragmentShader:SKY+NOI+FOG.replace('uniform vec3 uSun,uSunC,uFogA,uFogB;','uniform vec3 uFogA,uFogB;')+`varying vec2 vUv;
+  fragmentShader:SKY+NOI+FOG.replace('uniform vec3 uSun,uSunC,uFogA,uFogB;','uniform vec3 uFogA,uFogB;')+`varying vec2 vUv;uniform float uWetRim,uSkyRefl;
    void main(){
     vec3 d=vWp-cameraPosition;float l=length(d);d/=l;
-    vec2 wp1=vWp.xz*2.8+vec2(uT*.6,uT*.35),wp2=vWp.xz*7.5-uT*.9;
+    vec2 wp1=vWp.xz*2.8+vec2(uT*.55,uT*.32),wp2=vWp.xz*7.5-uT*.85;
     float e=.08;
     float h0=ns(wp1)*.65+ns(wp2)*.35;
     float hx=ns(wp1+vec2(e,0.))*.65+ns(wp2+vec2(e,0.))*.35;
     float hz=ns(wp1+vec2(0.,e))*.65+ns(wp2+vec2(0.,e))*.35;
-    vec3 n=normalize(vec3((h0-hx)*.55,1.,(h0-hz)*.55));
+    vec3 n=normalize(vec3((h0-hx)*.82,1.,(h0-hz)*.82));
     vec3 r=reflect(d,n);r.y=abs(r.y);
-    float f=.36+.6*pow(1.-max(dot(-d,n),0.),3.2);
-    vec3 c=mix(vec3(.04,.065,.09),sky(r)*1.12,f);
+    float f=.18+.52*pow(1.-max(dot(-d,n),0.),2.8);
+    vec3 wc=mix(vec3(.014,.038,.072),sky(r)*uSkyRefl,f);
     float s=max(dot(r,uSun),0.);
-    c+=uSunC*(pow(s,180.)*4.2+pow(s,28.)*.45);
+    wc+=uSunC*(pow(s,180.)*4.2+pow(s,32.)*.30);
+    float uvR=length(vUv*2.-1.);
+    float rimN=(ns(vWp.xz*4.2)-.5)*.055;
+    float rEdge=uvR+rimN;
+    float outerFade=smoothstep(1.,.86,uvR);
+    float waterCore=smoothstep(uWetRim+.04,uWetRim-.10,rEdge);
+    // 外圈柔化深色濕柏油暈開，內層保持透出深度與天空反光的積水質感
+    vec3 wetCol=vec3(.018,.022,.028)+sky(r)*.04;
+    vec3 c=mix(wetCol,wc,waterCore);
     c=haze(c,d,l);
-    float edge=smoothstep(1.,.90,length(vUv*2.-1.));
-    gl_FragColor=vec4(c,clamp(edge*.9,0.,.92));
+    float alpha=mix(.52,.87,waterCore)*outerFade;
+    gl_FragColor=vec4(c,clamp(alpha,0.,.88));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
    }`
@@ -2888,21 +2898,22 @@ function roadTextures(){
  const S=512,N=S*S,r=rng(2026);
  const ht=new Float32Array(N);
  const albedo=new Uint8Array(N*4),norm=new Uint8Array(N*4),rough=new Uint8Array(N*4);
- // 可無縫平鋪的週期性雜訊，讓 2.4m 細微柏油顆粒完全無接縫
+ // 可無縫平鋪的週期性雜訊，讓 1.92m 細微柏油顆粒完全無接縫
  const pNoise=(x,y,p)=>{const fx=x/S*p,fy=y/S*p,ix=floor(fx),iy=floor(fy),u=fx-ix,v=fy-iy;
   const su=u*u*(3-2*u),sv=v*v*(3-2*v),x0=((ix%p)+p)%p,x1=(x0+1)%p,y0=((iy%p)+p)%p,y1=(y0+1)%p;
   return lerp(lerp(h2(x0,y0),h2(x1,y0),su),lerp(h2(x0,y1),h2(x1,y1),su),sv)};
  for(let y=0;y<S;y++){
   for(let x=0;x<S;x++){
    const i=y*S+x;
+   // 降低低頻起伏權重，避免路面看起來像皺掉的紙；以高頻細顆粒為主
    const n1=pNoise(x,y,16),n2=pNoise(x,y,32),n3=pNoise(x,y,64),n4=pNoise(x,y,128),g=h2(x,y);
-   ht[i]=n1*.18+n2*.2+n3*.24+n4*.2+g*.18;
+   ht[i]=n1*.04+n2*.07+n3*.17+n4*.28+g*.44;
   }
  }
- // 撒上細碎骨材石粒（玄武岩深粒與淺石英微粒），無明顯放大方塊感
- for(let k=0;k<22000;k++){
-  const cx=r()*S,cy=r()*S,rad=.55+r()*1.25,rx=rad*(.8+r()*.4),ry=rad*(.8+r()*.4);
-  const dark=r()<.48,dv=dark?-(.18+r()*.22):(.14+r()*.22);
+ // 撒上更細緻均勻的骨材石粒（深玄武岩與微亮石英砂）
+ for(let k=0;k<34000;k++){
+  const cx=r()*S,cy=r()*S,rad=.32+r()*.68,rx=rad*(.8+r()*.4),ry=rad*(.8+r()*.4);
+  const dark=r()<.52,dv=dark?-(.08+r()*.12):(.07+r()*.11);
   const x0=floor(cx-rx),x1=floor(cx+rx),y0=floor(cy-ry),y1=floor(cy+ry);
   for(let yy=y0;yy<=y1;yy++){
    const wy=((yy%S)+S)%S,dy=(yy-cy)/ry;
@@ -2910,33 +2921,33 @@ function roadTextures(){
     const dx=(xx-cx)/rx,d2=dx*dx+dy*dy;
     if(d2>1)continue;
     const wx=((xx%S)+S)%S,idx=wy*S+wx;
-    ht[idx]=clamp(ht[idx]+dv*(1-d2)*.55,0,1);
+    ht[idx]=clamp(ht[idx]+dv*(1-d2)*.42,0,1);
    }
   }
  }
- // 由高度場寫入色彩、法線與粗糙度（石粒微亮光滑、縫隙深且粗糙）
+ // 由高度場寫入中深灰柏油色彩、平緩細法線與粗糙度
  for(let y=0;y<S;y++){
   const ym=(y-1+S)%S,yp=(y+1)%S;
   for(let x=0;x<S;x++){
    const xm=(x-1+S)%S,xp=(x+1)%S,i=y*S+x,p=i*4;
    const h=ht[i],grain=h2(x+317,y+911)-.5;
-   // 色彩基準維持暖灰海岸柏油（亮度接近原本 #a19c96）
-   const lum=clamp(158+(h-.5)*62+grain*14,102,218);
-   const warm=(pNoise(x,y,24)-.5)*10+(h-.5)*8;
-   albedo[p]=clamp(lum+warm*.7+3,0,255);
-   albedo[p+1]=clamp(lum+warm*.2+1,0,255);
-   albedo[p+2]=clamp(lum-warm*.6-2,0,255);
+   // 中深灰柏油基準色（早晨不發白，且保持明顯亮於人物影子）
+   const lum=clamp(96+(h-.5)*34+grain*10,62,134);
+   const warm=(pNoise(x,y,24)-.5)*5+(h-.5)*4;
+   albedo[p]=clamp(lum+warm*.4+1,0,255);
+   albedo[p+1]=clamp(lum+warm*.15+.5,0,255);
+   albedo[p+2]=clamp(lum-warm*.35+1,0,255);
    albedo[p+3]=255;
-   // 切線空間法線
-   const dx=(ht[y*S+xm]-ht[y*S+xp])*3.6;
-   const dy=(ht[ym*S+x]-ht[yp*S+x])*3.6;
+   // 柔和切線空間法線，避免低角度陽光下呈現粗糙皺紙感
+   const dx=(ht[y*S+xm]-ht[y*S+xp])*1.35;
+   const dy=(ht[ym*S+x]-ht[yp*S+x])*1.35;
    const il=1/sqrt(dx*dx+dy*dy+1);
    norm[p]=clamp((dx*il*.5+.5)*255,0,255);
    norm[p+1]=clamp((dy*il*.5+.5)*255,0,255);
    norm[p+2]=clamp((il*.5+.5)*255,0,255);
    norm[p+3]=255;
-   // 粗糙度：突出的礦物顆粒較光滑（0.56），膠結縫隙較粗糙（0.92）
-   const rg=clamp((.88-(h-.35)*.46+grain*.06)*255,120,242);
+   // 粗糙度：突出的礦物顆粒略微光滑（~0.68），膠結縫隙粗糙霧面（~0.96）
+   const rg=clamp((.93-(h-.35)*.22+grain*.05)*255,175,246);
    rough[p]=rough[p+1]=rough[p+2]=rg;rough[p+3]=255;
   }
  }
@@ -2988,7 +2999,7 @@ function makeRoadMat(){
     float inside=1.-smoothstep(-.005,.003,d);
     float seam=(1.-smoothstep(0.,.0065,abs(d)))*step(-.012,d);
     pAmt=max(pAmt,inside);
-    pTone=mix(pTone,lerp(.7,.89,hs(vec2(cid,seedOff+23.3))),inside);
+    pTone=mix(pTone,lerp(.68,.84,hs(vec2(cid,seedOff+23.3))),inside);
     pSeam=max(pSeam,seam);
    }
    void evalCrack(float u,float s,float cellLen,float seedOff,float dist,inout float cCore,inout float cHalo){
@@ -3000,19 +3011,19 @@ function makeRoadMat(){
     float y0=lerp(1.2,cellLen*.45,hs(vec2(cid,seedOff+5.7)));
     float x1=clamp(x0+lerp(-2.2,2.2,hs(vec2(cid,seedOff+13.1))),.6,9.);
     float y1=min(cellLen-1.,y0+lerp(1.8,5.8,hs(vec2(cid,seedOff+19.4))));
-    vec2 wp=vec2(uw+(ns(vec2(cs*1.1+seedOff,uw*1.4))-.5)*.22+(ns(vec2(cs*3.4,uw*4.2+seedOff))-.5)*.032,cs);
+    vec2 wp=vec2(uw+(ns(vec2(cs*1.1+seedOff,uw*1.4))-.5)*.28+(ns(vec2(cs*3.4,uw*4.2+seedOff))-.5)*.04,cs);
     float d=rSegD(wp,vec2(x0,y0),vec2(x1,y1));
     float w=lerp(.024,.052,clamp(dist/45.,0.,1.));
     float fade=1.-smoothstep(34.,78.,dist);
     cCore=max(cCore,(1.-smoothstep(w*.5,w*1.35,d))*fade);
     cHalo=max(cHalo,(1.-smoothstep(w,w*3.2,d))*fade);
    }`;
-  const helper=FOG+NOI+roadFn.replace(/lerp/g,'mix');
+  const helper=FOG+NOI+roadFn.replace(/lerp/g,'mix')+'\n';
   sh.fragmentShader=helper+sh.fragmentShader
    .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
     float _rU=vRoadUv.x;float _rS=vRoadUv.y*16.;
     float _rDist=length(vWp-cameraPosition);
-    // 胎壓拋光輪跡（雙車道微幅擺動，低角度陽光會呈現反光帶）
+    // 胎壓拋光輪跡（雙車道微幅擺動，低角度陽光會呈現柔和反光帶）
     float _wShift=sin(_rS*.045)*.012;
     float _tk=exp(-pow((_rU-_wShift-.21)/.058,2.))+exp(-pow((_rU-_wShift-.37)/.058,2.))+exp(-pow((_rU+_wShift-.63)/.058,2.))+exp(-pow((_rU+_wShift-.80)/.058,2.));
     _tk=clamp(_tk,0.,1.);
@@ -3034,43 +3045,43 @@ function makeRoadMat(){
     float _wR=(smoothstep(.9375-_aa,.9375+_aa,_rU)-smoothstep(.9545-_aa,.9545+_aa,_rU));
     float _wMask=clamp(_wL+_wR,0.,1.);
     float _chip=ns(vec2(_rS*1.85,_rU*68.))*.58+ns(vec2(_rS*6.8,_rU*155.))*.42;
-    float _fade=mix(.78,1.,ns(vec2(_rS*.09,_rU*4.)));
-    float _paintKeep=clamp(smoothstep(.16*_fade,.46,mix(1.,_chip,uWear))*.9+.1,0.,1.);
+    float _fade=mix(.82,1.,ns(vec2(_rS*.09,_rU*4.)));
+    float _paintKeep=clamp(smoothstep(.12*_fade,.42,mix(1.,_chip,uWear))*.86+.14,0.,1.);
     // 路肩砂塵帶
     float _edgeGrit=1.-smoothstep(.022,.052,min(_rU,1.-_rU));
     // 套用色彩到線性空間 diffuseColor.rgb
-    diffuseColor.rgb*=mix(.91,1.08,_macro);
-    diffuseColor.rgb*=mix(1.,.86,_tk);
-    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*_pTone,_pAmt*.88);
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.018,.017,.021),max(_pSeam*.72,_cCore*.92));
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.24,.21,.17),_edgeGrit*.42);
+    diffuseColor.rgb*=mix(.90,1.08,_macro);
+    diffuseColor.rgb*=mix(1.,.82,_tk);
+    diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*_pTone,_pAmt*.9);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.012,.012,.015),max(_pSeam*.76,_cCore*.92));
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.105,.085),_edgeGrit*.45);
     diffuseColor.rgb*=1.+_cHalo*.07*(1.-_cCore);
     // 黃白線線性色（#eeb21e 與 #ebe8df 轉線性）
-    vec3 _yCol=vec3(.855,.445,.014);
-    vec3 _wCol=vec3(.83,.81,.73);
-    diffuseColor.rgb=mix(diffuseColor.rgb,_yCol,_yMask*_paintKeep*.95);
-    diffuseColor.rgb=mix(diffuseColor.rgb,_wCol,_wMask*_paintKeep*.92);
-    // 粗糙度調製：輪跡拋光、補丁較平滑、柏油裂縫微亮、路肩粗糙
-    roughnessFactor=clamp(roughnessFactor+(_macro-.5)*.14,0.38,0.96);
-    roughnessFactor=mix(roughnessFactor,.49,_tk*.72);
-    roughnessFactor=mix(roughnessFactor,.44,_pAmt*.75);
-    roughnessFactor=mix(roughnessFactor,.26,max(_pSeam*.8,_cCore*.9));
-    roughnessFactor=mix(roughnessFactor,.48,max(_yMask,_wMask)*_paintKeep*.65);
+    vec3 _yCol=vec3(.86,.46,.016);
+    vec3 _wCol=vec3(.82,.80,.74);
+    diffuseColor.rgb=mix(diffuseColor.rgb,_yCol,_yMask*_paintKeep*.96);
+    diffuseColor.rgb=mix(diffuseColor.rgb,_wCol,_wMask*_paintKeep*.94);
+    // 粗糙度調製：保留柔和緞面反光，避免日出時段死白過曝
+    roughnessFactor=clamp(roughnessFactor+(_macro-.5)*.10,0.62,0.96);
+    roughnessFactor=mix(roughnessFactor,.66,_tk*.68);
+    roughnessFactor=mix(roughnessFactor,.58,_pAmt*.7);
+    roughnessFactor=mix(roughnessFactor,.38,max(_pSeam*.8,_cCore*.9));
+    roughnessFactor=mix(roughnessFactor,.58,max(_yMask,_wMask)*_paintKeep*.65);
     roughnessFactor=mix(roughnessFactor,.95,_edgeGrit*.85);`)
    .replace('#include <opaque_fragment>',`vec3 dd=vWp-cameraPosition;float ll=length(dd);dd/=ll;
-    // 低角度陽光與天空掠射反光（不蓋過坑洞、積水與標線辨識度）
+    // 低角度陽光與天空柔和掠射反光（搭配 PBR 漫反射與 GGX，不致整片發白）
     float _ndv=clamp(-dd.y,0.,1.);
     float _fres=pow(1.-_ndv,4.);
     float _smK=clamp(1.-roughnessFactor,0.,1.);
     vec3 _ref=normalize(vec3(dd.x,max(-dd.y,.045),dd.z));
     float _sunA=max(dot(_ref,uSun),0.);
     vec3 _sheenC=mix(uHor,uSunC,pow(_sunA,5.)*.75+.15);
-    float _glint=pow(_sunA,26.)*(.22+_smK*.95)+pow(_sunA,90.)*_smK*1.1;
-    outgoingLight+=_sheenC*_fres*(.055+_smK*uSheen)+uSunC*_glint*.18;
+    float _glint=pow(_sunA,34.)*(.12+_smK*.58)+pow(_sunA,110.)*_smK*.75;
+    outgoingLight+=_sheenC*_fres*(.022+_smK*uSheen)+uSunC*_glint*.055;
     outgoingLight=haze(outgoingLight,dd,ll);
     #include <opaque_fragment>`);
  };
- m.customProgramCacheKey=()=>'road_pbr_v1';
+ m.customProgramCacheKey=()=>'road_pbr_v2';
  return m;
 }
 const SKY=`uniform vec3 uTop,uHor,uSun,uSunC;vec3 sky(vec3 d){float y=max(d.y,0.);float s=max(dot(d,uSun),0.);vec3 c=mix(uHor,uTop,pow(smoothstep(0.,.62,y),.62));c=mix(c,uSunC*1.15,pow(s,6.)*.42*(1.-y));c+=uSunC*(pow(s,48.)*.5);return c;}`;
