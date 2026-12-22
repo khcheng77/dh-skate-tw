@@ -71,7 +71,41 @@ const TUNE={
   staggerMaxDecel:4.5,       // 車輛最大減速度上限（m/s²，保留餘裕低於 6）
   staggerPlanDecel:3.6,      // 規劃煞停距離用的預期減速度（m/s²）
   staggerMaxAccel:4.0,       // 車輛恢復車速時的最大加速度（m/s²）
-  staggerCullMinDs:160       // 真的無法平順錯開時，移除障礙物的最小前方距離（m）
+  staggerCullMinDs:160,      // 真的無法平順錯開時，移除障礙物的最小前方距離（m）
+  // 階段 2：重機車隊
+  bikeStartS:800,            // 重機車隊最早出現的里程（m）
+  bikeGapMin:580,            // 車隊之間的最小間隔距離（m，預留延後空間）
+  bikeGapMax:820,            // 車隊之間的最大間隔距離（m，預留彎道／明隧道延後空間）
+  bikePackMinN:4,            // 單隊最少台數
+  bikePackMaxN:8,            // 單隊最多台數
+  bikeSpeedMin:9,            // 車隊最低速度（m/s）
+  bikeSpeedMax:14,           // 車隊最高速度（m/s）
+  bikeLenMin:15,             // 車隊前後最小總長度（m）
+  bikeLenMax:40,             // 車隊前後最大總長度（m）
+  bikeZoneMargin:80,         // 車隊前後禁止生成車輛／阻擋障礙的安全距離（m）
+  bikeOncomingAhead:190,     // 生成車隊前須確認前方無對向車的額外距離（m）
+  bikeSpawnMinDs:125,        // 自然生成時車隊尾部離玩家最小前方距離（m，>120m）
+  bikeSpawnMaxDs:155,        // 自然生成時車隊尾部離玩家最大前方距離（m）
+  bikeMinGap:1.68,           // 每排保證留出的最小縫隙寬度（m，高於規格 1.5m）
+  bikeRowShiftMin:1.25,      // 並排牆相鄰兩排縫隙中心的最小橫向位移（m）
+  bikeRowShiftMax:2.35,      // 並排牆相鄰兩排縫隙中心的最大橫向位移（m）
+  bikeWallRowGap2:18,        // 兩排並排牆的排距（m）
+  bikeWallRowGap3:15.5,      // 三排並排牆的排距（m）
+  bikeDriftMaxSpeed:0.78,    // 散開閒晃重機橫向飄移速度上限（m/s，不高於 0.8）
+  bikeFreezeDist:12,         // 玩家進入重機後方此距離內時停止飄移（m）
+  bikeSlideTriggerDist:25,   // 玩家在車隊後方甩尾觸發讓路的距離（m）
+  bikeYieldGap:2.28,         // 甩尾讓路後拉開的目標縫隙寬度（m）
+  bikeYieldSpeed:2.3,        // 讓路時往旁邊移開的橫向速度（m/s）
+  bikeYieldMaxCount:2,       // 每隊最多可觸發甩尾讓路的次數
+  bikeYieldCooldown:1.15,    // 同隊連續觸發甩尾讓路的冷卻時間（秒）
+  bikeNearScore:150,         // 貼身超過一台重機的基礎加分
+  bikeClearScore:800,        // 無碰撞穿越整隊的額外加分
+  bikeLeanMax:0.5,           // 重機過彎最大傾角（rad）
+  bikeAudioMaxDist:120,      // 開始聽見重機引擎聲的距離（m）
+  bikeAudioPeakGain:0.24,    // 重機引擎聲最大音量（不蓋過提示音）
+  bikeLosMaxAngle:0.23,      // 生成車隊時視線相對鏡頭偏角上限（rad，嚴格在直向 17.9° 半視角內）
+  bikeLosMaxRight:4.6,       // 視線檢查右側山壁遮擋界線（m）
+  bikeLosMaxLeft:14          // 視線檢查左側（面向大海，避免過度左彎出鏡）
 };
 
 // 台 11 線由北往南的地名，距離為遊戲縮短過
@@ -270,6 +304,161 @@ function drop(ci){const g=chunks.get(ci);scene.remove(g);g.traverse(o=>{if(o.isM
 function stream(s,all){const c=floor(s/CL),a=max(0,c-1),b=c+10;for(const k of[...chunks.keys()])if(k<a||k>b)drop(k);for(let k=a;k<=b;k++)if(!chunks.has(k)){buildChunk(k);if(!all)return}}
 
 /* ---------- 車輛 ---------- */
+const BIKE_SPECS=[
+ // 跑車型（3 種配色）
+ {style:'sport',hw:.4,hl:1.08,body:'#d42c24',trim:'#f0eee8',seat:'#1d1f24',pipe:'#bfc5cb',jacket:'#222a38',jTrim:'#e03a2f',pant:'#1d2026',hel:'#f2f0ea',hTrim:'#d42c24'},
+ {style:'sport',hw:.4,hl:1.08,body:'#1e64cc',trim:'#f0eee8',seat:'#1d1f24',pipe:'#d2a84a',jacket:'#2c313a',jTrim:'#3582f0',pant:'#1c2028',hel:'#1b222c',hTrim:'#3582f0'},
+ {style:'sport',hw:.4,hl:1.08,body:'#1f8f54',trim:'#1e2024',seat:'#1d1f24',pipe:'#bfc5cb',jacket:'#ecebe6',jTrim:'#1f8f54',pant:'#1f2228',hel:'#f2c630',hTrim:'#1d2024'},
+ // 美式嬉皮車型（3 種配色）
+ {style:'cruiser',hw:.44,hl:1.18,body:'#24262b',trim:'#cfd4d8',seat:'#3a2519',pipe:'#d8dde2',jacket:'#694127',jTrim:'#3a2519',pant:'#2f476e',hel:'#f0ede6',hTrim:'#b52b22'},
+ {style:'cruiser',hw:.44,hl:1.18,body:'#7d222c',trim:'#e8dfcc',seat:'#1f1c1a',pipe:'#d8dde2',jacket:'#222328',jTrim:'#7d222c',pant:'#2a374e',hel:'#26282c',hTrim:'#c9a252'},
+ {style:'cruiser',hw:.44,hl:1.18,body:'#236a78',trim:'#d5dce0',seat:'#4c2e1c',pipe:'#d8dde2',jacket:'#8f7450',jTrim:'#4c2e1c',pant:'#2d4568',hel:'#e67a2e',hTrim:'#f0ede6'}
+];
+const BIKE_VARS=[];
+const bikePool=[];
+let bikePacks=[],nextBikeS=850,nextGroupId=1;
+
+function buildBikeVariant(sp){
+ const isSport=sp.style==='sport';
+ const bCol=col(sp.body),tCol=col(sp.trim),sCol=col(sp.seat),pCol=col(sp.pipe);
+ const jCol=col(sp.jacket),jtCol=col(sp.jTrim),ptCol=col(sp.pant),hCol=col(sp.hel),htCol=col(sp.hTrim);
+ const skin=col('#d99a72'),chrome=col('#d4dadf'),tire=col('#1b1d20'),rim=col('#9aa2aa'),head=[3,2.7,2];
+ const g=new Geo(),f=idf;
+ let headPos,armLPos,tailGeo;
+ if(isSport){
+  // 跑車型：低趴全罩整流罩、風鏡、上揚尾殼、高角度排氣管
+  g.wheel(f,0,.29,-.76,.29,.13,tire);g.wheel(f,0,.29,-.76,.19,.14,rim);
+  g.wheel(f,0,.31,.74,.31,.19,tire);g.wheel(f,0,.31,.74,.2,.2,rim);
+  // 前叉與前土除
+  for(const x of[-.11,.11])g.cyl(f,x,.29,-.74,.03,.032,.56,6,chrome,0,.24);
+  g.box(f,0,.53,-.74,.2,.06,.34,bCol,.85,.8);
+  // 主車架、油箱、全罩側殼
+  g.box(f,0,.38,-.02,.34,.36,1.02,bCol,.9,.92);
+  g.box(f,0,.74,-.16,.4,.26,.54,bCol,.78,.82);
+  g.box(f,0,.52,-.22,.44,.22,.62,tCol,.85,.78);
+  // 引擎下擾流與排氣管
+  g.box(f,0,.23,-.02,.3,.18,.68,K.blk);
+  g.cyl(f,.22,.34,.22,.038,.055,.68,7,pCol,.02,.0);
+  // 整流罩車頭與氣泡風鏡
+  g.box(f,0,.64,-.66,.46,.32,.4,bCol,.8,.66);
+  g.box(f,0,.92,-.58,.32,.2,.32,K.glass,.62,.45);
+  // 頭燈
+  g.box(f,-.11,.74,-.87,.14,.1,.04,head);g.box(f,.11,.74,-.87,.14,.1,.04,head);
+  // 分離式把手與後照鏡
+  g.box(f,0,.9,-.44,.64,.045,.045,K.blk);
+  for(const s of[-1,1]){g.cyl(f,s*.24,.92,-.55,.016,.016,.14,5,K.blk,s*.08,-.02);g.box(f,s*.33,1.05,-.58,.11,.06,.04,bCol)}
+  // 階梯座墊與上揚尾殼、後土除、無字空白車牌
+  g.box(f,0,.75,.36,.29,.09,.44,sCol,.88,.9);
+  g.box(f,0,.79,.76,.28,.16,.48,bCol,.7,.52);
+  g.box(f,0,.58,1.02,.18,.2,.05,K.blk);
+  g.box(f,0,.55,1.055,.22,.11,.02,K.white);
+  // 騎士（前傾跑姿）
+  g.box(f,0,.84,.26,.42,.2,.34,ptCol,.88,.9);
+  for(const s of[-1,1]){
+   g.box(f,s*.18,.68,.06,.14,.18,.44,ptCol);
+   g.box(f,s*.2,.39,.26,.12,.38,.16,ptCol);
+   g.box(f,s*.2,.32,.34,.13,.1,.22,K.blk);
+  }
+  g.box(f,0,.96,.04,.4,.52,.28,jCol,.88,.85);
+  g.box(f,0,1.02,.19,.24,.34,.08,jtCol,.8,.65);
+  // 右手固定握把
+  g.box(f,.26,1.08,-.18,.11,.12,.52,jCol);
+  g.blob(f,.29,.93,-.43,.06,.055,.06,K.blk,0,0);
+  headPos=[0,1.43,-.14];
+  armLPos=[-.24,1.22,.02];
+  // 尾燈幾何（獨立切換煞車亮暗）
+  const tg=new Geo();tg.box(f,0,.85,1.01,.22,.085,.045,K.white);tailGeo=tg.make();
+ }else{
+  // 美式嬉皮車型：長傾角前叉、高把手、雙排氣管、馬鞍袋、靠背椅
+  g.wheel(f,0,.32,-.92,.32,.12,tire);g.wheel(f,0,.32,-.92,.22,.13,rim);
+  g.wheel(f,0,.32,.78,.32,.21,tire);g.wheel(f,0,.32,.78,.21,.22,rim);
+  // 傾角長前叉與前土除
+  for(const x of[-.11,.11])g.cyl(f,x,.32,-.92,.03,.032,.74,7,chrome,0,.46);
+  g.box(f,0,.58,-.9,.18,.08,.4,bCol,.85,.8);
+  // V 型雙缸引擎與空濾
+  g.box(f,0,.28,-.14,.32,.36,.72,K.blk);
+  g.cyl(f,0,.42,-.2,.12,.11,.32,7,chrome,.0,-.12);
+  g.cyl(f,0,.42,-.06,.12,.11,.32,7,chrome,.0,.14);
+  g.cyl(f,.19,.46,-.12,.09,.09,.07,8,chrome);
+  // 水滴油箱、後土除、馬鞍袋
+  g.box(f,0,.64,-.2,.42,.26,.58,bCol,.76,.74);
+  g.box(f,0,.68,-.22,.43,.09,.44,tCol,.7,.7);
+  g.box(f,0,.52,.78,.3,.2,.62,bCol,.86,.86);
+  for(const s of[-1,1]){
+   g.box(f,s*.31,.42,.66,.18,.3,.48,sCol,.9,.92);
+   g.box(f,s*.31,.58,.66,.19,.04,.5,chrome);
+   g.cyl(f,s*.24,.24,.04,.04,.042,.98,7,pCol,0,0);
+   g.cyl(f,s*.24,.34,.12,.038,.04,.86,7,pCol,0,0);
+  }
+  // 圓形鍍鉻頭燈
+  g.cyl(f,0,.78,-.74,.11,.12,.12,10,chrome);
+  g.box(f,0,.78,-.8,.14,.14,.04,head);
+  // 高寬把手與後照鏡
+  g.cyl(f,-.14,.94,-.46,.02,.02,.24,6,chrome,-.18,.12);
+  g.cyl(f,.14,.94,-.46,.02,.02,.24,6,chrome,.18,.12);
+  g.box(f,0,1.16,-.32,.78,.045,.045,chrome);
+  for(const s of[-1,1])g.box(f,s*.4,1.25,-.36,.1,.08,.03,chrome);
+  // 低座墊、後座靠背、無字空白車牌
+  g.box(f,0,.54,.24,.36,.1,.52,sCol,.85,.88);
+  g.box(f,0,.6,.7,.28,.12,.38,sCol,.85,.85);
+  for(const s of[-1,1])g.cyl(f,s*.1,.66,.88,.018,.018,.48,5,chrome,0,.04);
+  g.box(f,0,1.02,.92,.22,.16,.07,sCol);
+  g.box(f,0,.54,1.11,.22,.12,.02,K.white);
+  // 騎士（後仰放鬆坐姿）
+  g.box(f,0,.64,.24,.44,.22,.32,ptCol,.9,.9);
+  for(const s of[-1,1]){
+   g.box(f,s*.2,.58,-.08,.15,.16,.52,ptCol);
+   g.box(f,s*.22,.3,-.36,.13,.38,.16,ptCol);
+   g.box(f,s*.22,.24,-.48,.14,.11,.24,sCol);
+  }
+  g.box(f,0,.78,.28,.44,.58,.29,jCol,.88,.85);
+  g.box(f,0,.84,.42,.26,.34,.06,jtCol,.8,.7);
+  // 右手固定握高把手
+  g.box(f,.3,1.1,-.02,.11,.12,.58,jCol);
+  g.blob(f,.34,1.16,-.32,.06,.06,.06,K.blk,0,0);
+  headPos=[0,1.4,.28];
+  armLPos=[-.26,1.2,.24];
+  const tg=new Geo();tg.box(f,0,.66,1.1,.2,.09,.05,K.white);tailGeo=tg.make();
+ }
+ // 獨立頭部幾何（用於轉頭看後面、聊天）
+ const hg=new Geo();
+ hg.blob(f,0,.1,0,.165,.175,.185,skin,1,0);
+ if(isSport){
+  hg.blob(f,0,.13,.02,.19,.185,.22,hCol,1,0);
+  hg.box(f,0,.18,.12,.14,.09,.2,htCol,.8,.6);
+  hg.box(f,0,.11,-.17,.26,.11,.08,K.blk);
+ }else{
+  hg.blob(f,0,.18,.02,.195,.135,.21,hCol,1,0);
+  hg.box(f,0,.22,.02,.21,.05,.24,htCol);
+  hg.box(f,0,.1,-.16,.24,.07,.06,K.blk);
+ }
+ // 獨立左臂幾何（相對左肩，預設向前伸向把手；揮手時繞肩旋轉）
+ const ag=new Geo();
+ if(isSport){
+  ag.box(f,-.03,-.2,-.2,.11,.12,.48,jCol);
+  ag.blob(f,-.05,-.28,-.45,.058,.052,.058,K.blk,0,0);
+ }else{
+  ag.box(f,-.06,-.08,-.28,.11,.12,.56,jCol);
+  ag.blob(f,-.08,-.04,-.56,.06,.058,.06,K.blk,0,0);
+ }
+ return{style:sp.style,hw:sp.hw,hl:sp.hl,bodyGeo:g.make(),headGeo:hg.make(),armLGeo:ag.make(),tailGeo,headPos,armLPos};
+}
+
+function getBikeMesh(vi){
+ const p=bikePool[vi]=bikePool[vi]||[];
+ if(p.length)return p.pop();
+ const v=BIKE_VARS[vi];
+ const grp=new T.Group(),lean=new T.Group();
+ grp.add(lean);
+ const body=new T.Mesh(v.bodyGeo,M.obj);body.castShadow=body.receiveShadow=true;
+ const head=new T.Mesh(v.headGeo,M.obj);head.castShadow=true;head.position.set(...v.headPos);
+ const armL=new T.Mesh(v.armLGeo,M.obj);armL.castShadow=true;armL.position.set(...v.armLPos);
+ const tail=new T.Mesh(v.tailGeo,M.tailDim);
+ lean.add(body,head,armL,tail);
+ grp.userData={lean,head,armL,tail,variant:vi};
+ return grp;
+}
+
 const VT={};
 function vehicles(){
  const lamp=[3,.25,.15],head=[3,2.7,2],defs={
@@ -282,14 +471,46 @@ function vehicles(){
  moto:[.34,.95,g=>{const f=idf,b=col('#3fae8e'),j=col('#e9742c');g.box(f,0,.35,.35,.32,.4,.95,b,.8,.9);g.box(f,0,.3,-.2,.34,.08,.55,b);g.box(f,0,.35,-.55,.34,.62,.16,b);g.box(f,0,.76,.35,.28,.1,.75,K.blk);g.box(f,0,.98,-.52,.64,.06,.08,K.blk);g.wheel(f,0,.25,-.75,.25,.1,K.blk);g.wheel(f,0,.25,.7,.25,.12,K.blk);g.box(f,0,.6,.85,.2,.1,.05,lamp);g.box(f,0,.82,-.66,.18,.14,.05,head);
   g.box(f,0,.86,.28,.4,.58,.26,j,.85,.9);g.box(f,-.14,.72,.08,.14,.16,.5,K.glass);g.box(f,.14,.72,.08,.14,.16,.5,K.glass);g.box(f,-.14,.36,-.16,.12,.42,.13,K.glass);g.box(f,.14,.36,-.16,.12,.42,.13,K.glass);g.box(f,-.24,1.08,-.08,.1,.12,.6,j);g.box(f,.24,1.08,-.08,.1,.12,.6,j);g.blob(f,0,1.62,.22,.18,.18,.2,K.white,1,0);g.box(f,0,1.53,.06,.24,.14,.06,K.blk)}],
  rock:[.5,.45,g=>{g.blob(idf,0,.25,0,.55,.45,.5,K.rock,0,.2);g.blob(idf,.62,.1,.25,.22,.2,.22,K.rock2,0,.2);g.blob(idf,-.5,.1,-.4,.26,.2,.2,K.rock,0,.2)}]};
- for(const k in defs){const g=new Geo();defs[k][2](g);VT[k]={hw:defs[k][0],hl:defs[k][1],geo:g.make()}}}
+ for(const k in defs){const g=new Geo();defs[k][2](g);VT[k]={hw:defs[k][0],hl:defs[k][1],geo:g.make()}}
+ M.tailDim=lit({color:'#781210'});
+ M.tailBright=new T.MeshBasicMaterial({color:new T.Color(1.65,.06,.04)});
+ BIKE_VARS.length=0;
+ for(const sp of BIKE_SPECS)BIKE_VARS.push(buildBikeVariant(sp));
+ VT.bike={hw:.44,hl:1.18,geo:BIKE_VARS[0].bodyGeo};
+}
 let cars=[],nextCar=0;const pool={};
-function addCar(k,s,x,v){let m=(pool[k]=pool[k]||[]).pop();if(!m){m=new T.Mesh(VT[k].geo,M.obj);m.castShadow=m.receiveShadow=true}scene.add(m);cars.push({k,s,x,v,spd:v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0})}
-function rmCar(i){const c=cars[i];scene.remove(c.m);pool[c.k].push(c.m);cars.splice(i,1)}
+function addCar(k,s,x,v,extra){
+ if(k==='bike'){
+  const vi=extra?.variant??floor(Math.random()*BIKE_VARS.length);
+  const bv=BIKE_VARS[vi];
+  const m=getBikeMesh(vi);
+  scene.add(m);
+  const c={k:'bike',s,x,cx:x,v,spd:v,m,hw:bv.hw,hl:bv.hl,seen:0,variant:vi,style:bv.style,
+   group:extra?.group??0,formation:extra?.formation||'solo',relS:extra?.relS??0,row:extra?.row??0,
+   baseX:extra?.baseX??x,rightSlotX:extra?.rightSlotX??clamp(x,.9,LIM-bv.hw-.2),
+   driftAmp:extra?.driftAmp??0,driftFreq:extra?.driftFreq??0,driftPh:extra?.driftPh??0,
+   driftFrozen:false,lean:0,latV:0,braking:false,
+   yieldTargetX:null,yieldT:0,lookBackT:0,waveT:0,animT:Math.random()*12};
+  cars.push(c);
+  return c;
+ }
+ let m=(pool[k]=pool[k]||[]).pop();if(!m){m=new T.Mesh(VT[k].geo,M.obj);m.castShadow=m.receiveShadow=true}scene.add(m);
+ const c={k,s,x,cx:x,v,spd:v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0};cars.push(c);return c;
+}
+function rmCar(i){
+ const c=cars[i];scene.remove(c.m);
+ if(c.k==='bike'){
+  const u=c.m.userData;
+  u.lean.rotation.set(0,0,0);u.head.rotation.set(0,0,0);u.armL.rotation.set(0,0,0);
+  u.tail.material=M.tailDim;
+  (bikePool[u.variant]=bikePool[u.variant]||[]).push(c.m);
+ }else pool[c.k].push(c.m);
+ cars.splice(i,1);
+}
 const Q={};
 function carLateralAt(c,s){
  let x=c.x;
- if(c.v>0){
+ if(c.v>0&&c.k!=='bike'){
   for(const o of cars){
    if(o.k==='rock')x=lerp(x,min(x,o.x-c.hw-.75),sm(TUNE.staggerRockDist,8,abs(o.s-s)));
   }
@@ -327,23 +548,496 @@ function brakeLimit(dist){
  if(dist<=.15)return 0;
  return sqrt(2*TUNE.staggerPlanDecel*dist);
 }
+
+/* ---------- 階段 2：重機車隊擋路 ---------- */
+const BIKE_FORMATIONS=['wall','stagger','loose'];
+function shuffleArr(arr,r){for(let i=arr.length-1;i>0;i--){const j=floor(r()*(i+1));const t=arr[i];arr[i]=arr[j];arr[j]=t}return arr}
+
+function wallRowXs(k,gapX,gapW,hw,r){
+ const gL=gapX-gapW*.5,gR=gapX+gapW*.5,xMin=-LIM+hw,xMax=LIM-hw;
+ if(k===2){
+  return[clamp(gL-hw,xMin,xMax),clamp(gR+hw,xMin,xMax)];
+ }
+ const pickLeftPair=gapX>.08?true:gapX<-.08?false:r()<.5;
+ const pairSep=1.3+r()*.55;
+ if(pickLeftPair){
+  const x1=clamp(gL-hw,xMin+1.15,xMax);
+  const x0=clamp(x1-pairSep,xMin,x1-1.18);
+  const x2=clamp(gR+hw,x1+gapW+hw*2,xMax);
+  return[x0,x1,x2];
+ }else{
+  const x1=clamp(gR+hw,xMin,xMax-1.15);
+  const x2=clamp(x1+pairSep,x1+1.18,xMax);
+  const x0=clamp(gL-hw,xMin,x1-gapW-hw*2);
+  return[x0,x1,x2];
+ }
+}
+
+function buildFormationLayout(formation,n,r){
+ n=clamp(Math.round(n),TUNE.bikePackMinN,TUNE.bikePackMaxN);
+ const hwPlan=.44,hlPlan=1.18;
+ const items=[];
+ const assignVariant=(idx)=>{
+  // 確保一隊同時混有跑車型與美式嬉皮車型，至少 3 種配色
+  const sportIdx=[0,1,2],cruiserIdx=[3,4,5];
+  if(idx===0)return sportIdx[floor(r()*3)];
+  if(idx===1)return cruiserIdx[floor(r()*3)];
+  if(idx===2)return(idx+floor(r()*6))%6;
+  return floor(r()*BIKE_VARS.length);
+ };
+ if(formation==='wall'){
+  let rowCounts;
+  if(n<=4)rowCounts=[2,2];
+  else if(n===5)rowCounts=r()<.5?[3,2]:[2,3];
+  else if(n===6)rowCounts=r()<.5?[3,3]:[2,2,2];
+  else if(n===7)rowCounts=shuffleArr([3,2,2],r);
+  else rowCounts=shuffleArr([3,3,2],r);
+  const rows=rowCounts.length;
+  const rowGap=rows===2?lerp(TUNE.bikeWallRowGap2-1,TUNE.bikeWallRowGap2+3,r()):lerp(TUNE.bikeWallRowGap3-.5,TUNE.bikeWallRowGap3+2,r());
+  const totalLen=clamp((rows-1)*rowGap+hlPlan*2,TUNE.bikeLenMin,TUNE.bikeLenMax);
+  const effGap=(totalLen-hlPlan*2)/(rows-1);
+  // 為每一排決定縫隙中心，並保證相鄰兩排偏移在可正常轉向切換範圍內
+  const gaps=[];
+  let g=lerp(-2.05,2.05,r());
+  gaps.push(g);
+  for(let ri=1;ri<rows;ri++){
+   const shift=lerp(TUNE.bikeRowShiftMin,TUNE.bikeRowShiftMax,r());
+   let dir=g>1.1?-1:g<-1.1?1:(r()<.5?1:-1);
+   if(g+dir*shift>2.12||g+dir*shift<-2.12)dir=-dir;
+   g=clamp(g+dir*shift,-2.12,2.12);
+   gaps.push(g);
+  }
+  let idx=0;
+  for(let ri=0;ri<rows;ri++){
+   const k=rowCounts[ri],gapW=lerp(TUNE.bikeMinGap+.05,1.92,r());
+   const xs=wallRowXs(k,gaps[ri],gapW,hwPlan,r);
+   const rSlots=k===3?[.95,2.3,3.65]:[1.3,3.15];
+   const relS=ri*effGap;
+   for(let j=0;j<k;j++){
+    const vi=assignVariant(idx++);
+    const bv=BIKE_VARS[vi];
+    items.push({relS,x:xs[j],baseX:xs[j],rightSlotX:rSlots[j],row:ri,variant:vi,hw:bv.hw,hl:bv.hl,
+     driftAmp:0,driftFreq:0,driftPh:0});
+   }
+  }
+  return{items,len:totalLen,gaps};
+ }
+ if(formation==='stagger'){
+  const totalLen=clamp((n-1)*lerp(4.8,5.6,r())+hlPlan*2,TUNE.bikeLenMin,TUNE.bikeLenMax-2);
+  const step=(totalLen-hlPlan*2)/max(1,n-1);
+  let side=r()<.5?-1:1;
+  for(let i=0;i<n;i++){
+   const vi=assignVariant(i);
+   const bv=BIKE_VARS[vi];
+   const x=clamp(side*lerp(1.45,2.95,r()),-LIM+bv.hw+.2,LIM-bv.hw-.2);
+   const rSlot=clamp(i%2===0?1.15+r()*.5:2.55+r()*.85,.95,LIM-bv.hw-.2);
+   items.push({relS:i*step,x,baseX:x,rightSlotX:rSlot,row:i,variant:vi,hw:bv.hw,hl:bv.hl,
+    driftAmp:0,driftFreq:0,driftPh:0});
+   side=-side;
+  }
+  return{items,len:totalLen,gaps:[]};
+ }
+ // loose（散開閒晃）：個別緩慢左右飄移，速度嚴格 <= 0.78 m/s
+ const totalLen=clamp((n-1)*lerp(4.5,5.3,r())+hlPlan*2,TUNE.bikeLenMin,TUNE.bikeLenMax-2);
+ const step=(totalLen-hlPlan*2)/max(1,n-1);
+ for(let i=0;i<n;i++){
+  const vi=assignVariant(i);
+  const bv=BIKE_VARS[vi];
+  const relS=clamp(i*step+(r()-.5)*1.4,0,totalLen-hlPlan*2);
+  const band=i%3;
+  const base=band===0?lerp(-3.1,-1.5,r()):band===1?lerp(-.7,.7,r()):lerp(1.5,3.1,r());
+  const x=clamp(base,-LIM+bv.hw+.25,LIM-bv.hw-.25);
+  const freq=lerp(.42,.66,r());
+  const amp=min(lerp(.55,1.05,r()),(TUNE.bikeDriftMaxSpeed-.06)/freq);
+  const rSlot=clamp(1.05+(i%3)*1.25,.9,LIM-bv.hw-.2);
+  items.push({relS,x,baseX:x,rightSlotX:rSlot,row:i,variant:vi,hw:bv.hw,hl:bv.hl,
+   driftAmp:amp,driftFreq:freq,driftPh:r()*PI*2});
+ }
+ items.sort((a,b)=>a.relS-b.relS);
+ for(let i=2;i<items.length;i++){
+  if(items[i].relS-items[i-2].relS<4.2)items[i].relS=items[i-2].relS+4.2;
+ }
+ const minLoose=items[0].relS;
+ for(const it of items)it.relS-=minLoose;
+ let maxLoose=items[items.length-1].relS;
+ const minSpan=TUNE.bikeLenMin-1.4,maxSpan=TUNE.bikeLenMax-hlPlan*2-.2;
+ if(maxLoose>0&&(maxLoose<minSpan||maxLoose>maxSpan)){
+  const sc=clamp(maxLoose,minSpan,maxSpan)/maxLoose;
+  for(const it of items)it.relS*=sc;
+  maxLoose=items[items.length-1].relS;
+ }
+ const adjLen=maxLoose+hlPlan*2;
+ for(let i=0;i<items.length;i++){items[i].row=i}
+ return{items,len:adjLen,gaps:[]};
+}
+
+function inAnyPackZone(s,margin=TUNE.bikeZoneMargin){
+ for(const pk of bikePacks){
+  if(s>=pk.sTail-margin&&s<=pk.sHead+margin)return true;
+ }
+ return false;
+}
+function willOncomingHitPack(s,v){
+ for(const pk of bikePacks){
+  const relV=pk.v-v;
+  if(relV<=.1)continue;
+  const tEnter=(s-TUNE.bikeZoneMargin-pk.sHead)/relV;
+  const tExit=(s+TUNE.bikeZoneMargin-pk.sTail)/relV;
+  const tHi=max(tEnter,tExit);
+  if(tHi<0)continue;
+  const tailAtMeet=pk.sTail+pk.v*max(0,min(tEnter,tExit));
+  if(tailAtMeet>G.s-25&&s>pk.sTail-TUNE.bikeZoneMargin)return true;
+ }
+ return false;
+}
+function canSeePack(sTail,sHead){
+ for(let ss=max(0,floor(G.s/3)*3);ss<=sTail+6;ss+=3){
+  if(shed(ss))return false;
+ }
+ const p0=at(G.s,{});
+ const pLook=at(G.s+9,{});
+ const pT=at(sTail,{});
+ const dx=pT.x-p0.x,dz=pT.z-p0.z,dist=Math.hypot(dx,dz);
+ if(dist<1)return false;
+ const camAng=Math.atan2(pLook.x-p0.x,-(pLook.z-p0.z));
+ const angToPack=Math.atan2(dx,-dz);
+ let dAng=angToPack-camAng;
+ while(dAng>PI)dAng-=2*PI;
+ while(dAng<-PI)dAng+=2*PI;
+ if(abs(dAng)>TUNE.bikeLosMaxAngle)return false;
+ let dh=pT.h-p0.h;
+ while(dh>PI)dh-=2*PI;
+ while(dh<-PI)dh+=2*PI;
+ if(abs(dh)>.85)return false;
+ // 檢查玩家到車隊之間的視線是否被右側山壁遮擋（左側為太平洋無遮蔽）
+ const x0=p0.x+cos(p0.h)*G.x,z0=p0.z+sin(p0.h)*G.x;
+ const x1=pT.x,z1=pT.z;
+ const steps=max(4,floor((sTail-G.s)/8));
+ for(let i=1;i<steps;i++){
+  const t=i/steps,ss=lerp(G.s,sTail,t);
+  const pm=at(ss,Q2);
+  const rx=lerp(x0,x1,t)-pm.x,rz=lerp(z0,z1,t)-pm.z;
+  const lat=rx*cos(pm.h)+rz*sin(pm.h);
+  if(lat>TUNE.bikeLosMaxRight||lat<-TUNE.bikeLosMaxLeft)return false;
+ }
+ return true;
+}
+function hasConflictForPack(sTail,sHead){
+ const m=TUNE.bikeZoneMargin+6;
+ for(const c of cars){
+  if(c.v<0){
+   if(c.s>=sTail-m&&c.s<=sHead+TUNE.bikeOncomingAhead)return true;
+  }else if(c.k==='rock'){
+   if(c.s>=sTail-m&&c.s<=min(sHead+m,G.s+150))return true;
+  }else if(c.s>=sTail-m&&c.s<=sHead+m){
+   return true;
+  }
+ }
+ for(const h of hazards){
+  if(!h.blocking||h.state==='flying')continue;
+  if(h.s>=sTail-m&&h.s<=min(sHead+m,G.s+155))return true;
+ }
+ return false;
+}
+function spawnBikePack(sTail,opts={}){
+ const r=opts.rng||Math.random;
+ const d=clamp((sTail-TUNE.bikeStartS)/4200,0,1);
+ const formation=opts.formation||BIKE_FORMATIONS[floor(r()*BIKE_FORMATIONS.length)];
+ const nDefault=clamp(Math.round(lerp(4,8,d)+(r()-.4)*1.6),TUNE.bikePackMinN,TUNE.bikePackMaxN);
+ const n=clamp(Math.round(opts.n??nDefault),TUNE.bikePackMinN,TUNE.bikePackMaxN);
+ const v=clamp(opts.v??lerp(TUNE.bikeSpeedMin,TUNE.bikeSpeedMax,r()),TUNE.bikeSpeedMin,TUNE.bikeSpeedMax);
+ const lay=buildFormationLayout(formation,n,r);
+ // 若遠端視線外有阻擋型障礙或落石，先清掉，保證車隊前後 80m 乾淨
+ if(!opts.keepHazards){
+  const m=TUNE.bikeZoneMargin+6;
+  for(let i=hazards.length-1;i>=0;i--){
+   const h=hazards[i];
+   if(h.blocking&&h.state!=='flying'&&h.s>=sTail-m&&h.s<=sTail+lay.len+220&&(opts.force||h.s-G.s>=150)){
+    rmHazard(i);
+   }
+  }
+  for(let i=cars.length-1;i>=0;i--){
+   const c=cars[i];
+   if(c.k==='rock'&&c.s>=sTail-m&&c.s<=sTail+lay.len+220&&(opts.force||c.s-G.s>=150)){
+    rmCar(i);
+   }
+  }
+ }
+ const group=nextGroupId++;
+ const maxRelS=lay.items.reduce((a,b)=>max(a,b.relS),0);
+ const sHeadBase=sTail+maxRelS;
+ let spawnCompact=false;
+ for(let ss=sTail;ss<=sHeadBase+25;ss+=6){if(isSharpCurve(ss)){spawnCompact=true;break}}
+ const bikes=[];
+ for(const it of lay.items){
+  const relToHead=it.relS-maxRelS;
+  const initX=spawnCompact?clamp(it.rightSlotX,.48,LIM-it.hw):it.x;
+  const c=addCar('bike',sHeadBase+relToHead,initX,v,{
+   group,formation,relS:relToHead,row:it.row,variant:it.variant,
+   baseX:it.baseX,rightSlotX:it.rightSlotX,
+   driftAmp:it.driftAmp,driftFreq:it.driftFreq,driftPh:it.driftPh
+  });
+  at(c.s,Q);
+  c.m.position.set(Q.x+cos(Q.h)*c.x,Q.y+.02,Q.z+sin(Q.h)*c.x);
+  c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
+  c.m.rotation.y=-Q.h;c.m.rotation.x=Math.atan(Q.g);
+  bikes.push(c);
+ }
+ const pk={
+  group,formation,v,spd:v,s:sHeadBase,sTail,sHead:sHeadBase,len:lay.len,
+  bikes,hit:false,cleared:false,yieldsUsed:0,yieldCooldown:0,braking:false,
+  yieldedRows:new Set(),lastYieldInfo:null,gaps:lay.gaps
+ };
+ bikePacks.push(pk);
+ return pk;
+}
+function triggerPackYield(pk){
+ // 優先找玩家前方 25m 內尚未讓過路的最近一排
+ let ahead=pk.bikes.filter(b=>b.s>G.s-.5&&b.s-G.s<=TUNE.bikeSlideTriggerDist+4&&!pk.yieldedRows.has(b.row)).sort((a,b)=>a.s-b.s);
+ if(!ahead.length)return false;
+ const b0=ahead[0];
+ const rowBikes=ahead.filter(b=>abs(b.s-b0.s)<3.5).sort((a,b)=>a.x-b.x);
+ const targetGap=TUNE.bikeYieldGap;
+ const compact=pk.bikes.some(b=>isSharpCurve(b.s)||isSharpCurve(b.s+18));
+ const minBound=compact?.48:-LIM;
+ const maxBound=LIM;
+ // 找出最接近玩家且尚未夠寬的雙車縫隙
+ let bestPair=null,bestScore=1e9;
+ for(let i=0;i<rowBikes.length-1;i++){
+  const L=rowBikes[i],Rt=rowBikes[i+1];
+  const gap=(Rt.x-Rt.hw)-(L.x+L.hw);
+  const mid=(L.x+Rt.x)*.5;
+  if(gap>=targetGap-.05)continue;
+  const sc=abs(mid-G.x)+max(0,gap-1.9)*2;
+  if(sc<bestScore){bestScore=sc;bestPair=[L,Rt,i]}
+ }
+ if(bestPair){
+  const[L,Rt,idx]=bestPair;
+  const curGap=(Rt.x-Rt.hw)-(L.x+L.hw);
+  let need=max(0,targetGap-curGap);
+  const leftLim=idx>0?rowBikes[idx-1].x+rowBikes[idx-1].hw+.25+L.hw:minBound+L.hw;
+  const rightLim=idx+2<rowBikes.length?rowBikes[idx+2].x-rowBikes[idx+2].hw-.25-Rt.hw:maxBound-Rt.hw;
+  const roomL=max(0,L.x-leftLim),roomR=max(0,rightLim-Rt.x);
+  let pushL=min(roomL,need*.5),pushR=min(roomR,need*.5);
+  const rem=need-(pushL+pushR);
+  if(rem>0){
+   const extraL=min(roomL-pushL,rem);pushL+=extraL;
+   const extraR=min(roomR-pushR,rem-extraL);pushR+=extraR;
+  }
+  if(pushL+pushR<.12)return false;
+  L.yieldTargetX=clamp(L.x-pushL,leftLim,LIM-L.hw);L.baseX=L.yieldTargetX;
+  Rt.yieldTargetX=clamp(Rt.x+pushR,minBound+Rt.hw,rightLim);Rt.baseX=Rt.yieldTargetX;
+  L.yieldT=Rt.yieldT=2.8;L.lookBackT=Rt.lookBackT=1.5;L.waveT=.9;
+  for(const rb of rowBikes)pk.yieldedRows.add(rb.row);
+  pk.lastYieldInfo={mode:'pair',bikes:[L,Rt],expectedGap:(Rt.yieldTargetX-Rt.hw)-(L.yieldTargetX+L.hw)};
+ }else{
+  // 單台重機往玩家相反側讓開
+  const b=rowBikes.reduce((p,c)=>abs(c.x-G.x)<abs(p.x-G.x)?c:p,rowBikes[0]);
+  let dir=b.x>=G.x?1:-1;
+  const bi=rowBikes.indexOf(b);
+  const leftLim=bi>0?rowBikes[bi-1].x+rowBikes[bi-1].hw+.25+b.hw:minBound+b.hw;
+  const rightLim=bi+1<rowBikes.length?rowBikes[bi+1].x-rowBikes[bi+1].hw-.25-b.hw:maxBound-b.hw;
+  if(dir>0&&rightLim-b.x<.5&&b.x-leftLim>.5)dir=-1;
+  else if(dir<0&&b.x-leftLim<.5&&rightLim-b.x>.5)dir=1;
+  const shift=max(.85,targetGap*.5+b.hw-abs(b.x-G.x)+.25);
+  const nx=clamp(b.x+dir*shift,leftLim,rightLim);
+  if(abs(nx-b.x)<.15)return false;
+  b.yieldTargetX=nx;b.baseX=nx;b.yieldT=2.8;b.lookBackT=1.5;b.waveT=.9;
+  for(const rb of rowBikes)pk.yieldedRows.add(rb.row);
+  pk.lastYieldInfo={mode:'single',bikes:[b],expectedGap:abs(nx-G.x)};
+ }
+ pk.yieldsUsed++;
+ pk.yieldCooldown=TUNE.bikeYieldCooldown;
+ return true;
+}
+function spawnBikePackTest(opts={}){
+ const ds=opts.ds??120;
+ const sTail=max(20,G.s+ds);
+ const pk=spawnBikePack(sTail,{
+  formation:opts.formation,
+  n:opts.n??6,
+  v:opts.v,
+  force:true,
+  keepHazards:!!opts.keepHazards
+ });
+ return pk;
+}
+function wantBikePackSoon(){
+ if(G.auto||G.dead)return false;
+ const sTail=G.s+TUNE.bikeSpawnMinDs;
+ if(sTail<TUNE.bikeStartS||sTail<nextBikeS)return false;
+ if(bikePacks.some(pk=>pk.sHead>G.s-10&&pk.sTail-G.s<240))return false;
+ return true;
+}
+function reservedForUpcomingPack(s,isOncoming){
+ if(G.auto||G.dead)return false;
+ if(s>=nextBikeS-TUNE.bikeZoneMargin&&s<=nextBikeS+(isOncoming?340:200))return true;
+ return false;
+}
+function updateBikePacksSpawn(){
+ if(!wantBikePackSoon())return;
+ const d=clamp((G.s+TUNE.bikeSpawnMinDs-TUNE.bikeStartS)/4200,0,1);
+ const estLen=lerp(22,36,d);
+ for(const ds of[TUNE.bikeSpawnMinDs,138,150]){
+  const sTail=G.s+ds,sHead=sTail+estLen;
+  if(sTail<TUNE.bikeStartS||sTail<nextBikeS)continue;
+  if(!canSeePack(sTail,sHead))continue;
+  if(hasConflictForPack(sTail,sHead))continue;
+  spawnBikePack(sTail);
+  nextBikeS=sTail+lerp(TUNE.bikeGapMin,TUNE.bikeGapMax,Math.random());
+  return;
+ }
+}
+function updateBikePacks(dt){
+ for(let pi=bikePacks.length-1;pi>=0;pi--){
+  const pk=bikePacks[pi];
+  pk.bikes=pk.bikes.filter(b=>cars.includes(b));
+  if(!pk.bikes.length){bikePacks.splice(pi,1);continue}
+  if(pk.yieldCooldown>0)pk.yieldCooldown=max(0,pk.yieldCooldown-dt);
+  let minS=1e9,maxS=-1e9;
+  for(const b of pk.bikes){if(b.s-b.hl<minS)minS=b.s-b.hl;if(b.s+b.hl>maxS)maxS=b.s+b.hl}
+  pk.sTail=minS;pk.sHead=maxS;
+  // 甩尾讓路：玩家在車隊後方 25m 內甩尾時觸發，每隊最多兩次
+  if(!G.dead&&!G.auto&&G.on&&pk.yieldsUsed<TUNE.bikeYieldMaxCount&&pk.yieldCooldown<=0){
+   if(pk.sTail-G.s<=TUNE.bikeSlideTriggerDist&&pk.sHead-G.s>=-1){
+    triggerPackYield(pk);
+   }
+  }
+  // 判斷是否接近或進入半徑 < 45m 急彎（提早 50m 切回同向車道），或極端狀況有對向車迫近
+  let compactRight=false;
+  for(let ss=pk.sTail;ss<=pk.sHead+50;ss+=6){if(isSharpCurve(ss)){compactRight=true;break}}
+  if(!compactRight){
+   for(const o of cars){
+    if(o.v<0&&o.s>=pk.sTail-15&&o.s<=pk.sHead+65){compactRight=true;break}
+   }
+  }
+  // 整隊共用速度（絕不被單台跟車邏輯拆散或停滯）
+  let wantV=pk.v;
+  for(const o of cars){
+   if(o.v>0&&o.k!=='bike'&&o.s>pk.sHead&&o.s-o.hl-(pk.sHead)<24){
+    const gap=o.s-o.hl-pk.sHead-6;
+    const lim=gap<=0?max(0,o.spd):sqrt(max(0,o.spd)*max(0,o.spd)+2*TUNE.staggerPlanDecel*gap);
+    wantV=min(wantV,lim);
+   }
+  }
+  const prevSpd=pk.spd;
+  pk.spd=max(0,pk.spd+clamp(wantV-pk.spd,-TUNE.staggerMaxDecel*dt,TUNE.staggerMaxAccel*dt));
+  const decel=(prevSpd-pk.spd)/max(dt,1e-4);
+  pk.braking=(pk.spd<pk.v-.35)||(decel>.45);
+  pk.s+=pk.spd*dt;
+  // 更新每台重機的縱向鎖定位置、橫向飄移／讓路／急彎閃避、傾角與騎士動作
+  const maxDriftStep=TUNE.bikeDriftMaxSpeed*dt;
+  const maxYieldStep=TUNE.bikeYieldSpeed*dt;
+  for(const b of pk.bikes){
+   b.animT+=dt;
+   b.v=pk.v;b.spd=pk.spd;
+   b.s=pk.s+b.relS;
+   b.driftFrozen=!G.auto&&b.s-G.s<=TUNE.bikeFreezeDist&&b.s-G.s>=-b.hl-1;
+   if(b.yieldT>0)b.yieldT=max(0,b.yieldT-dt);
+   if(b.lookBackT>0)b.lookBackT=max(0,b.lookBackT-dt);
+   if(b.waveT>0)b.waveT=max(0,b.waveT-dt);
+   const prevX=b.x;
+   if(b.yieldT>0&&b.yieldTargetX!==null){
+    const tgt=compactRight?clamp(b.yieldTargetX,.48,LIM-b.hw):clamp(b.yieldTargetX,-LIM+b.hw,LIM-b.hw);
+    b.x+=clamp(tgt-b.x,-maxYieldStep,maxYieldStep);
+   }else if(compactRight){
+    if(!b.driftFrozen){
+     const tgt=clamp(b.rightSlotX,.48,LIM-b.hw);
+     b.x+=clamp(tgt-b.x,-2.2*dt,2.2*dt);
+    }
+   }else if(!b.driftFrozen){
+    let tgt=b.baseX;
+    if(b.formation==='loose'){
+     tgt=clamp(b.baseX+sin(b.animT*b.driftFreq+b.driftPh)*b.driftAmp,-LIM+b.hw+.15,LIM-b.hw-.15);
+     // 避免與鄰近重機重疊或把縫隙擠小到 1.5m 以下
+     for(const o of pk.bikes){
+      if(o===b||abs(o.s-b.s)>3.6)continue;
+      const minSep=b.hw+o.hw+.35;
+      if(abs(tgt-o.x)<minSep)tgt=clamp(o.x+(b.x>=o.x?1:-1)*minSep,-LIM+b.hw+.15,LIM-b.hw-.15);
+     }
+    }
+    b.x+=clamp(tgt-b.x,-maxDriftStep,maxDriftStep);
+   }
+   b.x=clamp(b.x,-LIM+b.hw,LIM-b.hw);
+   b.latV=dt>1e-4?(b.x-prevX)/dt:0;
+   b.cx=b.x;
+   b.braking=pk.braking||b.yieldT>2.2;
+   // 偶爾轉頭看後面或揮手
+   const dsP=b.s-G.s;
+   if(b.lookBackT<=0&&dsP>4&&dsP<45&&Math.random()<dt*.06)b.lookBackT=1.2+Math.random()*.8;
+   if(b.waveT<=0&&dsP>-2&&dsP<24&&Math.random()<dt*.04)b.waveT=1.1;
+  }
+  // 再次刷新隊首隊尾範圍並檢查是否無碰撞穿越整隊
+  minS=1e9;maxS=-1e9;
+  for(const b of pk.bikes){if(b.s-b.hl<minS)minS=b.s-b.hl;if(b.s+b.hl>maxS)maxS=b.s+b.hl}
+  pk.sTail=minS;pk.sHead=maxS;
+  if(!pk.cleared&&!G.dead&&!G.auto&&G.s>pk.sHead+1.2){
+   pk.cleared=true;
+   if(!pk.hit){gain(TUNE.bikeClearScore,'穿越車隊');sfx.bell()}
+  }
+ }
+}
+function applyBikeVisual(c,dt){
+ at(c.s,Q);
+ c.m.position.set(Q.x+cos(Q.h)*c.x,Q.y+.02,Q.z+sin(Q.h)*c.x);
+ c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
+ c.m.rotation.y=-Q.h;c.m.rotation.x=Math.atan(Q.g);
+ const u=c.m.userData;
+ const wantLean=clamp(-Math.atan(Q.k*c.spd*c.spd/9.81)-(c.latV||0)*.14,-TUNE.bikeLeanMax,TUNE.bikeLeanMax);
+ c.lean=(c.lean||0)+(wantLean-(c.lean||0))*(dt?min(1,dt*6):1);
+ u.lean.rotation.z=c.lean;
+ u.tail.material=c.braking?M.tailBright:M.tailDim;
+ // 騎士動作：轉頭看後面、並行聊天、揮手
+ let headY=0,headX=0;
+ if(c.lookBackT>0){
+  headY=c.x>=G.x?-1.75:1.75;
+ }else{
+  let mate=null;
+  for(const o of cars){
+   if(o!==c&&o.k==='bike'&&o.group===c.group&&abs(o.s-c.s)<2.4&&abs(o.x-c.x)<2.8){mate=o;break}
+  }
+  if(mate&&sin(c.animT*.85+c.group)>.15){
+   headY=mate.x>c.x?-.78:.78;
+   headX=sin(c.animT*4.5)*.08;
+  }
+ }
+ u.head.rotation.y+=((headY)-u.head.rotation.y)*(dt?min(1,dt*6):1);
+ u.head.rotation.x+=((headX)-u.head.rotation.x)*(dt?min(1,dt*6):1);
+ if(c.waveT>0){
+  u.armL.rotation.x=lerp(u.armL.rotation.x,-2.05,dt?min(1,dt*9):1);
+  u.armL.rotation.z=lerp(u.armL.rotation.z,.85+sin(c.animT*11)*.32,dt?min(1,dt*10):1);
+ }else{
+  u.armL.rotation.x=lerp(u.armL.rotation.x,0,dt?min(1,dt*7):1);
+  u.armL.rotation.z=lerp(u.armL.rotation.z,0,dt?min(1,dt*7):1);
+ }
+}
+
 function traffic(dt){
- if(G.s+330>nextCar){const s=nextCar,d=min(s/5500,1),r=Math.random();
-  if(s>150){
+ updateBikePacksSpawn();
+ const packPending=wantBikePackSoon();
+ if(packPending)nextCar=max(nextCar,G.s+330);
+ if(!packPending&&G.s+330>nextCar){const s=nextCar,d=min(s/5500,1),r=Math.random();
+  if(s>150&&!inAnyPackZone(s,TUNE.bikeZoneMargin)){
    const rockProb=(.13+.05*d)*TUNE.rockFreqMult;
    let kind=null,x=0,v=0;
    if(r<rockProb){kind='rock';x=2.1+Math.random()*1.7;v=0}
    else if(r<.6){const t=Math.random();if(t<.36){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<.7){kind='truck';x=2.15;v=11}else if(t<.85){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
    else{const t=Math.random();kind=t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':'bus';x=-2.2;v=-11-3*d}
-   if(kind&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v);
+   const rockBlocked=kind==='rock'&&(hazardBlockedByPack(s)||reservedForUpcomingPack(s,false));
+   const carBlocked=kind&&kind!=='rock'&&reservedForUpcomingPack(s,v<0);
+   if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v);
   }
   nextCar+=lerp(115,62,d)*(.65+Math.random()*.7)}
 
- // 更新基準巡航速度上限（避免同向車穿越前車），實際加減速由 spd 平順完成
+ // 更新車隊（整隊共用速度、隊形鎖定、讓路與急彎縮排）
+ updateBikePacks(dt);
+
+ // 更新一般車輛基準巡航速度上限（重機車隊不參與單台跟車限速以免隊形散掉）
  for(let i=0;i<cars.length;i++){
   const c=cars[i];
+  if(c.k==='bike')continue;
   if(c.spd===undefined)c.spd=c.v;
-  if(c.v>0)for(const o of cars)if(o!==c&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+10)c.v=min(c.v,o.v);
+  if(c.v>0)for(const o of cars)if(o!==c&&o.k!=='bike'&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+10)c.v=min(c.v,o.v);
   c.cx=carLateralAt(c,c.s);
  }
 
@@ -356,7 +1050,7 @@ function traffic(dt){
  for(const z of zones){
   const zItems=z.items;
   for(let ai=0;ai<n;ai++){
-   const a=cars[ai];if(a.v<=0)continue;
+   const a=cars[ai];if(a.v<=0||a.k==='bike')continue;
    const aLo=z.lo-a.hl,aHi=z.hi+a.hl;
    if(a.s>aHi||a.s<aLo-TUNE.staggerLookahead)continue;
    for(let bi=0;bi<n;bi++){
@@ -385,7 +1079,6 @@ function traffic(dt){
     const canStopA=!aIn&&distA>=needA;
     const canStopB=!bIn&&distB>=needB;
     if(aIn&&bIn){
-     // 兩車已同時在區間內，若障礙尚在玩家看不到處就直接移除
      let farEnough=false;
      for(const it of zItems)if(it.s-G.s>=TUNE.staggerCullMinDs){
       if(it.kind==='hazard')rmHazSet.add(it.ref);else rmRockSet.add(it.ref);
@@ -446,14 +1139,28 @@ function traffic(dt){
   for(let i=cars.length-1;i>=0;i--)if(rmRockSet.has(cars[i]))rmCar(i);
  }
 
- // 平順跟車減速（絕不瞬間煞停、倒退或瞬移）
+ // 平順跟車減速（一般同向車也會禮讓前方重機車隊，絕不撞進車隊）
  const m=cars.length;
  const tMag=new Float32Array(m);
  for(let i=0;i<m;i++){
   tMag[i]=magMap.has(cars[i])?magMap.get(cars[i]):abs(cars[i].v);
  }
  const sameIdx=[],oppIdx=[];
- for(let i=0;i<m;i++){if(cars[i].v>0)sameIdx.push(i);else if(cars[i].v<0)oppIdx.push(i)}
+ for(let i=0;i<m;i++){
+  const c=cars[i];
+  if(c.k==='bike')continue;
+  if(c.v>0){
+   sameIdx.push(i);
+   for(const pk of bikePacks){
+    if(c.s<pk.sTail){
+     const gap=pk.sTail-(c.s+c.hl)-8;
+     const pv=max(0,pk.spd);
+     const lim=gap<=0?pv:sqrt(pv*pv+2*TUNE.staggerPlanDecel*gap);
+     tMag[i]=min(tMag[i],lim);
+    }
+   }
+  }else if(c.v<0)oppIdx.push(i);
+ }
  sameIdx.sort((a,b)=>cars[b].s-cars[a].s);
  for(let k=1;k<sameIdx.length;k++){
   const prev=sameIdx[k-1],cur=sameIdx[k];
@@ -474,6 +1181,12 @@ function traffic(dt){
  const maxDec=TUNE.staggerMaxDecel*dt,maxAcc=TUNE.staggerMaxAccel*dt;
  for(let i=m-1;i>=0;i--){
   const c=cars[i];
+  const a=c.s-G.s;
+  if(a<-30||a>480||c.s<2){rmCar(i);continue}
+  if(c.k==='bike'){
+   applyBikeVisual(c,dt);
+   continue;
+  }
   if(c.v!==0){
    const sg=Math.sign(c.v);
    const curMag=max(0,c.spd*sg);
@@ -482,17 +1195,17 @@ function traffic(dt){
    c.spd=sg*nextMag;
    c.s+=c.spd*dt;
   }
-  const a=c.s-G.s;if(a<-30||a>480||c.s<2){rmCar(i);continue}
+  const a2=c.s-G.s;if(a2<-30||a2>480||c.s<2){rmCar(i);continue}
   const x=carLateralAt(c,c.s);
   c.cx=x;
   at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);
   c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
   c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
-  // 1D：前方同向小貨車當場掉落貨物
-  if(!G.auto&&!G.dead&&c.k==='truck'&&c.v>0&&!c.dropped&&G.s>TUNE.hazardStartS){
+  // 1D：前方同向小貨車當場掉落貨物（車隊前後 80m 內不掉貨）
+  if(!G.auto&&!G.dead&&c.k==='truck'&&c.v>0&&!c.dropped&&G.s>TUNE.hazardStartS&&!inAnyPackZone(c.s,TUNE.bikeZoneMargin)){
    const fallTime=0.46;
    const minDs=max(TUNE.truckDropMinDs,G.v*TUNE.truckDropReactMin+max(0,G.v-c.v)*fallTime+4);
-   if(a>=minDs&&a<=TUNE.truckDropMaxDs){
+   if(a2>=minDs&&a2<=TUNE.truckDropMaxDs){
     c.dropped=true;
     if(Math.random()<TUNE.truckDropChance)tryTruckDrop(c);
    }
@@ -501,7 +1214,7 @@ function traffic(dt){
 }
 
 /* ---------- 階段 1：爛路、掉落物、公平性檢查 ---------- */
-const VEHICLE_KINDS=['truck','car','taxi','bus','moto','rock'];
+const VEHICLE_KINDS=['truck','car','taxi','bus','moto','bike','bikes','rock'];
 const ROAD_HAZARD_KINDS=['pothole','gravel','bump','puddle','plate'];
 const SMALL_DEBRIS_KINDS=['pineapple','box','bottle','coconut'];
 const LARGE_DEBRIS_KINDS=['tire','pallet','drum','gas'];
@@ -1219,6 +1932,7 @@ function simDropRange(s0,x0,y0,vs0,vx0,vy0,hw){
 }
 
 function tryTruckDrop(c){
+ if(inAnyPackZone(c.s,TUNE.bikeZoneMargin))return;
  const poolKinds=['pineapple','pineapple','box','coconut','bottle','tarp','tire','pallet','drum','gas'];
  const kind=poolKinds[floor(Math.random()*poolKinds.length)];
  const t=HT[kind];
@@ -1227,6 +1941,7 @@ function tryTruckDrop(c){
  const vx=(Math.random()-.5)*2.2;
  const vy=1.1+Math.random()*.7;
  const sim=simDropRange(dropS,cx,1.05,c.v*.62,vx,vy,t.hw);
+ if(inAnyPackZone(sim.s,TUNE.bikeZoneMargin)||inAnyPackZone(sim.minS,TUNE.bikeZoneMargin)||inAnyPackZone(sim.maxS,TUNE.bikeZoneMargin))return;
  if(t.blocking){
   if(!hasPassableLane(sim.s,sim.x,t.hw,t.hl+1.5,c,0))return;
   if(!hasPassableLane((sim.minS+sim.maxS)/2,sim.x,t.hw,(sim.maxS-sim.minS)/2+t.hl,c,0))return;
@@ -1273,6 +1988,15 @@ function rollHazardOpts(kind){
  return{hw:t.hw,hl:t.hl};
 }
 
+function hazardBlockedByPack(s){
+ if(wantBikePackSoon()&&s>=G.s+90)return true;
+ for(const pk of bikePacks){
+  // 涵蓋車隊前後 80m 以及車隊前進途中可能經過的前方路段
+  if(s>=pk.sTail-TUNE.bikeZoneMargin&&s<=pk.sHead+240)return true;
+ }
+ return false;
+}
+
 function spawnHazards(){
  if(G.auto)return;
  while(G.s+280>nextHazardS){
@@ -1287,7 +2011,10 @@ function spawnHazards(){
     for(let ci=0;ci<cluster;ci++){
      const hs=s+ci*lerp(11,18,Math.random());
      const sharp=isSharpCurve(hs);
-     const candidates=sharp?['gravel','bump','plate']:ROAD_HAZARD_KINDS;
+     const noBlock=hazardBlockedByPack(hs);
+     let candidates=sharp?['gravel','bump','plate']:ROAD_HAZARD_KINDS;
+     if(noBlock)candidates=candidates.filter(k=>!HT[k].blocking);
+     if(!candidates.length)continue;
      const kind=candidates[floor(Math.random()*candidates.length)];
      const t=HT[kind];
      const opts=rollHazardOpts(kind);
@@ -1307,15 +2034,19 @@ function spawnHazards(){
      if(ws>TUNE.hazardStartS*.5&&!shed(ws))addWarnProp(Math.random()<.55?'warnSign':'warnCone',ws);
     }
    }else{
-    // 事先散在路上的掉落物
-    const kind=DEBRIS_KINDS[floor(Math.random()*DEBRIS_KINDS.length)];
-    const t=HT[kind];
-    let ok=false,hx=0;
-    for(let tries=0;tries<(t.blocking?4:1);tries++){
-     hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw-.2);
-     if(!t.blocking||hasPassableLane(s,hx,t.hw,t.hl,null,0)){ok=true;break}
+    // 事先散在路上的掉落物（車隊範圍內不放大型阻擋掉落物）
+    const noBlock=hazardBlockedByPack(s);
+    const poolK=noBlock?DEBRIS_KINDS.filter(k=>!HT[k].blocking):DEBRIS_KINDS;
+    if(poolK.length){
+     const kind=poolK[floor(Math.random()*poolK.length)];
+     const t=HT[kind];
+     let ok=false,hx=0;
+     for(let tries=0;tries<(t.blocking?4:1);tries++){
+      hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw-.2);
+      if(!t.blocking||hasPassableLane(s,hx,t.hw,t.hl,null,0)){ok=true;break}
+     }
+     if(ok)addHazard(kind,s,hx);
     }
-    if(ok)addHazard(kind,s,hx);
    }
   }
   const dAfter=clamp((s-TUNE.hazardStartS)/3500,0,1);
@@ -1481,9 +2212,18 @@ function updateHazards(dt){
 }
 
 function spawnTestObj(kind,opts={}){
+ if(kind==='bikes'){
+  return spawnBikePackTest(opts);
+ }
  const ds=opts.ds??30;
  const s=max(2,G.s+ds);
  const x=opts.x??0;
+ if(kind==='bike'){
+  const v=opts.v!==undefined?opts.v:11;
+  const c=addCar('bike',s,x,v,{variant:opts.variant,group:opts.group??nextGroupId++,formation:'solo',baseX:x});
+  applyBikeVisual(c,0);
+  return c;
+ }
  if(VT[kind]){
   const v=opts.v!==undefined?opts.v:(kind==='rock'?0:(x<0?-12:11));
   addCar(kind,s,x,v);
@@ -1600,11 +2340,13 @@ function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor
 let G,mode='home',best=0;try{best=+localStorage.getItem('binhai.best')||0}catch(e){}
 const inp={t:0,key:0,slide:0},cp=new V3(),cl=new V3();
 function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
+ bikePacks.length=0;nextGroupId=1;
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);
  G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0};
- nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;
+ nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;nextBikeS=auto?1e9:TUNE.bikeStartS+Math.random()*200;
+ sfx.setBike?.(0,200,0,0);
  mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
  stream(G.s,true);G.snap=true;pose(0,0,0)}
 let popT=0;function pop(a,b){const e=$('pop');e.textContent=a;if(b){const m=document.createElement('small');m.textContent=b;e.append(m)}e.style.transition='none';e.style.opacity=1;e.style.transform='scale(1.12)';void e.offsetWidth;e.style.transition='opacity .35s,transform .18s';e.style.transform='none';popT=1.3}
@@ -1665,11 +2407,13 @@ function step(dt){
    const si=floor((G.s-60)/GAP);if(si>G.stop&&si>0){G.stop=si;if(si===STOPS.length-1){gain(5000,'抵達台東！');sfx.bell()}else{gain(300,STOPS[si]||'繼續往南',0);sfx.bell()}}
   }}
  traffic(dt);
- if(!G.dead&&!G.auto)for(const c of cars){const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){if(!(G.test&&G.god)){crash({rock:'撞上落石',moto:'追撞機車',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車'}[c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
-  if(!c.seen&&d<-c.hl*.4){c.seen=1;if(e<c.hw+1.15){G.near++;gain(c.v<0?350:c.k==='rock'?120:220,c.v<0?'驚險會車':c.k==='rock'?'閃過落石':'貼身超車');sfx.whoosh()}}}
+ if(!G.dead&&!G.auto)for(const c of cars){const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){
+   if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
+   if(!(G.test&&G.god)){crash({rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車'}[c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
+  if(!c.seen&&d<-c.hl*.4){c.seen=1;if(e<c.hw+1.15){G.near++;gain(c.v<0?350:c.k==='rock'?120:c.k==='bike'?TUNE.bikeNearScore:220,c.v<0?'驚險會車':c.k==='rock'?'閃過落石':'貼身超車');sfx.whoosh()}}}
  stream(G.s);if(popT>0&&(popT-=dt)<=0)$('pop').style.opacity=0;
 }
-function crash(why,vx){G.dead=.001;G.why=why;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
+function crash(why,vx){G.dead=.001;G.why=why;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);sfx.setBike(0,200,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
 function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=sc>best;if(nb){best=sc;try{localStorage.setItem('binhai.best',sc)}catch(e){}}
  $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=nb?'新紀錄！':`最佳紀錄 ${best.toLocaleString()}`;
  $('od').replaceChildren(...[['滑到',STOPS[min(G.stop,STOPS.length-1)]],['距離',((G.s-G.d0)/1000).toFixed(2)+' 公里'],['極速',Math.round(G.top*3.6)+' km/h'],['最長甩尾',G.long.toFixed(1)+' 秒']].map(([a,b])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd');t.textContent=a;e.textContent=b;d.append(t,e);return d}));$('over').hidden=false}
@@ -1709,8 +2453,28 @@ function hud(){if(mode!=='play')return;$('scn').textContent=Math.round(G.score).
 /* ---------- 聲音：全部即時合成 ---------- */
 const sfx={on:true,init(){if(this.c){this.c.resume();return}const A=window.AudioContext||window.webkitAudioContext;if(!A)return;try{const c=this.c=new A(),b=c.createBuffer(1,c.sampleRate*3,c.sampleRate),d=b.getChannelData(0);let l=0;for(let i=0;i<d.length;i++){l=l*.6+(Math.random()*2-1)*.4;d[i]=l*1.4}this.b=b;this.m=c.createGain();this.m.gain.value=this.on?.8:0;this.m.connect(c.destination);
   const ch=(ty,f,q)=>{const s=c.createBufferSource(),fl=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;fl.type=ty;fl.frequency.value=f;fl.Q.value=q;g.gain.value=0;s.connect(fl).connect(g).connect(this.m);s.start(0,Math.random()*2);return{s,f:fl.frequency,g:g.gain}};
-  this.w=ch('bandpass',500,.5);this.r=ch('lowpass',170,1);this.q=ch('bandpass',1500,5);this.o=ch('lowpass',420,.4);this.o.g.value=.12}catch(e){this.c=null}},
+  this.w=ch('bandpass',500,.5);this.r=ch('lowpass',170,1);this.q=ch('bandpass',1500,5);this.o=ch('lowpass',420,.4);this.o.g.value=.12;
+  // 階段 2：重機車隊低沉雙缸引擎聲＋左右聲道定位＋超過降音調
+  const bo1=c.createOscillator(),bo2=c.createOscillator(),lfo=c.createOscillator(),lg=c.createGain(),bf=c.createBiquadFilter(),bg=c.createGain();
+  bo1.type='sawtooth';bo1.frequency.value=58;bo2.type='triangle';bo2.frequency.value=116;
+  lfo.type='sine';lfo.frequency.value=12.5;lg.gain.value=9;lfo.connect(lg);lg.connect(bo1.frequency);
+  bf.type='lowpass';bf.frequency.value=240;bf.Q.value=1.4;bg.gain.value=0;
+  const bp=c.createStereoPanner?c.createStereoPanner():null;
+  bo1.connect(bf);bo2.connect(bf);bf.connect(bg);
+  if(bp){bg.connect(bp);bp.connect(this.m)}else bg.connect(this.m);
+  bo1.start();bo2.start();lfo.start();
+  this.bk={o1:bo1,o2:bo2,lfo,f:bf.frequency,g:bg.gain,p:bp};}catch(e){this.c=null}},
  set(v,sl,scr){if(!this.c)return;const t=this.c.currentTime,k=v/30;this.w.g.setTargetAtTime(k*k*.5,t,.1);this.w.f.setTargetAtTime(300+k*900,t,.1);this.r.g.setTargetAtTime(v>1?.25+k*.5:0,t,.08);this.r.s.playbackRate.setTargetAtTime(.5+k,t,.1);this.q.g.setTargetAtTime(sl*.5+scr*.5,t,.04);this.q.f.setTargetAtTime(scr?2600:850+k*700,t,.05);this.o.g.setTargetAtTime(.1+.06*sin(t*.7),t,.3)},
+ setBike(active,dist,lat,ds){if(!this.c||!this.bk)return;const t=this.c.currentTime;if(!active||dist>TUNE.bikeAudioMaxDist){this.bk.g.setTargetAtTime(0,t,.18);return}
+  const prox=Math.pow(clamp(1-dist/TUNE.bikeAudioMaxDist,0,1),1.45);
+  const behindFade=ds<0?clamp(1+ds/35,0,1):1;
+  const gainV=prox*behindFade*TUNE.bikeAudioPeakGain;
+  const doppler=lerp(1.07,.86,sm(7,-7,ds));
+  this.bk.g.setTargetAtTime(gainV,t,.08);
+  this.bk.o1.frequency.setTargetAtTime(58*doppler,t,.08);
+  this.bk.o2.frequency.setTargetAtTime(116*doppler,t,.08);
+  this.bk.f.setTargetAtTime(190+prox*190,t,.08);
+  if(this.bk.p)this.bk.p.pan.setTargetAtTime(clamp(lat/4.2,-1,1),t,.06)},
  hit(f0,f1,l,g,ty='lowpass'){if(!this.c)return;const c=this.c,t=c.currentTime,s=c.createBufferSource(),fl=c.createBiquadFilter(),v=c.createGain();s.buffer=this.b;fl.type=ty;fl.frequency.setValueAtTime(f0,t);fl.frequency.exponentialRampToValueAtTime(f1,t+l);v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.001,t+l);s.connect(fl).connect(v).connect(this.m);s.start(t,Math.random());s.stop(t+l)},
  thud(g){this.hit(900,70,.35,min(1.5,g*1.4))},whoosh(){this.hit(500,2400,.4,.8,'bandpass')},
  clang(){if(!this.c)return;const c=this.c,t=c.currentTime;[310,470,740].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type=i===0?'triangle':'square';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*.86,t+.24);g.gain.setValueAtTime(.11/(i+1),t);g.gain.exponentialRampToValueAtTime(.001,t+.25);o.connect(g).connect(this.m);o.start(t);o.stop(t+.26)});this.hit(1800,500,.14,.55,'bandpass')},
@@ -1730,7 +2494,7 @@ addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(mode==='play'){if(
 addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=0;if(k==='arrowright'||k==='d')keys.r=0;if(k===' '){keys.sl=0;if(!hold.size)inp.slide=0}inp.key=(keys.r||0)-(keys.l||0)});
 function clearInp(){sp=null;hold.clear();keys.l=keys.r=keys.sl=0;inp.t=inp.key=inp.slide=0;$('st').classList.remove('on')}
 function start(){sfx.init();clearInp();reset(false);mode='play';$('home').hidden=$('over').hidden=true;document.body.classList.add('play');$('pop').style.opacity=0;document.activeElement?.blur();pop('花蓮出發','目標：台東')}
-function pause(){if(mode!=='play'||G.dead)return;mode='pause';clearInp();sfx.set(0,0,0);$('hold').hidden=false}
+function pause(){if(mode!=='play'||G.dead)return;mode='pause';clearInp();sfx.set(0,0,0);sfx.setBike(0,200,0,0);$('hold').hidden=false}
 function resume(){mode='play';$('hold').hidden=true;document.activeElement?.blur()}
 $('go').onclick=$('again').onclick=start;$('res2').onclick=resume;$('pa').onclick=pause;
 $('mu').onclick=()=>{sfx.on=!sfx.on;$('mu').classList.toggle('off',!sfx.on);if(sfx.c)sfx.m.gain.value=sfx.on?.8:0};
@@ -1740,13 +2504,23 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();sf
 let pr=min(devicePixelRatio||1,2),last=0,acc=0,cnt=0,skip=40;
 function size(){const w=innerWidth,h=innerHeight;ren.setPixelRatio(pr);ren.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
 function quality(raw){if(skip>0){skip--;return}acc+=raw;if(++cnt<50)return;const ms=acc/cnt*1000;acc=cnt=0;if(ms>21&&pr>.8){pr=max(.8,pr*.84);size();skip=20}else if(ms>27&&sunL.shadow.mapSize.x>1000){sunL.shadow.mapSize.set(768,768);sunL.shadow.map?.dispose();sunL.shadow.map=null;skip=30}}
+function updateBikeAudio(){
+ let best=null,bestD=1e9,bestDs=0,bestLat=0;
+ for(const c of cars){
+  if(c.k!=='bike')continue;
+  const ds=c.s-G.s,lat=c.x-G.x,d=Math.hypot(ds,lat);
+  if(d<bestD){bestD=d;best=c;bestDs=ds;bestLat=lat}
+ }
+ if(best&&!G.dead&&mode==='play')sfx.setBike(1,bestD,bestLat,bestDs);
+ else sfx.setBike(0,200,0,0);
+}
 function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.25);last=now;const dt=min(raw,.05);
  if(mode==='pause'){return}
  U.t.value+=dt;if(mode!=='over'||G.v>.3){const n=dt>.02?2:1;for(let i=0;i<n;i++)step(dt/n)}
- view(dt);if(mode==='play'){hud();if(!G.dead)sfx.set(G.v,abs(G.sl),G.scr>0?1:0);else if(G.dead>1.5)finish()}
+ view(dt);if(mode==='play'){hud();if(!G.dead){sfx.set(G.v,abs(G.sl),G.scr>0?1:0);updateBikeAudio()}else if(G.dead>1.5)finish()}
  ren.render(scene,cam);quality(raw)}
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,spawn:spawnTestObj,kinds:ALL_KINDS,U,ren,render:()=>ren.render(scene,cam),stream,at,setMode:m=>mode=m,inp})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,U,ren,render:()=>ren.render(scene,cam),stream,at,setMode:m=>mode=m,inp})}
 }

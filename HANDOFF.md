@@ -53,6 +53,28 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 要修的項目：
 ```
 
+### 2026-12-22　Gemini　階段 2　WIP
+已完成：
+- `game.js` 階段 2「重機車隊擋路」實作已完成，未開始階段 3、未更動階段 1 已通過參數：
+  - 新增 6 款無品牌重機變體（3 跑車＋3 美式嬉皮），含獨立頭／左臂動畫（轉頭看後面、揮手、並行聊天）、過彎傾斜、頭燈與純紅亮暗煞車燈，`bikePool` 回收重用。
+  - 三種隊形（`wall`、`stagger`、`loose`）、4–8 台隨里程增加、全隊統一速度 `9–14 m/s`、長度 `15–40m`、每排縫隙 ≥ `1.5m`、相鄰排可正常轉向切換。
+  - `loose` 飄移上限 `0.78 m/s`、玩家進入後方 `12m` 內凍結飄移；後方 `25m` 內甩尾讓路拉寬至約 `2.28m`（`yieldedRows` 防止同一排縮回，每隊上限 2 次）。
+  - 急彎 `< 45m` 提前 `50m` 切換至只佔同向車道（生成當下若在急彎直接靠右）。
+  - `800m` 前不出隊；之後 `nextBikeS` 預留淨空區間避免被對向車餓死，`canSeePack` 依鏡頭方向（`at(G.s+9)`）檢查直向螢幕偏角 `<= 0.23 rad`、右側山壁 `<= 4.6m`、明隧道遮蔽，候選距離 `125/138/150m`。
+  - 車隊前後 `80m`（生成加 `6m` 緩衝）不生成對向車、同向車、落石、坑洞、隆起、大型掉落物，且 `tryTruckDrop` 不掉貨；一般同向車跟車禮讓車隊尾端，維持 `4.5 m/s²` 減速上限。
+  - 碰撞顯示「撞進重機車隊」（含 god 模式標記 `pk.hit`）；貼身 `+150` 套倍率；無碰撞穿越 `+800 × combo` 顯示「穿越車隊」。
+  - `sfx` 新增雙缸低頻引擎聲（低通＋LFO＋`StereoPannerNode` 左右定位＋超過降音調，音量上限 `0.24`）。
+  - `window.__TEST` 保留原有欄位，新增 `packs`，`kinds` 新增 `'bike'`、`'bikes'`，支援 `spawn('bikes', {ds, formation, n})` 與 `spawn('bike', ...)`。
+- 驗證已完成：`node --check game.js` 通過；Playwright + 實機 Three.js r158 390×844 通過 90 輪隊形測試（`badLen/badSpd/badGap/badGroup/unreachable/driftSpeedViol/freezeViol/sharpViol` 皆 `0`）、5 輪甩尾讓路皆拉寬並維持 `2.28m`、計分碰撞測試、81.1 公里自然模擬（`packCount = 72`、`wall:23 / stagger:25 / loose:24`、`earlyPackViol = 0`、`spawnDistViol = 0`、`spacing = 765–1723m / avg 1086.5m`、`spawnZoneViol/zoneViol/sameWayCloseViol/bikeBreakup/hardBrake/reverseCount/teleportCount/overlapCount/corridorViol` 皆 `0`、`maxDecel = 4.5`、`minCorridor = 1.658m`）、連續 10 公里記憶體固定 `geo: 52 / tex: 3`、22 種 `kinds` 渲染 console/page error 皆 `0`，並已目視檢查 6 款重機、煞車燈、揮手與 `ds = 149.6m` 自然生成截圖。
+
+還缺什麼：
+- 尚未正式將 `HANDOFF.md` 狀態改為 `待驗收` 交件給 Claude（因用量將盡依指示維持 `待實作` WIP）。
+- 未測試：實機手機觸控流暢度、重機引擎聲與左右聲道／多普勒音調實際聆聽。
+- 另可再視需要確認是否要補跑階段 1 植物淨空 520 段與小貨車掉貨反應時間回歸腳本（本次已驗證階段 1 車輛減速、通道、記憶體與 22 種 `kinds` 渲染）。
+
+下一步從哪裡接：
+- `game.js` 已可通過階段 2 全部自動化檢查；下次開工確認 `HANDOFF.md` 與 `git diff` 後，若需補跑植物淨空／掉貨回歸即可執行，接著將本則紀錄補為正式交件格式（保留未測試項目），把狀態改為 `待驗收`、輪到 `Claude`，commit 並 push 到 `dev`。
+
 ### 2026-12-22　Claude　階段 1　通過
 驗收對象：commit `e9f4362`。已合併到 `main`。
 
