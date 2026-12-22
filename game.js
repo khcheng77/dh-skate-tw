@@ -9,6 +9,63 @@ const col=h=>{const c=new T.Color(h);return[c.r,c.g,c.b]},mul=(c,k)=>[c[0]*k,c[1
 
 /* ---------- 路線：每 3 公尺一個取樣點 ---------- */
 const DS=3,ROADW=4.8,LIM=4.3,SEA=24;
+
+/* ---------- 階段 1 調整數值（集中管理） ---------- */
+const TUNE={
+  // 1A 植物淨空
+  plantClearX:5.25,          // 路面淨空半寬（規格 5.2m，多留 0.05m 餘裕）
+  plantClearYMin:0.2,        // 淨空高度下限（規格 0.25m，多留餘裕）
+  plantClearYMax:4.55,       // 淨空高度上限（規格 4.5m，多留餘裕）
+  plantMargin:0.25,          // 植物實際半徑外額外安全間距
+  // 1B 失控值 G.wob
+  wobDecayCalm:0.67,         // |轉向|<0.35 時每秒回復量（0.8 降回 0 約 1.2 秒）
+  wobDecaySlide:1.34,        // 甩尾時每秒回復量（0.8 降回 0 約 0.6 秒）
+  wobDecayMild:0.22,         // 輕微抖動且未大幅轉向時的緩慢回復速率
+  wobSteerThresh:0.35,       // 判定為小幅轉向的門檻
+  wobGrowThresh:0.4,         // 失控值超過此值時大幅轉向會繼續升高
+  wobGrowSteer:0.5,          // 觸發失控升高的轉向幅度門檻
+  wobGrowRate:0.9,           // 失控時大幅轉向每秒增加量
+  wobVisualThresh:0.3,       // 開始顯示擺動／張臂／鏡頭晃動的失控門檻
+  wobSteerAmp:0.32,          // 失控混入轉向的最大振幅（保持玩家輸入為主）
+  wobFreq:19,                // 失控擺動頻率（rad/s）
+  wobSingleCap:0.82,         // 正常狀態壓到單一爛路的失控上限（避免直接摔車）
+  wobSavePeak:0.6,           // 觸發「穩住了」救回計分的最低峰值
+  wobSaveLow:0.1,            // 認定已穩住的失控值門檻
+  wobSaveScore:250,          // 成功救回加分
+  wobSpeedRef:20,            // 失控增量速度倍率基準（m/s）
+  // 1C 爛路
+  hazardStartS:200,          // 爛路與掉落物開始生成的里程（m）
+  hazardDenseS:1500,         // 稀疏過渡到密集的里程（m）
+  sharpCurveRadius:45,       // 禁止放置坑洞與積水的急彎半徑上限（m）
+  potholeWobMin:0.35,        // 坑洞最小基礎失控增量
+  potholeWobMax:0.6,         // 坑洞最大基礎失控增量
+  gravelGrip:0.6,            // 碎石路段抓地力倍率
+  gravelWobRate:0.22,        // 碎石路段每秒失控上升量
+  bumpWob:0.25,              // 龜裂隆起基礎失控增量
+  bumpHopV:3.1,              // 壓過隆起時板子彈起初速（m/s）
+  hopGravity:16,             // 彈起重力加速度（m/s^2）
+  puddleGrip:0.5,            // 積水抓地力倍率
+  puddleSlideBrake:0.52,     // 積水甩尾減速倍率（讓甩尾距離變長）
+  plateWob:0.2,              // 施工鋼板基礎失控增量
+  plateGrip:0.7,             // 施工鋼板抓地力倍率
+  warnLeadMin:60,            // 連續爛路前方警告標誌最小距離（m）
+  warnLeadMax:90,            // 連續爛路前方警告標誌最大距離（m）
+  // 1D 掉落物
+  smallDebrisWobMin:0.2,     // 小型掉落物最小基礎失控增量
+  smallDebrisWobMax:0.4,     // 小型掉落物最大基礎失控增量
+  tarpWob:0.3,               // 帆布基礎失控增量
+  tarpGrip:0.65,             // 壓到帆布後的短暫抓地力倍率
+  tarpGripDur:1.5,           // 帆布抓地力下降持續秒數
+  truckDropMinDs:45,         // 小貨車當場掉落最小前方距離（m）
+  truckDropMaxDs:80,         // 小貨車當場掉落最大前方距離（m）
+  truckDropReactMin:1.3,     // 貨物落地後玩家最少反應時間（秒）
+  truckDropChance:0.55,      // 符合條件的小貨車觸發掉落機率
+  rockFreqMult:0.5,          // 原本落石出現頻率倍率（減半）
+  // 1E 公平性
+  minCorridor:1.5,           // 路面保證保留的最小連續可走寬度（m）
+  corridorMargin:0.15        // 生成檢查時的額外通道寬度餘裕（m）
+};
+
 // 台 11 線由北往南的地名，距離為遊戲縮短過
 const STOPS=['花蓮','鹽寮','水璉','磯崎','豐濱','石梯坪','長濱','三仙台','成功','東河','都蘭','台東'],GAP=700;
 let R,rr;
@@ -132,13 +189,56 @@ function buildChunk(ci){
   g.quad(L(p,5.5,0),L(q,5.5,0),L(q,5.9,5.7),L(p,5.9,5.7),mul(K.conc2,.95));g.quad(L(p,-5.1,.7),L(q,-5.1,.7),L(q,-5.5,.7),L(p,-5.5,.7),K.conc);g.quad(L(p,-5.05,0),L(q,-5.05,0),L(q,-5.1,.7),L(p,-5.1,.7),K.white);
   if(floor(s/DS)%2===0)g.box(F(p,-5.35),0,0,0,.6,5.2,.75,K.conc);
   if(!shed(s-DS)||!shed(s+DS)){const f=F(shed(s-DS)?q:p,0);g.box(f,.3,5.1,0,12.6,1.5,.5,K.conc);g.box(f,-5.4,0,0,.9,5.2,.6,K.conc);g.box(f,6.1,0,0,1.1,5.8,.6,K.conc);for(let u=0;u<12;u++)g.box(f,-5.4+u,5.12,.27,.98,.35,.04,u%2?K.yel:K.blk)}}
- // 植物
- const put=(s,d,sg,fn)=>{const p=at(s),q=side(p,d,sg),y=sg>0?rightH(p,s,d,q):leftH(p,s,d,q);fn(F(p,0,y,r()*6.3,1,q),p)};
- for(let i=0;i<46;i++){const s=s0+r()*CL,d=7.2+Math.pow(r(),1.7)*75;if(inShed(s)&&d<12)continue;const z=(.8+r()*1.1)*(1+d/26);put(s,d,1,f=>g.blob(f,0,z*.35,0,z*1.15,z*(.8+r()*.4),z*1.1,mix(mix(K.g4,K.g2,r()),K.g1,r()*.75),d<20?1:0,.2))}
- for(let i=0;i<13;i++){const s=s0+r()*CL;if(inShed(s))continue;put(s,6.7+r()*4,1,f=>grass(g,f,r,1.1))}
- for(let i=0;i<20;i++){const s=s0+r()*CL;if(inShed(s))continue;put(s,5.9+r()*2.4,-1,f=>grass(g,f,r,.75))}
- for(let i=0;i<9;i++){const s=s0+r()*CL,z=.5+r()*.8;put(s,8+r()*7,-1,f=>g.blob(f,0,.1,0,z*1.3,z*.7,z*1.3,mix(K.g2,K.g3,r()),1,.2))}
- const pn=noise(ci*.45,11);for(let i=0;i<(pn>.5?6:1);i++){const s=s0+r()*CL;if(inShed(s))continue;r()<.3?put(s,7.6+r()*2,-1,f=>palm(g,f,4+r()*2.500,r)):put(s,7.6+r()*8,1,f=>palm(g,f,5+r()*4,r))}
+ // 植物（依實際半徑計算擺放距離，並檢查急彎內側與路面的實際距離）
+ const P_CHK={};
+ const plantClear=(wx,wz,yMin,yMax,rad,sHint)=>{
+  const sA=max(0,sHint-45),sB=sHint+45;
+  for(let ss=sA;ss<=sB;ss+=1.5){
+   const p=at(ss,P_CHK),dx=wx-p.x,dz=wz-p.z;
+   const along=dx*sin(p.h)-dz*cos(p.h);
+   if(abs(along)>rad+2)continue;
+   const lat=abs(dx*cos(p.h)+dz*sin(p.h));
+   if(lat-rad<TUNE.plantClearX&&yMax>p.y+TUNE.plantClearYMin&&yMin<p.y+TUNE.plantClearYMax)return false;
+  }
+  return true;
+ };
+ const putClear=(s,d0,sg,rad,yLo,yHi,fn)=>{
+  let d=max(d0,TUNE.plantClearX+rad+TUNE.plantMargin);
+  for(let tries=0;tries<6;tries++){
+   const p=at(s),q=side(p,d,sg),y=sg>0?rightH(p,s,d,q):leftH(p,s,d,q);
+   if(plantClear(q[0],q[1],p.y+y+yLo,p.y+y+yHi,rad,s)){fn(F(p,0,y,r()*6.3,1,q),p,d);return true}
+   d+=rad*.6+1.8;
+  }
+  return false;
+ };
+ for(let i=0;i<46;i++){
+  const s=s0+r()*CL,d0=7.2+Math.pow(r(),1.7)*75;
+  if(inShed(s)&&d0<12)continue;
+  const z=(.8+r()*1.1)*(1+d0/26),ay=z*(.8+r()*.4),rad=z*1.15*1.2;
+  const k=mix(mix(K.g4,K.g2,r()),K.g1,r()*.75);
+  putClear(s,d0,1,rad,z*.35-ay*1.2,z*.35+ay*1.2,(f,p,d)=>g.blob(f,0,z*.35,0,z*1.15,ay,z*1.1,k,d<20?1:0,.2));
+ }
+ for(let i=0;i<13;i++){
+  const s=s0+r()*CL;if(inShed(s))continue;
+  const sc=1.1,rad=1.55*sc;
+  putClear(s,6.7+r()*4,1,rad,0,2.8*sc,f=>grass(g,f,r,sc));
+ }
+ for(let i=0;i<20;i++){
+  const s=s0+r()*CL;if(inShed(s))continue;
+  const sc=.75,rad=1.55*sc;
+  putClear(s,5.9+r()*2.4,-1,rad,0,2.8*sc,f=>grass(g,f,r,sc));
+ }
+ for(let i=0;i<9;i++){
+  const s=s0+r()*CL,z=.5+r()*.8,rad=z*1.3*1.2,ay=z*.7;
+  const k=mix(K.g2,K.g3,r());
+  putClear(s,8+r()*7,-1,rad,.1-ay*1.2,.1+ay*1.2,f=>g.blob(f,0,.1,0,z*1.3,ay,z*1.3,k,1,.2));
+ }
+ const pn=noise(ci*.45,11);
+ for(let i=0;i<(pn>.5?6:1);i++){
+  const s=s0+r()*CL;if(inShed(s))continue;
+  const isLeft=r()<.3,h=isLeft?4+r()*2.5:5+r()*4,rad=4.35;
+  putClear(s,isLeft?7.6+r()*2:7.6+r()*8,isLeft?-1:1,rad,-.6,h+1.2,f=>palm(g,f,h,r));
+ }
  // 消波塊與礁石
  if(noise(ci*.6,21)>.4)for(let i=0;i<16;i++){const s=s0+r()*CL,p=at(s),q=side(p,33+r()*15,-1);tetra(g,F(p,0,-SEA+.2+r()*2.4,0,1,q),r,1.7)}
  for(let i=0;i<5;i++){const s=s0+r()*CL,p=at(s),q=side(p,40+r()*45,-1),z=1.5+r()*4;g.blob(F(p,0,-SEA-.5,r()*6,1,q),0,0,0,z,z*(.5+r()*.6),z,mix(K.rock2,K.rock,r()*.5),0,.35)}
@@ -181,16 +281,709 @@ function rmCar(i){const c=cars[i];scene.remove(c.m);pool[c.k].push(c.m);cars.spl
 const Q={};
 function traffic(dt){
  if(G.s+330>nextCar){const s=nextCar,d=min(s/5500,1),r=Math.random();
-  if(s>150){if(r<.13+.05*d)addCar('rock',s,2.1+Math.random()*1.7,0);
-   else if(r<.6){const t=Math.random();t<.36?addCar('moto',s,3+Math.random()*.6,11.5):t<.7?addCar('truck',s,2.15,11):t<.85?addCar('car',s,2.1,13):addCar('bus',s,2.25,10)}
-   else{const t=Math.random();addCar(t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':'bus',s,-2.2,-11-3*d)}}
+  if(s>150){
+   const rockProb=(.13+.05*d)*TUNE.rockFreqMult;
+   let kind=null,x=0,v=0;
+   if(r<rockProb){kind='rock';x=2.1+Math.random()*1.7;v=0}
+   else if(r<.6){const t=Math.random();if(t<.36){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<.7){kind='truck';x=2.15;v=11}else if(t<.85){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
+   else{const t=Math.random();kind=t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':'bus';x=-2.2;v=-11-3*d}
+   if(kind&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl))addCar(kind,s,x,v);
+  }
   nextCar+=lerp(115,62,d)*(.65+Math.random()*.7)}
  for(let i=cars.length-1;i>=0;i--){const c=cars[i];
   if(c.v>0)for(const o of cars)if(o!==c&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+6)c.v=min(c.v,o.v);
   c.s+=c.v*dt;const a=c.s-G.s;if(a<-30||a>480||c.s<2){rmCar(i);continue}
   // 同向車遇到落石會往中線靠
   let x=c.x;if(c.v>0)for(const o of cars)if(o.k==='rock')x=lerp(x,min(x,o.x-c.hw-.75),sm(24,8,abs(o.s-c.s)));
-  c.cx=x;at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1)}
+  c.cx=x;at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
+  // 1D：前方同向小貨車當場掉落貨物
+  if(!G.auto&&!G.dead&&c.k==='truck'&&c.v>0&&!c.dropped&&G.s>TUNE.hazardStartS){
+   const fallTime=0.46;
+   const minDs=max(TUNE.truckDropMinDs,G.v*TUNE.truckDropReactMin+max(0,G.v-c.v)*fallTime+4);
+   if(a>=minDs&&a<=TUNE.truckDropMaxDs){
+    c.dropped=true;
+    if(Math.random()<TUNE.truckDropChance)tryTruckDrop(c);
+   }
+  }
+ }
+}
+
+/* ---------- 階段 1：爛路、掉落物、公平性檢查 ---------- */
+const VEHICLE_KINDS=['truck','car','taxi','bus','moto','rock'];
+const ROAD_HAZARD_KINDS=['pothole','gravel','bump','puddle','plate'];
+const SMALL_DEBRIS_KINDS=['pineapple','box','bottle','coconut'];
+const LARGE_DEBRIS_KINDS=['tire','pallet','drum','gas'];
+const DEBRIS_KINDS=[...SMALL_DEBRIS_KINDS,'tarp',...LARGE_DEBRIS_KINDS];
+const ALL_KINDS=[...VEHICLE_KINDS,...ROAD_HAZARD_KINDS,...DEBRIS_KINDS];
+const DEBRIS_CRASH={tire:'撞上輪胎',pallet:'撞上木棧板',drum:'撞上鐵桶',gas:'撞上瓦斯桶'};
+
+const HT={};
+const hPool={};
+const hazards=[];
+const warnProps=[];
+const warnPool={};
+let nextHazardS=240;
+
+function roadY(p,x){
+ return p.y+.05*max(0,1-abs(x)/ROADW);
+}
+
+function makeWaterMat(){
+ const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den};
+ return new T.ShaderMaterial({
+  transparent:true,depthWrite:false,side:T.DoubleSide,
+  polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
+  uniforms:u,
+  vertexShader:'varying vec3 vWp;varying vec2 vUv;void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}',
+  fragmentShader:SKY+NOI+FOG+`varying vec3 vWp;varying vec2 vUv;
+   void main(){
+    vec3 d=vWp-cameraPosition;float l=length(d);d/=l;
+    float w=ns(vWp.xz*2.8+vec2(uT*.6,uT*.35))*.06+ns(vWp.xz*7.5-uT*.9)*.025;
+    vec3 n=normalize(vec3(w,1.,w*.8));
+    vec3 r=reflect(d,n);r.y=abs(r.y);
+    float f=.28+.68*pow(1.-max(dot(-d,n),0.),4.);
+    vec3 c=mix(vec3(.09,.12,.15),sky(r)*1.08,f);
+    float s=max(dot(r,uSun),0.);
+    c+=uSunC*(pow(s,140.)*3.5+pow(s,24.)*.35);
+    c=haze(c,d,l);
+    float edge=smoothstep(1.,.55,length(vUv*2.-1.));
+    gl_FragColor=vec4(c,clamp(.78*edge+.12,0.,.92));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+   }`
+ });
+}
+
+function initHazards(){
+ M.water=makeWaterMat();
+ const asphaltDark=col('#2b2a2d');
+ const asphaltRim=col('#6f6c68');
+ const crackCol=col('#1b1a1d');
+ const gravelCol=col('#8d8476');
+ const sandCol=col('#a59882');
+ const steelCol=col('#5f656b');
+ const steelRust=col('#7a5b45');
+ const cardCol=col('#b68652');
+ const cardDark=col('#8c6339');
+ const bottleCol=col('#78c8e2');
+ const cocoCol=col('#6e5332');
+ const gasGray=col('#8a9198');
+ const tarpBlue=col('#2b6cb0');
+ const tarpOrg=col('#e67a2e');
+
+ // 1. 坑洞：真實 3D 不規則碎裂邊緣與凹陷盆地 + 底部積水反光
+ {
+  const g=new Geo(),N=12,rrH=rng(101);
+  const rads=[];
+  for(let i=0;i<N;i++)rads.push(.78+rrH()*.32);
+  for(let i=0;i<N;i++){
+   const a=i/N*2*PI,b=(i+1)/N*2*PI,ra=rads[i],rb=rads[(i+1)%N];
+   const ca=cos(a),sa=sin(a),cb=cos(b),sb=sin(b);
+   const oA=[ca*ra*.66,0,sa*ra*.66],oB=[cb*rb*.66,0,sb*rb*.66];
+   const rA=[ca*ra*.52,.042,sa*ra*.52],rB=[cb*rb*.52,.042,sb*rb*.52];
+   const iA=[ca*ra*.38,.006,sa*ra*.38],iB=[cb*rb*.38,.006,sb*rb*.38];
+   g.quad(oA,oB,rB,rA,asphaltRim,mul(asphaltRim,.88));
+   g.quad(rA,rB,iB,iA,asphaltDark,crackCol);
+   g.tri([0,.005,0],iA,iB,crackCol);
+   if(i%2===0)g.blob(idf,ca*ra*.54,.032,sa*ra*.54,.065,.028,.055,mul(asphaltRim,.85),0,.25);
+  }
+  const wg=new T.CircleGeometry(.36,12);wg.rotateX(-PI/2);
+  HT.pothole={hw:.5,hl:.5,blocking:true,geo:g.make(),waterGeo:wg};
+ }
+
+ // 2. 碎石路段：散落碎石與沙土
+ {
+  const g=new Geo(),rrH=rng(202);
+  const seg=8;
+  for(let i=0;i<seg;i++){
+   const z0=-1+i*2/seg,z1=-1+(i+1)*2/seg;
+   const w0=.82+rrH()*.25,w1=.82+rrH()*.25;
+   g.quad([-w0,.016,z0],[w0,.016,z0],[w1,.016,z1],[-w1,.016,z1],mix(sandCol,gravelCol,rrH()),mix(gravelCol,sandCol,rrH()));
+  }
+  for(let i=0;i<75;i++){
+   const px=(rrH()-.5)*1.75,pz=(rrH()-.5)*1.9,sz=.035+rrH()*.055;
+   g.blob(idf,px,.02+sz*.45,pz,sz*1.2,sz*.55,sz,mix(K.rock,gravelCol,rrH()),0,.3);
+  }
+  HT.gravel={hw:1.35,hl:6,blocking:false,geo:g.make()};
+ }
+
+ // 3. 龜裂隆起：真實 3D 路面鼓起與裂縫
+ {
+  const g=new Geo(),nx=6,nz=10,pts=[];
+  for(let iz=0;iz<=nz;iz++){
+   const row=[],v=iz/nz*2-1;
+   for(let ix=0;ix<=nx;ix++){
+    const u=ix/nx*2-1;
+    const h=max(0,cos(u*PI*.5)*cos(v*PI*.5))*.14*(1+.12*sin(v*7+u*5));
+    row.push([u,h,v]);
+   }
+   pts.push(row);
+  }
+  for(let iz=0;iz<nz;iz++){
+   for(let ix=0;ix<nx;ix++){
+    const k=mix(asphaltRim,asphaltDark,.35+.25*h2(ix,iz));
+    g.quad(pts[iz][ix],pts[iz][ix+1],pts[iz+1][ix+1],pts[iz+1][ix],k,mul(k,.92));
+   }
+  }
+  // 頂部裂縫條紋
+  for(let i=0;i<5;i++){
+   const z0=-.65+i*.28,z1=z0+.32,x0=(h2(i,9)-.5)*.45,x1=(h2(i+1,9)-.5)*.45;
+   const y0=max(0,cos(x0*PI*.5)*cos(z0*PI*.5))*.14+.012;
+   const y1=max(0,cos(x1*PI*.5)*cos(z1*PI*.5))*.14+.012;
+   g.quad([x0-.035,y0,z0],[x0+.035,y0,z0],[x1+.035,y1,z1],[x1-.035,y1,z1],crackCol);
+  }
+  HT.bump={hw:1.1,hl:2,blocking:true,geo:g.make()};
+ }
+
+ // 4. 積水：薄水面反射天空
+ {
+  const wg=new T.CircleGeometry(1,16);wg.rotateX(-PI/2);
+  const pos=wg.attributes.position;
+  for(let i=1;i<pos.count;i++){
+   const vx=pos.getX(i),vz=pos.getZ(i),ang=Math.atan2(vz,vx);
+   const s=.82+.18*sin(ang*3+1.1)+.1*cos(ang*5-.4);
+   pos.setX(i,vx*s);pos.setZ(i,vz*s);
+  }
+  wg.computeVertexNormals();
+  HT.puddle={hw:1.3,hl:2.6,blocking:false,waterOnly:true,waterGeo:wg};
+ }
+
+ // 5. 施工鋼板：金屬板與邊緣高低差
+ {
+  const g=new Geo();
+  g.box(idf,0,0,0,2.5,.055,3.5,steelCol,.94,.95);
+  g.box(idf,0,.056,0,2.2,.006,3.1,mix(steelCol,steelRust,.35));
+  for(const z of[-1.62,1.62]){
+   for(let i=0;i<6;i++)g.box(idf,-1+i*.4,.056,z,.2,.008,.12,i%2?K.yel:K.blk);
+  }
+  for(const x of[-1.02,1.02])for(const z of[-1.4,1.4])g.cyl(idf,x,.055,z,.05,.05,.018,6,K.post);
+  HT.plate={hw:1.25,hl:1.75,blocking:false,geo:g.make()};
+ }
+
+ // 6. 小型掉落物：鳳梨、紙箱、寶特瓶、椰子
+ {
+  const g=new Geo();
+  g.blob(idf,0,.22,0,.18,.24,.18,K.yel,1,.12);
+  for(let i=0;i<6;i++){
+   const a=i/6*2*PI;
+   g.tri([cos(a)*.06,.42,sin(a)*.06],[cos(a+.7)*.06,.42,sin(a+.7)*.06],[cos(a+.35)*.16,.66,sin(a+.35)*.16],K.g1);
+  }
+  HT.pineapple={hw:.25,hl:.25,blocking:false,category:'small',geo:g.make()};
+ }
+ {
+  const g=new Geo();
+  g.box(idf,0,0,0,.6,.46,.54,cardCol);
+  g.box(idf,0,.46,0,.62,.025,.1,cardDark);
+  g.quad([-.3,.46,-.27],[0,.46,-.27],[0,.54,-.27],[-.34,.53,-.27],cardCol);
+  g.quad([0,.46,.27],[.3,.46,.27],[.34,.53,.27],[0,.54,.27],cardCol);
+  HT.box={hw:.34,hl:.34,blocking:false,category:'small',geo:g.make()};
+ }
+ {
+  const g=new Geo();
+  g.cyl(idf,0,0,0,.085,.085,.28,8,bottleCol);
+  g.cyl(idf,0,.28,0,.085,.032,.08,8,bottleCol);
+  g.cyl(idf,0,.36,0,.034,.034,.04,8,K.blue);
+  g.cyl(idf,0,.1,0,.09,.09,.1,8,K.white);
+  HT.bottle={hw:.18,hl:.22,blocking:false,category:'small',geo:g.make()};
+ }
+ {
+  const g=new Geo();
+  g.blob(idf,0,.18,0,.19,.17,.21,cocoCol,1,.14);
+  g.blob(idf,.06,.24,.04,.1,.08,.1,K.g2,0,.15);
+  HT.coconut={hw:.22,hl:.22,blocking:false,category:'small',geo:g.make()};
+ }
+
+ // 7. 帆布
+ {
+  const g=new Geo(),nx=5,nz=6,pts=[];
+  for(let iz=0;iz<=nz;iz++){
+   const row=[],v=(iz/nz*2-1)*1.1;
+   for(let ix=0;ix<=nx;ix++){
+    const u=(ix/nx*2-1)*.92;
+    const y=.022+.035*abs(sin(u*3.2+v*2.1))+.02*h2(ix,iz);
+    row.push([u,y,v]);
+   }
+   pts.push(row);
+  }
+  for(let iz=0;iz<nz;iz++){
+   for(let ix=0;ix<nx;ix++){
+    const k=(ix+iz)%3===0?tarpOrg:(ix%2===0?tarpBlue:K.white);
+    g.quad(pts[iz][ix],pts[iz][ix+1],pts[iz+1][ix+1],pts[iz+1][ix],k,mul(k,.92));
+   }
+  }
+  HT.tarp={hw:.92,hl:1.1,blocking:false,category:'tarp',geo:g.make()};
+ }
+
+ // 8. 大型掉落物：輪胎、木棧板、鐵桶、瓦斯桶
+ {
+  const g=new Geo(),N=12,rOut=.43,rIn=.22,h=.24;
+  for(let i=0;i<N;i++){
+   const a=i/N*2*PI,b=(i+1)/N*2*PI;
+   const ca=cos(a),sa=sin(a),cb=cos(b),sb=sin(b);
+   const o0=[ca*rOut,0,sa*rOut],o1=[cb*rOut,0,sb*rOut],o2=[cb*rOut,h,sb*rOut],o3=[ca*rOut,h,sa*rOut];
+   const i0=[ca*rIn,0,sa*rIn],i1=[cb*rIn,0,sb*rIn],i2=[cb*rIn,h,sb*rIn],i3=[ca*rIn,h,sa*rIn];
+   g.quad(o0,o1,o2,o3,K.blk);
+   g.quad(i1,i0,i3,i2,mul(K.blk,1.3));
+   g.quad(o3,o2,i2,i3,mul(K.blk,1.2));
+  }
+  HT.tire={hw:.44,hl:.44,blocking:true,category:'large',geo:g.make()};
+ }
+ {
+  const g=new Geo();
+  for(const x of[-.5,0,.5])g.box(idf,x,0,0,.1,.11,1.25,K.wood);
+  for(let i=0;i<5;i++)g.box(idf,0,.11,-.52+i*.26,1.2,.04,.16,mix(K.wood,cardCol,.35));
+  HT.pallet={hw:.62,hl:.65,blocking:true,category:'large',geo:g.make()};
+ }
+ {
+  const g=new Geo();
+  g.cyl(idf,0,0,0,.32,.32,.88,10,K.blue);
+  g.cyl(idf,0,.26,0,.34,.34,.04,10,mul(K.blue,.75));
+  g.cyl(idf,0,.58,0,.34,.34,.04,10,mul(K.blue,.75));
+  g.cyl(idf,0,.86,0,.33,.33,.03,10,K.post);
+  HT.drum={hw:.36,hl:.42,blocking:true,category:'large',geo:g.make()};
+ }
+ {
+  const g=new Geo();
+  g.cyl(idf,0,0,0,.23,.23,.56,10,gasGray);
+  g.cyl(idf,0,.56,0,.23,.14,.14,10,K.org);
+  g.cyl(idf,0,.68,0,.14,.15,.13,10,gasGray);
+  g.cyl(idf,0,.7,0,.04,.04,.12,6,K.yel);
+  HT.gas={hw:.28,hl:.3,blocking:true,category:'large',geo:g.make()};
+ }
+
+ // 路邊警告標誌與施工交通錐（連續爛路前 60~90m）
+ {
+  const g=new Geo();
+  g.box(idf,0,0,0,.06,1.35,.06,K.post);
+  g.box(idf,0,0,0,.65,.06,.45,K.post);
+  const z=.04;
+  g.tri([-.45,1.15,z],[.45,1.15,z],[0,1.92,z],K.red);
+  g.tri([-.33,1.23,z+.01],[.33,1.23,z+.01],[0,1.8,z+.01],K.yel);
+  g.box(idf,0,1.4,z+.02,.07,.28,.02,K.blk);
+  g.box(idf,0,1.28,z+.02,.07,.07,.02,K.blk);
+  HT.warnSign={geo:g.make()};
+ }
+ {
+  const g=new Geo();
+  for(const dz of[-1.2,0,1.2]){
+   g.box(idf,0,0,dz,.38,.05,.38,K.blk);
+   g.cyl(idf,0,.05,dz,.14,.05,.62,8,K.org);
+   g.cyl(idf,0,.32,dz,.095,.075,.14,8,K.white);
+  }
+  HT.warnCone={geo:g.make()};
+ }
+}
+
+function getHazardMesh(kind){
+ const p=hPool[kind]=hPool[kind]||[];
+ if(p.length)return p.pop();
+ const t=HT[kind];
+ if(t.waterOnly){
+  const m=new T.Mesh(t.waterGeo,M.water);
+  m.renderOrder=2;
+  return m;
+ }
+ if(t.waterGeo){
+  const grp=new T.Group();
+  const base=new T.Mesh(t.geo,M.obj);
+  base.receiveShadow=true;
+  const wat=new T.Mesh(t.waterGeo,M.water);
+  wat.position.y=.014;
+  wat.renderOrder=2;
+  grp.add(base,wat);
+  return grp;
+ }
+ const m=new T.Mesh(t.geo,M.obj);
+ m.castShadow=t.category==='small'||t.category==='large';
+ m.receiveShadow=true;
+ return m;
+}
+
+function positionHazard(h){
+ at(h.s,Q);
+ const ry=roadY(Q,h.x);
+ h.m.position.set(Q.x+cos(Q.h)*h.x,ry+h.y,Q.z+sin(Q.h)*h.x);
+ h.m.rotation.order='YXZ';
+ h.m.rotation.y=-Q.h+h.yaw;
+ h.m.rotation.x=Math.atan(Q.g)+h.rx;
+ h.m.rotation.z=h.rz;
+}
+
+function addHazard(kind,s,x,opts={}){
+ const t=HT[kind];
+ if(!t)return null;
+ let sx=1,sz=1,hw=t.hw,hl=t.hl,sev=.5;
+ if(kind==='pothole'){
+  const diam=opts.diam??lerp(.6,1.4,Math.random());
+  sx=diam;sz=diam*(.85+Math.random()*.3);
+  hw=.5*sx;hl=.5*sz;
+  sev=clamp((diam-.6)/.8,0,1);
+ }else if(kind==='gravel'){
+  const len=opts.len??lerp(8,20,Math.random());
+  sx=opts.sx??lerp(.85,1.4,Math.random());
+  sz=len/2;
+  hw=sx;hl=len/2;
+ }else if(kind==='bump'){
+  const len=opts.len??lerp(3,6,Math.random());
+  sx=opts.sx??lerp(.85,1.4,Math.random());
+  sz=len/2;
+  hw=sx;hl=len/2;
+ }else if(kind==='puddle'){
+  sx=opts.sx??lerp(1.0,1.9,Math.random());
+  sz=opts.sz??lerp(2.0,4.2,Math.random());
+  hw=sx*.92;hl=sz*.92;
+ }else if(kind==='plate'){
+  sx=opts.sx??lerp(.95,1.25,Math.random());
+  sz=opts.sz??lerp(.9,1.25,Math.random());
+  hw=t.hw*sx;hl=t.hl*sz;
+ }
+ const m=getHazardMesh(kind);
+ m.scale.set(sx,1,sz);
+ scene.add(m);
+ const h={
+  kind,s,x,hw,hl,
+  blocking:t.blocking,
+  category:t.category||'road',
+  sev,
+  m,
+  hit:false,
+  state:opts.state||'rest',
+  y:opts.y||0,
+  vs:opts.vs||0,
+  vx:opts.vx||0,
+  vy:opts.vy||0,
+  yaw:opts.yaw||(kind==='plate'||kind==='gravel'||kind==='bump'?0:(Math.random()-.5)*6.28),
+  rx:opts.rx||0,
+  rz:opts.rz||0,
+  rvx:0,rvy:0,rvz:0,
+  flyT:0
+ };
+ positionHazard(h);
+ hazards.push(h);
+ return h;
+}
+
+function rmHazard(i){
+ const h=hazards[i];
+ scene.remove(h.m);
+ h.m.scale.set(1,1,1);
+ (hPool[h.kind]=hPool[h.kind]||[]).push(h.m);
+ hazards.splice(i,1);
+}
+
+function addWarnProp(kind,s){
+ const p=warnPool[kind]=warnPool[kind]||[];
+ const m=p.length?p.pop():new T.Mesh(HT[kind].geo,M.obj);
+ m.castShadow=m.receiveShadow=true;
+ at(s,Q);
+ const x=5.15;
+ m.position.set(Q.x+cos(Q.h)*x,Q.y,Q.z+sin(Q.h)*x);
+ m.rotation.set(0,-Q.h,0);
+ scene.add(m);
+ warnProps.push({kind,s,m});
+}
+
+function rmWarnProp(i){
+ const w=warnProps[i];
+ scene.remove(w.m);
+ (warnPool[w.kind]=warnPool[w.kind]||[]).push(w.m);
+ warnProps.splice(i,1);
+}
+
+function maxClearGap(intervals){
+ if(!intervals.length)return LIM*2;
+ const clamped=[];
+ for(const[a,b]of intervals){
+  const lo=clamp(a,-LIM,LIM),hi=clamp(b,-LIM,LIM);
+  if(hi>lo)clamped.push([lo,hi]);
+ }
+ if(!clamped.length)return LIM*2;
+ clamped.sort((a,b)=>a[0]-b[0]);
+ let bestGap=clamped[0][0]-(-LIM);
+ let curEnd=clamped[0][1];
+ for(let i=1;i<clamped.length;i++){
+  if(clamped[i][0]>curEnd){
+   bestGap=max(bestGap,clamped[i][0]-curEnd);
+   curEnd=clamped[i][1];
+  }else{
+   curEnd=max(curEnd,clamped[i][1]);
+  }
+ }
+ bestGap=max(bestGap,LIM-curEnd);
+ return bestGap;
+}
+
+function hasPassableLane(s,x,hw,hl,ignoreObj){
+ const req=TUNE.minCorridor+TUNE.corridorMargin;
+ const slices=[s-hl,s,s+hl];
+ for(const sc of slices){
+  const iv=[[x-hw,x+hw]];
+  for(const c of cars){
+   if(c===ignoreObj)continue;
+   if(abs(c.s-sc)<=c.hl+2.5){
+    const cx=c.cx??c.x;
+    iv.push([cx-c.hw,cx+c.hw]);
+   }
+  }
+  for(const h of hazards){
+   if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
+   if(abs(h.s-sc)<=h.hl+2)iv.push([h.x-h.hw,h.x+h.hw]);
+  }
+  if(maxClearGap(iv)<req)return false;
+ }
+ // 檢查前後連續區間，避免交錯封死道路
+ const winIv=[[x-hw,x+hw]];
+ for(const c of cars){
+  if(c===ignoreObj)continue;
+  if(abs(c.s-s)<=c.hl+hl+3.5){
+   const cx=c.cx??c.x;
+   winIv.push([cx-c.hw,cx+c.hw]);
+  }
+ }
+ for(const h of hazards){
+  if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
+  if(abs(h.s-s)<=h.hl+hl+3.5)winIv.push([h.x-h.hw,h.x+h.hw]);
+ }
+ return maxClearGap(winIv)>=TUNE.minCorridor;
+}
+
+function isSharpCurve(s){
+ const maxK=1/TUNE.sharpCurveRadius;
+ for(let ds=-6;ds<=6;ds+=3){
+  if(abs(at(s+ds,Q).k)>maxK)return true;
+ }
+ return false;
+}
+
+function tryTruckDrop(c){
+ const poolKinds=['pineapple','pineapple','box','coconut','bottle','tarp','tire','pallet','drum','gas'];
+ const kind=poolKinds[floor(Math.random()*poolKinds.length)];
+ const t=HT[kind];
+ const cx=c.cx??c.x;
+ const dropS=c.s-c.hl-.4;
+ const vx=(Math.random()-.5)*2.2;
+ const landX=clamp(cx+vx*.65,-LIM+t.hw+.2,LIM-t.hw-.2);
+ const landS=dropS+c.v*.38;
+ if(t.blocking&&!hasPassableLane(landS,landX,t.hw,t.hl,c))return;
+ addHazard(kind,dropS,cx,{
+  state:'drop',
+  y:1.05,
+  vs:c.v*.62,
+  vx,
+  vy:1.1+Math.random()*.7
+ });
+}
+
+function spawnHazards(){
+ if(G.auto)return;
+ while(G.s+280>nextHazardS){
+  const s=nextHazardS;
+  if(s>=TUNE.hazardStartS){
+   const d=clamp((s-TUNE.hazardStartS)/(TUNE.hazardDenseS-TUNE.hazardStartS),0,1);
+   const r=Math.random();
+   if(r<.6){
+    // 爛路（單一或連續爛路群組）
+    const cluster=r<.22+d*.14?2+(Math.random()<.4?1:0):1;
+    let placed=0;
+    for(let ci=0;ci<cluster;ci++){
+     const hs=s+ci*lerp(11,18,Math.random());
+     const sharp=isSharpCurve(hs);
+     const candidates=sharp?['gravel','bump','plate']:ROAD_HAZARD_KINDS;
+     const kind=candidates[floor(Math.random()*candidates.length)];
+     const t=HT[kind];
+     const hx=clamp((Math.random()*2-1)*(LIM-t.hw-.4),-LIM+t.hw+.2,LIM-t.hw-.2);
+     if(!t.blocking||hasPassableLane(hs,hx,t.hw*1.3,t.hl*1.3)){
+      addHazard(kind,hs,hx);
+      placed++;
+     }
+    }
+    // 連續爛路前 60~90m 在右側立三角警告標誌或施工交通錐
+    if(placed>=2){
+     const ws=s-lerp(TUNE.warnLeadMin,TUNE.warnLeadMax,Math.random());
+     if(ws>TUNE.hazardStartS*.5&&!shed(ws))addWarnProp(Math.random()<.55?'warnSign':'warnCone',ws);
+    }
+   }else{
+    // 事先散在路上的掉落物
+    const kind=DEBRIS_KINDS[floor(Math.random()*DEBRIS_KINDS.length)];
+    const t=HT[kind];
+    const hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw-.2);
+    if(!t.blocking||hasPassableLane(s,hx,t.hw,t.hl))addHazard(kind,s,hx);
+   }
+  }
+  const dAfter=clamp((s-TUNE.hazardStartS)/3500,0,1);
+  nextHazardS+=lerp(88,36,dAfter)*(.65+Math.random()*.7);
+ }
+}
+
+function addWobble(baseAmt,isSingleRoad){
+ const speedMult=clamp(G.v/TUNE.wobSpeedRef,.55,1.35);
+ const wasCalm=G.wob<.1;
+ let next=G.wob+baseAmt*speedMult;
+ if(isSingleRoad&&wasCalm)next=min(next,TUNE.wobSingleCap);
+ G.wob=clamp(next,0,1);
+ if(G.wob>=TUNE.wobSavePeak)G.wobHigh=true;
+ if(G.wob>=1&&!G.dead&&!G.auto){
+  if(!(G.test&&G.god))crash('失控摔車',(Math.random()-.5)*4||2);
+  else G.wob=.99;
+ }
+}
+
+function updateHazards(dt){
+ spawnHazards();
+ for(let i=warnProps.length-1;i>=0;i--){
+  if(warnProps[i].s-G.s<-30)rmWarnProp(i);
+ }
+ G.grip=1;
+ G.slBrake=1;
+ G.onGravel=false;
+ if(G.tarpT>0){
+  G.tarpT=max(0,G.tarpT-dt);
+  G.grip=min(G.grip,TUNE.tarpGrip);
+ }
+ for(let i=hazards.length-1;i>=0;i--){
+  const h=hazards[i];
+  const ds=h.s-G.s;
+  if(ds<-30||ds>450||abs(h.x)>20||(h.state==='flying'&&h.flyT>4)){
+   rmHazard(i);continue;
+  }
+  // 動態物理：掉落彈跳或撞飛滾動
+  if(h.state==='drop'){
+   h.s+=h.vs*dt;
+   h.x=clamp(h.x+h.vx*dt,-LIM+h.hw,LIM-h.hw);
+   h.vy-=11*dt;
+   h.y+=h.vy*dt;
+   h.rx+=h.vs*dt*1.8;
+   h.rz-=h.vx*dt*1.8;
+   if(h.y<=0){
+    h.y=0;
+    if(abs(h.vy)>1.1){
+     h.vy=-h.vy*.42;
+     h.vs*=.65;
+     h.vx*=.68;
+    }else{
+     h.vy=0;
+     h.vs*=exp(-dt*3.5);
+     h.vx*=exp(-dt*3.5);
+     if(abs(h.vs)<.3&&abs(h.vx)<.2){
+      h.vs=h.vx=0;h.state='rest';
+     }
+    }
+   }
+   positionHazard(h);
+  }else if(h.state==='flying'){
+   h.flyT+=dt;
+   h.s+=h.vs*dt;
+   h.x+=h.vx*dt;
+   h.vy-=12*dt;
+   h.y+=h.vy*dt;
+   h.rx+=h.rvx*dt;
+   h.yaw+=h.rvy*dt;
+   h.rz+=h.rvz*dt;
+   if(h.y<=0){
+    h.y=0;
+    if(abs(h.vy)>1.2){h.vy=-h.vy*.45;h.vs*=.75;h.vx*=.8}
+    else{h.vy=0;h.vs*=exp(-dt*2.2);h.vx*=exp(-dt*2.2)}
+   }
+   positionHazard(h);
+   continue;
+  }
+
+  // 玩家判定（只在板子實際壓到時觸發）
+  if(G.dead||G.auto)continue;
+  if(abs(h.s-G.s)<=h.hl+.32&&abs(h.x-G.x)<=h.hw+.14){
+   if(h.kind==='pothole'){
+    if(!h.hit){
+     h.hit=true;
+     addWobble(lerp(TUNE.potholeWobMin,TUNE.potholeWobMax,h.sev),true);
+     G.shake=max(G.shake,.38);
+     sfx.thud(.75);
+     at(G.s,Q);
+     const wx=Q.x+cos(Q.h)*G.x,wy=roadY(Q,G.x)+.08,wz=Q.z+sin(Q.h)*G.x;
+     for(let k=0;k<6;k++)puff({x:wx,y:wy,z:wz},[(Math.random()-.5)*3,1.5+Math.random()*2,(Math.random()-.5)*3],[.7,.82,.9,.55],.16,.45,8);
+    }
+   }else if(h.kind==='gravel'){
+    G.onGravel=true;
+    G.grip=min(G.grip,TUNE.gravelGrip);
+    const speedMult=clamp(G.v/TUNE.wobSpeedRef,.55,1.35);
+    G.wob=min(TUNE.wobSingleCap,G.wob+TUNE.gravelWobRate*speedMult*dt);
+    if(G.wob>=TUNE.wobSavePeak)G.wobHigh=true;
+    if(Math.random()<dt*26){
+     at(G.s,Q);
+     puff({x:Q.x+cos(Q.h)*G.x,y:roadY(Q,G.x)+.06,z:Q.z+sin(Q.h)*G.x},[(Math.random()-.5)*2,.6+Math.random(),(Math.random()-.5)*2],[.76,.7,.58,.45],.32,.55);
+    }
+   }else if(h.kind==='bump'){
+    if(!h.hit){
+     h.hit=true;
+     addWobble(TUNE.bumpWob,true);
+     G.hopV=max(G.hopV,TUNE.bumpHopV);
+     G.shake=max(G.shake,.25);
+     sfx.thud(.55);
+    }
+   }else if(h.kind==='puddle'){
+    G.grip=min(G.grip,TUNE.puddleGrip);
+    G.slBrake=min(G.slBrake,TUNE.puddleSlideBrake);
+    if(Math.random()<dt*32){
+     at(G.s,Q);
+     puff({x:Q.x+cos(Q.h)*G.x,y:roadY(Q,G.x)+.06,z:Q.z+sin(Q.h)*G.x},[(Math.random()-.5)*3,1.2+Math.random()*1.8,(Math.random()-.5)*3],[.82,.92,1,.6],.14,.42,9);
+    }
+   }else if(h.kind==='plate'){
+    G.grip=min(G.grip,TUNE.plateGrip);
+    if(!h.hit){
+     h.hit=true;
+     addWobble(TUNE.plateWob,true);
+     sfx.clang();
+    }
+   }else if(h.category==='small'){
+    if(!h.hit){
+     h.hit=true;
+     h.state='flying';
+     h.vs=G.v*1.15+6+Math.random()*4;
+     h.vx=(h.x>=G.x?1:-1)*(2.5+Math.random()*3.5);
+     h.vy=3.8+Math.random()*2.8;
+     h.rvx=(Math.random()-.5)*14;
+     h.rvy=(Math.random()-.5)*12;
+     h.rvz=(Math.random()-.5)*14;
+     addWobble(lerp(TUNE.smallDebrisWobMin,TUNE.smallDebrisWobMax,Math.random()),false);
+     sfx.thud(.5);
+    }
+   }else if(h.category==='tarp'){
+    if(!h.hit){
+     h.hit=true;
+     addWobble(TUNE.tarpWob,false);
+     G.tarpT=max(G.tarpT,TUNE.tarpGripDur);
+     sfx.thud(.4);
+    }
+   }else if(h.category==='large'){
+    if(!(G.test&&G.god)){
+     crash(DEBRIS_CRASH[h.kind]||'撞上障礙物',(G.x-h.x)*3||2);
+    }else if(!h.hit){
+     h.hit=true;G.hits=(G.hits||0)+1;
+    }
+   }
+  }
+ }
+}
+
+function spawnTestObj(kind,opts={}){
+ const ds=opts.ds??30;
+ const s=max(2,G.s+ds);
+ const x=opts.x??0;
+ if(VT[kind]){
+  const v=opts.v!==undefined?opts.v:(kind==='rock'?0:(x<0?-12:11));
+  addCar(kind,s,x,v);
+  const c=cars[cars.length-1];
+  c.cx=x;
+  at(c.s,Q);
+  c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);
+  c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
+  c.m.rotation.y=-Q.h+(c.v<0?PI:0);
+  c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
+  return c;
+ }
+ if(HT[kind]&&kind!=='warnSign'&&kind!=='warnCone'){
+  return addHazard(kind,s,x,opts);
+ }
+ return null;
 }
 
 /* ---------- 滑手：以關節點姿勢混合 ---------- */
@@ -217,8 +1010,16 @@ function skater(){
  const head=new T.Group();fig.add(head);const f=add(new T.SphereGeometry(.105,14,12),'skin',head);f.scale.set(.95,1.12,1);const hg=new T.SphereGeometry(.135,16,10,0,2*PI,0,PI*.56),hm=add(hg,'hel',head);hm.position.y=.03;hm.scale.set(.95,1,1.12);const vis=add(new T.BoxGeometry(.18,.05,.06),'blk',head);vis.position.set(0,.02,-.1);
  scene.add(g);sk={g,tilt,lean,fig,deck,bones,balls,shoes,head,j:POSE.carve.slice()}}
 const va=new V3(),vb=new V3(),UP=new V3(0,1,0);
-function pose(tk,sl,wob){const j=sk.j,S=sl>0?POSE.toe:POSE.heel,a=abs(sl);for(let i=0;i<j.length;i++)j[i]=lerp(lerp(POSE.carve[i],POSE.tuck[i],tk),S[i],a);
+function pose(tk,sl,wob,wobAmt=0){const j=sk.j,S=sl>0?POSE.toe:POSE.heel,a=abs(sl);for(let i=0;i<j.length;i++)j[i]=lerp(lerp(POSE.carve[i],POSE.tuck[i],tk),S[i],a);
  for(const i of[4,5,6,7,8,9,10])j[i*3+1]+=wob;
+ if(wobAmt>0){
+  const sw=sin((G?G.t:0)*TUNE.wobFreq)*.14*wobAmt;
+  // 張開雙臂保持平衡（eF=9, eB=10, hF=11, hB=12）
+  j[9*3]+=.22*wobAmt;j[9*3+1]+=.12*wobAmt+sw;j[9*3+2]-=.18*wobAmt;
+  j[11*3]+=.44*wobAmt;j[11*3+1]+=.22*wobAmt+sw*1.4;j[11*3+2]-=.28*wobAmt;
+  j[10*3]-=.22*wobAmt;j[10*3+1]+=.12*wobAmt-sw;j[10*3+2]+=.18*wobAmt;
+  j[12*3]-=.44*wobAmt;j[12*3+1]+=.22*wobAmt-sw*1.4;j[12*3+2]+=.28*wobAmt;
+ }
  for(const b of sk.bones){const A=b.userData.a*3,B=b.userData.b*3;va.set(j[A],j[A+1],j[A+2]);vb.set(j[B],j[B+1],j[B+2]).sub(va);const l=vb.length();b.position.copy(va).addScaledVector(vb,.5);b.scale.y=l;b.quaternion.setFromUnitVectors(UP,vb.divideScalar(l))}
  for(const b of[...sk.balls,...sk.shoes]){const A=b.userData.a*3;b.position.set(j[A],j[A+1],j[A+2])}
  sk.head.position.set(j[18],j[19]+.03,j[20])}
@@ -270,7 +1071,7 @@ function world(){
  {const p=[],ix=[],N=30;for(let i=0;i<=N;i++){const t=i/N,x=(t-.5)*620,y=sm(0,.25,t)*sm(1,.65,t)*(62+45*noise(t*5,3)+40*exp(-Math.pow((t-.42)*7,2)));p.push(x,-60,0,x,y,0);if(i<N){const b=i*2;ix.push(b,b+1,b+3,b,b+3,b+2)}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(ix);isle=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));isle.frustumCulled=false;scene.add(isle)}
  for(let i=0;i<4;i++){const g=new Geo();g.box(idf,0,-.6,0,3,2.2,12,K.white,1.25,1.12);g.box(idf,0,1.6,0,3.7,.3,13.2,K.blue);g.box(idf,0,1.8,2,2.6,2.6,3.4,K.white);g.box(idf,0,2.8,.28,2.3,.9,.1,K.glass);g.cyl(idf,0,4,3,.1,.06,4.5,5,K.post);for(let u=-3;u<4;u++)g.blob(idf,u%2?1.4:-1.4,2.6,-u*1.4-1,.32,.4,.32,[2.6,2.2,1.4],0,0);const m=new T.Mesh(g.make(),M.obj);m.userData={dx:-150-i*95,dz:i*260,v:2+i*.7,r:i};m.scale.setScalar(1.5);scene.add(m);boats.push(m)}
  const gc=document.createElement('canvas');gc.width=gc.height=128;const q=gc.getContext('2d'),gr=q.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(.18,'#fff8');gr.addColorStop(.5,'#fff2');gr.addColorStop(1,'#fff0');q.fillStyle=gr;q.fillRect(0,0,128,128);glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(gc),blending:T.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true}));glow.scale.setScalar(70);glow.renderOrder=9;scene.add(glow);
- vehicles();skater();fxInit()}
+ vehicles();initHazards();skater();fxInit()}
 const tc=new T.Color();
 function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor(t),1),f=t-i,a=KC[i],b=KC[i+1];
  for(const k of['top','hor','fogA','fogB','sunC','deep','turq'])U[k].value.copy(a[k]).lerp(b[k],f);
@@ -283,9 +1084,12 @@ function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor
 let G,mode='home',best=0;try{best=+localStorage.getItem('binhai.best')||0}catch(e){}
 const inp={t:0,key:0,slide:0},cp=new V3(),cl=new V3();
 function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
+ for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
+ for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);
- G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0};
- nextCar=auto?1e9:150;mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
+ G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0};
+ nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;
+ mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
  stream(G.s,true);G.snap=true;pose(0,0,0)}
 let popT=0;function pop(a,b){const e=$('pop');e.textContent=a;if(b){const m=document.createElement('small');m.textContent=b;e.append(m)}e.style.transition='none';e.style.opacity=1;e.style.transform='scale(1.12)';void e.offsetWidth;e.style.transition='opacity .35s,transform .18s';e.style.transform='none';popT=1.3}
 function gain(n,t,up=1){const p=Math.round(n*G.combo/10)*10;G.score+=p;pop(t,'+'+p.toLocaleString()+(G.combo>1?`　×${G.combo}`:''));if(up)G.combo=min(9,G.combo+1);G.ct=6}
@@ -295,6 +1099,7 @@ function pilot(p){const wg=min(1.25,11/max(G.v,1));at(G.s+G.v*.55,P1);const need
   inp.t=clamp((tx-G.x)*.42-G.phi*3+need,-1,1);inp.slide=abs(P1.k)*G.v>.47&&G.v>15?1:0}
 function step(dt){
  G.t+=dt;const p=at(G.s,P0);if(G.auto||G.test)pilot(p);
+ updateHazards(dt);
  if(G.dead){G.dead+=dt;G.v*=exp(-dt*1.7);G.s+=G.v*dt;G.x=clamp(G.x+G.vx*dt,-LIM,LIM);G.vx*=exp(-dt*2);G.spin+=dt*G.v*.55}
  else{
   const tg=clamp(inp.key||inp.t,-1,1);G.st+=(tg-G.st)*min(1,dt*10);
@@ -303,12 +1108,38 @@ function step(dt){
   if(!want&&G.on){G.on=false;if(G.slT>.45){G.long=max(G.long,G.slT);if(!G.auto)gain(G.slP,G.slT>1.6?'超長甩尾':'甩尾');G.boost=.7}}
   if(G.on&&abs(tg)>.35)G.dir=Math.sign(tg);
   const sg=G.on?G.dir:0;G.sl+=(sg-G.sl)*min(1,dt*(G.on?7:6));const a=abs(G.sl),v=G.v;
-  const w=clamp(G.st+(G.on?G.dir*.22:0),-1,1)*lerp(min(1.25,11/max(v,1)),min(1.75,20/max(v,1)),a);
-  G.phi+=(w-p.k*v*.62)*dt;G.phi-=G.phi*(1-min(abs(G.st),1))*2.2*dt;G.phi=clamp(G.phi,-.72,.72);
+  // 1B 失控值回復與加劇
+  if(G.wob>0){
+   const steerAbs=abs(tg);
+   if(G.on){
+    G.wob=max(0,G.wob-TUNE.wobDecaySlide*dt);
+   }else if(!G.onGravel&&steerAbs<TUNE.wobSteerThresh){
+    G.wob=max(0,G.wob-TUNE.wobDecayCalm*dt);
+   }else if(G.wob>TUNE.wobGrowThresh&&steerAbs>TUNE.wobGrowSteer){
+    G.wob=min(1,G.wob+TUNE.wobGrowRate*(steerAbs-TUNE.wobSteerThresh)*dt);
+    if(G.wob>=TUNE.wobSavePeak)G.wobHigh=true;
+    if(G.wob>=1&&!G.auto){
+     if(!(G.test&&G.god))crash('失控摔車',(Math.random()-.5)*4||2);
+     else G.wob=.99;
+    }
+   }else if(!G.onGravel){
+    G.wob=max(0,G.wob-TUNE.wobDecayMild*dt);
+   }
+   if(G.wobHigh&&G.wob<=TUNE.wobSaveLow&&!G.dead&&!G.auto){
+    G.wobHigh=false;
+    gain(TUNE.wobSaveScore,'穩住了');
+   }
+  }
+  const wobVis=G.wob>TUNE.wobVisualThresh?(G.wob-TUNE.wobVisualThresh)/(1-TUNE.wobVisualThresh):0;
+  const wobSteer=wobVis>0?sin(G.t*TUNE.wobFreq)*TUNE.wobSteerAmp*wobVis:0;
+  const grip=G.grip??1,slBrake=G.slBrake??1;
+  const w=clamp(G.st+(G.on?G.dir*.22:0)+wobSteer,-1,1)*lerp(min(1.25,11/max(v,1)),min(1.75,20/max(v,1)),a)*grip;
+  G.phi+=(w-p.k*v*.62)*dt;G.phi-=G.phi*(1-min(abs(G.st),1))*2.2*grip*dt;G.phi=clamp(G.phi,-.72,.72);
   G.tk+=((abs(G.st)<.3&&!G.on&&v>13?1:0)-G.tk)*min(1,dt*3.5);
   const vm=lerp(27,33,min((G.s-G.d0)/6000,1));G.boost=max(0,G.boost-dt);
-  G.v+=((3.6+G.tk*1.3+(G.boost>0?5:0))*(1-(v/vm)**2)-a*(3.5+v*.2)-abs(G.st)*v*.035)*dt;G.v=max(G.v,4);
+  G.v+=((3.6+G.tk*1.3+(G.boost>0?5:0))*(1-(v/vm)**2)-a*(3.5+v*.2)*slBrake-abs(G.st)*v*.035)*dt;G.v=max(G.v,4);
   if(G.on){G.slT+=dt;G.slP+=v*dt*9}
+  if(G.hopY>0||G.hopV>0){G.hopV-=TUNE.hopGravity*dt;G.hopY+=G.hopV*dt;if(G.hopY<=0){G.hopY=0;G.hopV=0}}
   const lat=v*sin(G.phi);G.x+=lat*dt;G.s+=v*cos(G.phi)*dt/max(.6,1-p.k*G.x);
   if(abs(G.x)>LIM){const q=Math.sign(G.x),im=max(0,lat*q);G.x=q*LIM;
    if(im>8.5&&!G.auto){crash('撞上'+(q<0?'護欄':'山壁'),-q*3)}
@@ -322,17 +1153,19 @@ function step(dt){
   if(!c.seen&&d<-c.hl*.4){c.seen=1;if(e<c.hw+1.15){G.near++;gain(c.v<0?350:c.k==='rock'?120:220,c.v<0?'驚險會車':c.k==='rock'?'閃過落石':'貼身超車');sfx.whoosh()}}}
  stream(G.s);if(popT>0&&(popT-=dt)<=0)$('pop').style.opacity=0;
 }
-function crash(why,vx){G.dead=.001;G.why=why;G.vx=vx;G.shake=1;G.on=false;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
+function crash(why,vx){G.dead=.001;G.why=why;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
 function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=sc>best;if(nb){best=sc;try{localStorage.setItem('binhai.best',sc)}catch(e){}}
  $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=nb?'新紀錄！':`最佳紀錄 ${best.toLocaleString()}`;
  $('od').replaceChildren(...[['滑到',STOPS[min(G.stop,STOPS.length-1)]],['距離',((G.s-G.d0)/1000).toFixed(2)+' 公里'],['極速',Math.round(G.top*3.6)+' km/h'],['最長甩尾',G.long.toFixed(1)+' 秒']].map(([a,b])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd');t.textContent=a;e.textContent=b;d.append(t,e);return d}));$('over').hidden=false}
 
 function view(dt){
- const p=at(G.s,P0),rx=cos(p.h),rz=sin(p.h),X=p.x+rx*G.x,Y=p.y+.05*(1-abs(G.x)/ROADW)+.02,Z=p.z+rz*G.x,a=abs(G.sl),hd=p.h+G.phi;
+ const p=at(G.s,P0),rx=cos(p.h),rz=sin(p.h),X=p.x+rx*G.x,Y=p.y+.05*(1-abs(G.x)/ROADW)+.02+(G.hopY||0),Z=p.z+rz*G.x,a=abs(G.sl),hd=p.h+G.phi;
  sk.g.position.set(X,Y,Z);sk.g.rotation.y=-hd;sk.tilt.rotation.x=Math.atan(p.g);
  const k=(G.v/28);sk.lean.rotation.z=G.dead?0:-G.st*.42*min(k,1)*(1-a*.75);sk.fig.rotation.y=-G.sl*1.15-G.st*.12;
- if(G.dead){const q=min(1,G.dead*3);sk.fig.rotation.x=-G.spin;sk.fig.position.y=.35*q+abs(sin(G.spin))*.35*min(1,G.v/4);sk.deck.position.set(.6*q*2,.25*sin(min(G.dead*2.5,PI)),-G.dead*1.2);pose(.8,0,0)}
- else{sk.fig.rotation.x=0;sk.fig.position.y=0;sk.deck.position.set(0,0,0);sk.deck.rotation.z=G.st*.12;pose(G.tk*(1-a),G.sl,sin(G.t*21)*.006*k+sin(G.t*2.1)*.008)}
+ const wobVis=!G.dead&&G.wob>TUNE.wobVisualThresh?(G.wob-TUNE.wobVisualThresh)/(1-TUNE.wobVisualThresh):0;
+ const wobOsc=wobVis>0?sin(G.t*TUNE.wobFreq)*wobVis:0;
+ if(G.dead){const q=min(1,G.dead*3);sk.fig.rotation.x=-G.spin;sk.fig.position.y=.35*q+abs(sin(G.spin))*.35*min(1,G.v/4);sk.deck.position.set(.6*q*2,.25*sin(min(G.dead*2.5,PI)),-G.dead*1.2);sk.deck.rotation.y=0;pose(.8,0,0,0)}
+ else{sk.fig.rotation.x=0;sk.fig.position.y=0;sk.deck.position.set(0,0,0);sk.deck.rotation.y=wobOsc*.28;sk.deck.rotation.z=G.st*.12+wobOsc*.18;pose(G.tk*(1-a),G.sl,sin(G.t*21)*.006*k+sin(G.t*2.1)*.008,wobVis)}
  sk.head.rotation.y=G.sl*1.0-.0+(1-a)*.0;sk.head.rotation.x=G.tk*.15;
  // 甩尾煙、胎痕
  if(!G.dead&&a>.45&&G.v>5){const yw=hd+G.sl*1.15,fx_=sin(yw),fz=-cos(yw);[-.34,.34].forEach((o,i)=>{wp.set(X+fx_*o,Y,Z+fz*o);mark(i,wp,rx,rz);if(dt&&Math.random()<dt*34)puff({x:wp.x,y:wp.y+.08,z:wp.z},[sin(hd)*G.v*.35+(Math.random()-.5),.5+Math.random()*.6,-cos(hd)*G.v*.35],[.95,.9,.86,.3],.5,.75)})}else mPrev=[null,null];
@@ -343,7 +1176,7 @@ function view(dt){
  const q=at(max(0,G.s-D),{}),cy=max(Y+H,q.y+1.2);wp.set(X-sin(hc)*D-rx*G.x*.1,cy,Z+cos(hc)*D-rz*G.x*.1);
  const lx=lerp(X+sin(hc)*8,P1.x+cos(P1.h)*G.x*.5,.65),lz=lerp(Z-cos(hc)*8,P1.z+sin(P1.h)*G.x*.5,.65);va.set(lx,Y+.95+(P1.y-p.y)*.8,lz);
  if(G.snap||!dt){cp.copy(wp);cl.copy(va);G.snap=false}else{const f=1-exp(-dt*14);cp.lerp(wp,f);cl.lerp(va,1-exp(-dt*11));/* 補上前進位移，鏡頭才不會被甩遠 */const lag=wp.distanceTo(cp);if(lag>1.2)cp.lerp(wp,(lag-1.2)/lag);const l2=va.distanceTo(cl);if(l2>1.2)cl.lerp(va,(l2-1.2)/l2)}
- G.shake*=exp(-dt*5);const sh=G.shake*.22+k*k*.006;cam.position.set(cp.x+(Math.random()-.5)*sh,cp.y+(Math.random()-.5)*sh,cp.z);cam.up.set(0,1,0);cam.lookAt(cl);G.roll+=((G.dead?0:-G.st*.05-G.sl*.045)-G.roll)*min(1,dt*6);cam.rotateZ(G.roll);
+ G.shake*=exp(-dt*5);const sh=G.shake*.22+k*k*.006+wobVis*.055;cam.position.set(cp.x+(Math.random()-.5)*sh,cp.y+(Math.random()-.5)*sh,cp.z);cam.up.set(0,1,0);cam.lookAt(cl);G.roll+=((G.dead?0:-G.st*.05-G.sl*.045)-G.roll)*min(1,dt*6);cam.rotateZ(G.roll);
  const fv=(por?70:56)+k*k*(por?9:12)+(G.boost>0?4:0);G.fovv+=(fv-G.fovv)*(dt?min(1,dt*4):1);cam.fov=G.fovv;cam.updateProjectionMatrix();
  // 天空、海、光
  light(G.s-G.d0);U.sea.value=at(G.s+45,{}).y-SEA;seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
@@ -364,6 +1197,7 @@ const sfx={on:true,init(){if(this.c){this.c.resume();return}const A=window.Audio
  set(v,sl,scr){if(!this.c)return;const t=this.c.currentTime,k=v/30;this.w.g.setTargetAtTime(k*k*.5,t,.1);this.w.f.setTargetAtTime(300+k*900,t,.1);this.r.g.setTargetAtTime(v>1?.25+k*.5:0,t,.08);this.r.s.playbackRate.setTargetAtTime(.5+k,t,.1);this.q.g.setTargetAtTime(sl*.5+scr*.5,t,.04);this.q.f.setTargetAtTime(scr?2600:850+k*700,t,.05);this.o.g.setTargetAtTime(.1+.06*sin(t*.7),t,.3)},
  hit(f0,f1,l,g,ty='lowpass'){if(!this.c)return;const c=this.c,t=c.currentTime,s=c.createBufferSource(),fl=c.createBiquadFilter(),v=c.createGain();s.buffer=this.b;fl.type=ty;fl.frequency.setValueAtTime(f0,t);fl.frequency.exponentialRampToValueAtTime(f1,t+l);v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.001,t+l);s.connect(fl).connect(v).connect(this.m);s.start(t,Math.random());s.stop(t+l)},
  thud(g){this.hit(900,70,.35,min(1.5,g*1.4))},whoosh(){this.hit(500,2400,.4,.8,'bandpass')},
+ clang(){if(!this.c)return;const c=this.c,t=c.currentTime;[310,470,740].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type=i===0?'triangle':'square';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*.86,t+.24);g.gain.setValueAtTime(.11/(i+1),t);g.gain.exponentialRampToValueAtTime(.001,t+.25);o.connect(g).connect(this.m);o.start(t);o.stop(t+.26)});this.hit(1800,500,.14,.55,'bandpass')},
  bell(){if(!this.c)return;const c=this.c,t=c.currentTime;[784,1175].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0,t+i*.12);g.gain.linearRampToValueAtTime(.16,t+i*.12+.01);g.gain.exponentialRampToValueAtTime(.001,t+i*.12+.7);o.connect(g).connect(this.m);o.start(t+i*.12);o.stop(t+i*.12+.8)})}};
 
 /* ---------- 操作 ---------- */
@@ -398,5 +1232,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,U,ren,render:()=>ren.render(scene,cam),stream,at,setMode:m=>mode=m,inp})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,spawn:spawnTestObj,kinds:ALL_KINDS,U,ren,render:()=>ren.render(scene,cam),stream,at,setMode:m=>mode=m,inp})}
 }
