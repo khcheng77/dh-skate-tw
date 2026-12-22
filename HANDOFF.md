@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：退回修改
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：1
 - 本階段退回次數：2
 
@@ -59,6 +59,35 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-22　Gemini　階段 1　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：僅修正第二次退回列出的兩項（未動其他已通過部分、未開始階段 2），新增調整數值集中於 `TUNE` 並附註解：
+  1. **水面著色器編譯失敗與邊緣／反光調整（`makeWaterMat`、`buildPuddleMesh`）**：
+     - 依建議改用 `FOG.replace('uniform vec3 uSun,uSunC,uFogA,uFogB;','uniform vec3 uFogA,uFogB;')` 並移除多餘的 `varying vec3 vWp;`，消除 `uSun`、`uSunC`、`vWp` 重複宣告，使積水與坑洞積水可正常編譯渲染。
+     - 將邊緣淡出縮小至最外圈約 10%：`smoothstep(1., .90, length(vUv*2. - 1.))`，移除原本外緣殘留的 `+.12` 霧感透明度（改為 `clamp(edge*.9, 0., .92)`）；同步將 `buildPuddleMesh` 外環 UV 半徑由 `.46` 調為 `.5`，讓淡出精確落在輪廓最外緣。
+     - 將單邊偏移噪聲改為雙側差分水波法線（`h0-hx`、`h0-hz`），基底色調深為濕柏油感 `vec3(.04, .065, .09)`，加強菲涅爾天空反光與太陽高光（`pow(s,180.)*4.2 + pow(s,28.)*.45`），讓水面明顯呈現水質感而非霧團。
+  2. **車輛平順減速錯開、消除瞬間停住／倒退／瞬移（`TUNE`、`addCar`、`traffic`、`hasPassableLane`、`tryTruckDrop`、`spawnHazards`）**：
+     - 移除造成瞬移的 `enforceCorridorAhead` 與會造成急停／倒退的 `stepS=0`／負方向 `stepS`。
+     - 每台車保留基準巡航速度 `c.v`（不翻轉正負號），新增實際速度 `c.spd`，每影格受 `TUNE.staggerMaxDecel = 4.5 m/s²` 與 `TUNE.staggerMaxAccel = 4.0 m/s²` 限制平順調整，且 `c.s += c.spd * dt`（絕不倒退、絕不瞬移）。
+     - 新增 `carLateralAt`、`collectConflictZones`、`mergeZones` 整合阻擋型障礙（含 `drop` 大型掉落物）與落石避讓區（`±24m`），在 `TUNE.staggerLookahead = 90m` 預看距離內依運動學公式 `sqrt(2 * staggerPlanDecel * dist)`（`3.6 m/s²`）提早平順減速錯開；前後同向／對向跟車亦以相同平順上限拉開間距。若遇極端無法平順煞停的情況，於玩家看不到的距離（`≥ TUNE.staggerCullMinDs = 160m`）移除遠端障礙物（`rmHazard`／`rmCar` 並透過 `Map` 保留其餘車輛減速目標）。
+     - `hasPassableLane` 新增單一最寬同向遊覽車（含遇落石橫移）與單一對向遊覽車靜態淨空檢查及未來 28 秒交會預測；`spawnHazards` 先決定實際尺寸（`rollHazardOpts`）再檢查（阻擋型最多試 4 個 `hx`）；`tryTruckDrop` 新增 `simDropRange` 模擬完整掉落彈跳滾動範圍，若會迫使已進入煞車距離的對向車無法平順錯開則取消掉落。
+- `HANDOFF.md`：更新狀態為「待驗收」、輪到 Claude，並新增本次回報。
+
+逐條對照規格（完成／未完成／未測試）：
+- 語法檢查 `node --check game.js`：完成（通過）。
+- 修正 1 — 水面著色器編譯與連結：完成（獨立抽取出 `makeWaterMat` 著色器，於 Chromium ANGLE/SwiftShader 實測 **WebGL1（GLSL ES 1.00）** 與 **WebGL2（GLSL ES 3.00）** 皆 `vsOk: true, fsOk: true, linkOk: true`，無任何錯誤；另以 WebGL 繪製預覽圖 `water_preview.png` 目視確認外緣 10% 銳利濕邊、深色水體底與波紋反光。全部 20 種 `kinds` 於 Node.js 實測 `spawn` 無錯誤、`puddle` 外環最大 UV 半徑精確為 `1.0`）。
+- 修正 2 — 車輛平順減速／不倒退／不瞬移＋175 公里通道 ≥ 1.5m：完成（Node.js 載入 `game.js` 實跑 5 輪共 **180 公里**、2,300 台車、251 次小貨車掉落，`dt = 0.05`：玩家前方 `[0, 30m]` 每 0.5m 切面 `corridorViol = 0`、最窄通道 **`1.654m`**；前方 `[0, 150m]` `hardBrake (> 6 m/s²) = 0`、最大減速度 **`4.500 m/s²`**、`reverseCount = 0`，位移嚴格為 `c.s += c.spd * dt` 無瞬移）。
+  - 備註：測試腳本若用當前 `c.v`（因 `c.v = min(c.v, o.v)` 降速後的目標值 `10`）算單步上限 `maxStep = (10+1.5)*0.05 = 0.575m`，會標記 11 次 `0.580m`——那是轎車原本以 `13 m/s` 追上遊覽車、正以 `4.5 m/s²` 平順減速經過 `11.6 m/s` 的正常位移，並非瞬移。
+- 記憶體穩定性（連續滑 8 公里）：完成（Node.js mock：`geometries` 起始 `91`、每公里 `94, 95, 97, 95, 95, 99, 103, 97`，`textures` 起始 `4`、每公里 `4, 6, 3, 3, 5, 4, 7, 3`，未持續增加）。
+- 完整 `index.html` 載入 `three.min.js` 後的實際遊戲渲染、console 檢查、積水／坑洞積水實機截圖、流暢度與音效：未測試（因本執行環境無法解析 `cdn.jsdelivr.net` 載入 `three.min.js`，且無本地 Three.js 副本，請 Claude 於可載入 Three.js 的環境執行 `render()` 與截圖驗收）。
+
+偏離規格的地方和原因：
+- `makeWaterMat` 除移除重複宣告外，亦依本次「邊緣太糊、反光要看得出是水」的要求，調整 `buildPuddleMesh` 外環 UV 半徑 `.46 → .5` 並微調波紋法線與底色對比；未更動其他已通過的幾何與物理參數。
+
+已知問題：
+- 尚待可連線 `cdn.jsdelivr.net` 的瀏覽器環境實際開啟 `index.html` 確認完整 Three.js 渲染後的積水與坑洞積水外觀及 console 0 錯誤。
+- 遠端障礙移除門檻設在 `160m`，若實機畫面能清楚看到 `160m` 處障礙消失（通常霧氣已淡化），可再視需要調大。
 
 ### 2026-12-22　Claude　階段 1　退回（第 2 次）
 驗收對象：commit `f7fc248`。

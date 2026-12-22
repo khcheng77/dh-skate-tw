@@ -63,7 +63,15 @@ const TUNE={
   rockFreqMult:0.5,          // 原本落石出現頻率倍率（減半）
   // 1E 公平性
   minCorridor:1.5,           // 路面保證保留的最小連續可走寬度（m）
-  corridorMargin:0.15        // 生成檢查時的額外通道寬度餘裕（m）
+  corridorMargin:0.15,       // 生成檢查時的額外通道寬度餘裕（m）
+  staggerGap:1.85,           // 車輛與阻擋障礙動態錯開時預留的最小通道寬度（m）
+  staggerPadS:3.2,           // 車輛與阻擋障礙縱向錯開的安全緩衝（m）
+  staggerRockDist:24,        // 同向車遇落石開始橫移避讓的距離（m）
+  staggerLookahead:90,       // 偵測前方窄口並提早減速的預看距離（m）
+  staggerMaxDecel:4.5,       // 車輛最大減速度上限（m/s²，保留餘裕低於 6）
+  staggerPlanDecel:3.6,      // 規劃煞停距離用的預期減速度（m/s²）
+  staggerMaxAccel:4.0,       // 車輛恢復車速時的最大加速度（m/s²）
+  staggerCullMinDs:160       // 真的無法平順錯開時，移除障礙物的最小前方距離（m）
 };
 
 // 台 11 線由北往南的地名，距離為遊戲縮短過
@@ -276,9 +284,49 @@ function vehicles(){
  rock:[.5,.45,g=>{g.blob(idf,0,.25,0,.55,.45,.5,K.rock,0,.2);g.blob(idf,.62,.1,.25,.22,.2,.22,K.rock2,0,.2);g.blob(idf,-.5,.1,-.4,.26,.2,.2,K.rock,0,.2)}]};
  for(const k in defs){const g=new Geo();defs[k][2](g);VT[k]={hw:defs[k][0],hl:defs[k][1],geo:g.make()}}}
 let cars=[],nextCar=0;const pool={};
-function addCar(k,s,x,v){let m=(pool[k]=pool[k]||[]).pop();if(!m){m=new T.Mesh(VT[k].geo,M.obj);m.castShadow=m.receiveShadow=true}scene.add(m);cars.push({k,s,x,v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0})}
+function addCar(k,s,x,v){let m=(pool[k]=pool[k]||[]).pop();if(!m){m=new T.Mesh(VT[k].geo,M.obj);m.castShadow=m.receiveShadow=true}scene.add(m);cars.push({k,s,x,v,spd:v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0})}
 function rmCar(i){const c=cars[i];scene.remove(c.m);pool[c.k].push(c.m);cars.splice(i,1)}
 const Q={};
+function carLateralAt(c,s){
+ let x=c.x;
+ if(c.v>0){
+  for(const o of cars){
+   if(o.k==='rock')x=lerp(x,min(x,o.x-c.hw-.75),sm(TUNE.staggerRockDist,8,abs(o.s-s)));
+  }
+ }
+ return x;
+}
+function mergeZones(zones,gap){
+ if(!zones.length)return[];
+ zones.sort((a,b)=>a.lo-b.lo);
+ const out=[zones[0]];
+ for(let i=1;i<zones.length;i++){
+  const prev=out[out.length-1],cur=zones[i];
+  if(cur.lo<=prev.hi+gap){
+   prev.hi=max(prev.hi,cur.hi);
+   prev.items.push(...cur.items);
+  }else out.push(cur);
+ }
+ return out;
+}
+function collectConflictZones(pad){
+ const raw=[];
+ for(let i=0;i<hazards.length;i++){
+  const h=hazards[i];
+  if(!h.blocking||h.state==='flying')continue;
+  raw.push({lo:h.s-h.hl-pad,hi:h.s+h.hl+pad,items:[{s:h.s,x:h.x,hw:h.hw,hl:h.hl,isRock:false,ref:h,kind:'hazard'}]});
+ }
+ for(let i=0;i<cars.length;i++){
+  const c=cars[i];
+  if(c.k!=='rock')continue;
+  raw.push({lo:c.s-TUNE.staggerRockDist,hi:c.s+TUNE.staggerRockDist,items:[{s:c.s,x:c.x,hw:c.hw,hl:c.hl,isRock:true,ref:c,kind:'rock'}]});
+ }
+ return mergeZones(raw,14);
+}
+function brakeLimit(dist){
+ if(dist<=.15)return 0;
+ return sqrt(2*TUNE.staggerPlanDecel*dist);
+}
 function traffic(dt){
  if(G.s+330>nextCar){const s=nextCar,d=min(s/5500,1),r=Math.random();
   if(s>150){
@@ -287,29 +335,159 @@ function traffic(dt){
    if(r<rockProb){kind='rock';x=2.1+Math.random()*1.7;v=0}
    else if(r<.6){const t=Math.random();if(t<.36){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<.7){kind='truck';x=2.15;v=11}else if(t<.85){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
    else{const t=Math.random();kind=t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':'bus';x=-2.2;v=-11-3*d}
-   if(kind&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v))addCar(kind,s,x,v);
+   if(kind&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v);
   }
   nextCar+=lerp(115,62,d)*(.65+Math.random()*.7)}
- for(let i=cars.length-1;i>=0;i--){const c=cars[i];
-  if(c.v>0)for(const o of cars)if(o!==c&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+6)c.v=min(c.v,o.v);
-  // 階段 1 修正 4：移動車輛接近阻擋型障礙或其他車輛形成窄道時，減速等待錯開
-  let stepS=c.v*dt;
-  if(c.v!==0){
-   const nextS=c.s+stepS;
-   const aNext=nextS-G.s;
-   if(aNext>-12&&aNext<95){
-    const minReq=TUNE.minCorridor+.35;
-    const lookS=nextS+Math.sign(c.v)*(c.hl+4.5);
-    if(carCorridorAt(c,nextS)<minReq||carCorridorAt(c,lookS)<minReq){
-     if(carCorridorAt(c,c.s)>=TUNE.minCorridor+.2)stepS=0;
-     else stepS=-Math.sign(c.v)*max(abs(c.v),10)*dt;
+
+ // 更新基準巡航速度上限（避免同向車穿越前車），實際加減速由 spd 平順完成
+ for(let i=0;i<cars.length;i++){
+  const c=cars[i];
+  if(c.spd===undefined)c.spd=c.v;
+  if(c.v>0)for(const o of cars)if(o!==c&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+10)c.v=min(c.v,o.v);
+  c.cx=carLateralAt(c,c.s);
+ }
+
+ // 檢查阻擋型障礙／落石避讓區的會車衝突；若在玩家視線外無法平順錯開，先移除障礙物
+ const zones=collectConflictZones(TUNE.staggerPadS);
+ const rmHazSet=new Set(),rmRockSet=new Set();
+ const n=cars.length,targetMag=new Float32Array(n);
+ for(let i=0;i<n;i++)targetMag[i]=abs(cars[i].v);
+
+ for(const z of zones){
+  const zItems=z.items;
+  for(let ai=0;ai<n;ai++){
+   const a=cars[ai];if(a.v<=0)continue;
+   const aLo=z.lo-a.hl,aHi=z.hi+a.hl;
+   if(a.s>aHi||a.s<aLo-TUNE.staggerLookahead)continue;
+   for(let bi=0;bi<n;bi++){
+    const b=cars[bi];if(b.v>=0)continue;
+    const bLo=z.lo-b.hl,bHi=z.hi+b.hl;
+    if(b.s<bLo||b.s>bHi+TUNE.staggerLookahead)continue;
+    let narrow=false;
+    for(const it of zItems){
+     const ax=carLateralAt(a,it.s);
+     const iv=[[ax-a.hw,ax+a.hw],[b.x-b.hw,b.x+b.hw]];
+     for(const o of zItems){
+      if(o.isRock){
+       if(o===it||abs(o.s-it.s)<=o.hl+it.hl+TUNE.staggerPadS)iv.push([o.x-o.hw,o.x+o.hw]);
+      }else if(abs(o.s-it.s)<=o.hl+it.hl+TUNE.staggerPadS){
+       iv.push([o.x-o.hw,o.x+o.hw]);
+      }
+     }
+     if(maxClearGap(iv)<TUNE.staggerGap){narrow=true;break}
+     if(it.isRock&&maxClearGap([[ax-a.hw,ax+a.hw],[b.x-b.hw,b.x+b.hw]])<TUNE.staggerGap){narrow=true;break}
+    }
+    if(!narrow)continue;
+    const aIn=a.s>=aLo,bIn=b.s<=bHi;
+    const distA=aLo-a.s,distB=b.s-bHi;
+    const needA=(a.spd*a.spd)/(2*TUNE.staggerMaxDecel);
+    const needB=(b.spd*b.spd)/(2*TUNE.staggerMaxDecel);
+    const canStopA=!aIn&&distA>=needA;
+    const canStopB=!bIn&&distB>=needB;
+    if(aIn&&bIn){
+     // 兩車已同時在區間內，若障礙尚在玩家看不到處就直接移除
+     let farEnough=false;
+     for(const it of zItems)if(it.s-G.s>=TUNE.staggerCullMinDs){
+      if(it.kind==='hazard')rmHazSet.add(it.ref);else rmRockSet.add(it.ref);
+      farEnough=true;
+     }
+     if(!farEnough)continue;
+    }else if(aIn&&!bIn){
+     if(canStopB)targetMag[bi]=min(targetMag[bi],brakeLimit(distB));
+     else{
+      let removed=false;
+      for(const it of zItems)if(it.s-G.s>=TUNE.staggerCullMinDs){
+       if(it.kind==='hazard')rmHazSet.add(it.ref);else rmRockSet.add(it.ref);
+       removed=true;
+      }
+      if(!removed)targetMag[bi]=min(targetMag[bi],brakeLimit(distB));
+     }
+    }else if(bIn&&!aIn){
+     if(canStopA)targetMag[ai]=min(targetMag[ai],brakeLimit(distA));
+     else{
+      let removed=false;
+      for(const it of zItems)if(it.s-G.s>=TUNE.staggerCullMinDs){
+       if(it.kind==='hazard')rmHazSet.add(it.ref);else rmRockSet.add(it.ref);
+       removed=true;
+      }
+      if(!removed)targetMag[ai]=min(targetMag[ai],brakeLimit(distA));
+     }
+    }else{
+     const etaA=distA/max(1,abs(a.spd)),etaB=distB/max(1,abs(b.spd));
+     if(etaA<=etaB+.35){
+      if(canStopB)targetMag[bi]=min(targetMag[bi],brakeLimit(distB));
+      else if(canStopA)targetMag[ai]=min(targetMag[ai],brakeLimit(distA));
+      else{
+       for(const it of zItems)if(it.s-G.s>=TUNE.staggerCullMinDs){
+        if(it.kind==='hazard')rmHazSet.add(it.ref);else rmRockSet.add(it.ref);
+       }
+      }
+     }else{
+      if(canStopA)targetMag[ai]=min(targetMag[ai],brakeLimit(distA));
+      else if(canStopB)targetMag[bi]=min(targetMag[bi],brakeLimit(distB));
+      else{
+       for(const it of zItems)if(it.s-G.s>=TUNE.staggerCullMinDs){
+        if(it.kind==='hazard')rmHazSet.add(it.ref);else rmRockSet.add(it.ref);
+       }
+      }
+     }
     }
    }
   }
-  c.s+=stepS;const a=c.s-G.s;if(a<-30||a>480||c.s<2){rmCar(i);continue}
-  // 同向車遇到落石會往中線靠
-  let x=c.x;if(c.v>0)for(const o of cars)if(o.k==='rock')x=lerp(x,min(x,o.x-c.hw-.75),sm(24,8,abs(o.s-c.s)));
+ }
+
+ // 移除玩家看不到且無法平順錯開的遠端障礙物
+ const magMap=new Map();
+ for(let i=0;i<n;i++)magMap.set(cars[i],targetMag[i]);
+ if(rmHazSet.size){
+  for(let i=hazards.length-1;i>=0;i--)if(rmHazSet.has(hazards[i]))rmHazard(i);
+ }
+ if(rmRockSet.size){
+  for(let i=cars.length-1;i>=0;i--)if(rmRockSet.has(cars[i]))rmCar(i);
+ }
+
+ // 平順跟車減速（絕不瞬間煞停、倒退或瞬移）
+ const m=cars.length;
+ const tMag=new Float32Array(m);
+ for(let i=0;i<m;i++){
+  tMag[i]=magMap.has(cars[i])?magMap.get(cars[i]):abs(cars[i].v);
+ }
+ const sameIdx=[],oppIdx=[];
+ for(let i=0;i<m;i++){if(cars[i].v>0)sameIdx.push(i);else if(cars[i].v<0)oppIdx.push(i)}
+ sameIdx.sort((a,b)=>cars[b].s-cars[a].s);
+ for(let k=1;k<sameIdx.length;k++){
+  const prev=sameIdx[k-1],cur=sameIdx[k];
+  const gap=cars[prev].s-cars[prev].hl-(cars[cur].s+cars[cur].hl)-4.5;
+  const pv=max(0,cars[prev].spd);
+  const lim=gap<=0?pv:sqrt(pv*pv+2*TUNE.staggerPlanDecel*gap);
+  tMag[cur]=min(tMag[cur],lim);
+ }
+ oppIdx.sort((a,b)=>cars[a].s-cars[b].s);
+ for(let k=1;k<oppIdx.length;k++){
+  const prev=oppIdx[k-1],cur=oppIdx[k];
+  const gap=cars[cur].s-cars[cur].hl-(cars[prev].s+cars[prev].hl)-4.5;
+  const pv=max(0,-cars[prev].spd);
+  const lim=gap<=0?pv:sqrt(pv*pv+2*TUNE.staggerPlanDecel*gap);
+  tMag[cur]=min(tMag[cur],lim);
+ }
+
+ const maxDec=TUNE.staggerMaxDecel*dt,maxAcc=TUNE.staggerMaxAccel*dt;
+ for(let i=m-1;i>=0;i--){
+  const c=cars[i];
+  if(c.v!==0){
+   const sg=Math.sign(c.v);
+   const curMag=max(0,c.spd*sg);
+   const want=clamp(tMag[i],0,abs(c.v));
+   const nextMag=max(0,curMag+clamp(want-curMag,-maxDec,maxAcc));
+   c.spd=sg*nextMag;
+   c.s+=c.spd*dt;
+  }
+  const a=c.s-G.s;if(a<-30||a>480||c.s<2){rmCar(i);continue}
+  const x=carLateralAt(c,c.s);
   c.cx=x;
+  at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);
+  c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
+  c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
   // 1D：前方同向小貨車當場掉落貨物
   if(!G.auto&&!G.dead&&c.k==='truck'&&c.v>0&&!c.dropped&&G.s>TUNE.hazardStartS){
    const fallTime=0.46;
@@ -319,14 +497,6 @@ function traffic(dt){
     if(Math.random()<TUNE.truckDropChance)tryTruckDrop(c);
    }
   }
- }
- // 最後防線：確保玩家前方 42m 內任何區段都不會因多車交會而小於 1.5m
- enforceCorridorAhead();
- for(const c of cars){
-  const x=c.cx??c.x;
-  at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);
-  c.m.rotation.set(0,0,0);c.m.rotation.order='YXZ';
-  c.m.rotation.y=-Q.h+(c.v<0?PI:0);c.m.rotation.x=Math.atan(Q.g)*(c.v<0?-1:1);
  }
 }
 
@@ -357,19 +527,23 @@ function makeWaterMat(){
   polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
   uniforms:u,
   vertexShader:'varying vec3 vWp;varying vec2 vUv;void main(){vUv=uv;vec4 wp=modelMatrix*vec4(position,1.);vWp=wp.xyz;gl_Position=projectionMatrix*viewMatrix*wp;}',
-  fragmentShader:SKY+NOI+FOG+`varying vec3 vWp;varying vec2 vUv;
+  fragmentShader:SKY+NOI+FOG.replace('uniform vec3 uSun,uSunC,uFogA,uFogB;','uniform vec3 uFogA,uFogB;')+`varying vec2 vUv;
    void main(){
     vec3 d=vWp-cameraPosition;float l=length(d);d/=l;
-    float w=ns(vWp.xz*2.8+vec2(uT*.6,uT*.35))*.06+ns(vWp.xz*7.5-uT*.9)*.025;
-    vec3 n=normalize(vec3(w,1.,w*.8));
+    vec2 wp1=vWp.xz*2.8+vec2(uT*.6,uT*.35),wp2=vWp.xz*7.5-uT*.9;
+    float e=.08;
+    float h0=ns(wp1)*.65+ns(wp2)*.35;
+    float hx=ns(wp1+vec2(e,0.))*.65+ns(wp2+vec2(e,0.))*.35;
+    float hz=ns(wp1+vec2(0.,e))*.65+ns(wp2+vec2(0.,e))*.35;
+    vec3 n=normalize(vec3((h0-hx)*.55,1.,(h0-hz)*.55));
     vec3 r=reflect(d,n);r.y=abs(r.y);
-    float f=.28+.68*pow(1.-max(dot(-d,n),0.),4.);
-    vec3 c=mix(vec3(.09,.12,.15),sky(r)*1.08,f);
+    float f=.36+.6*pow(1.-max(dot(-d,n),0.),3.2);
+    vec3 c=mix(vec3(.04,.065,.09),sky(r)*1.12,f);
     float s=max(dot(r,uSun),0.);
-    c+=uSunC*(pow(s,140.)*3.5+pow(s,24.)*.35);
+    c+=uSunC*(pow(s,180.)*4.2+pow(s,28.)*.45);
     c=haze(c,d,l);
-    float edge=smoothstep(1.,.55,length(vUv*2.-1.));
-    gl_FragColor=vec4(c,clamp(.78*edge+.12,0.,.92));
+    float edge=smoothstep(1.,.90,length(vUv*2.-1.));
+    gl_FragColor=vec4(c,clamp(edge*.9,0.,.92));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
    }`
@@ -661,7 +835,7 @@ function buildPuddleMesh(s,x,hw,hl,sd){
    const wz=p.z+sin(p.h)*xv-O.z;
    const wy=roadY(p,xv)+.02-O.y;
    pos.push(wx,wy,wz);
-   uv.push(.5+.46*rf*cos(i/N*2*PI),.5+.46*rf*sin(i/N*2*PI));
+   uv.push(.5+.5*rf*cos(i/N*2*PI),.5+.5*rf*sin(i/N*2*PI));
   }
  }
  // 內圈扇形
@@ -923,89 +1097,99 @@ function maxClearGap(intervals){
  return bestGap;
 }
 
-function corridorAtS(sCheck,halfSpan,extraIv,ignoreObj){
- const iv=extraIv?extraIv.slice():[];
- for(const c of cars){
-  if(c===ignoreObj)continue;
-  if(abs(c.s-sCheck)<=c.hl+halfSpan){
-   const cx=c.cx??c.x;
-   iv.push([cx-c.hw,cx+c.hw]);
+function staticBusClear(ivBase,s,candX,candHw,isRockCand,req){
+ const busHw=VT.bus.hw;
+ let sameX=2.25;
+ for(const o of cars){
+  if(o.k==='rock'&&abs(o.s-s)<=TUNE.staggerRockDist){
+   sameX=lerp(sameX,min(sameX,o.x-busHw-.75),sm(TUNE.staggerRockDist,8,abs(o.s-s)));
   }
  }
- for(const h of hazards){
-  if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
-  if(abs(h.s-sCheck)<=h.hl+halfSpan)iv.push([h.x-h.hw,h.x+h.hw]);
- }
- return maxClearGap(iv);
+ if(isRockCand)sameX=min(sameX,candX-busHw-.75);
+ if(maxClearGap([...ivBase,[sameX-busHw,sameX+busHw]])<req)return false;
+ if(maxClearGap([...ivBase,[-2.2-busHw,-2.2+busHw]])<req)return false;
+ return true;
 }
 
-function carCorridorAt(c,testS){
- const cx=c.cx??c.x;
- const selfIv=[[cx-c.hw,cx+c.hw]];
- return min(
-  corridorAtS(testS,c.hl+2.5,selfIv,c),
-  corridorAtS(testS-c.hl,2.5,selfIv,c),
-  corridorAtS(testS+c.hl,2.5,selfIv,c)
- );
-}
-
-function enforceCorridorAhead(){
- const minReq=TUNE.minCorridor+.18;
- // 檢查玩家前方 0~42m 內每 2m 切面，若移動車與其他障礙重疊導致通道過窄則把移動車錯開
- for(let ds=-2;ds<=42;ds+=2){
-  const sc=G.s+ds;
-  if(corridorAtS(sc,2.2,null,null)>=minReq)continue;
-  // 找重疊在 sc 上的移動車輛，優先推開距離玩家較遠或對向的車
-  let best=null,bestScore=-1e9;
-  for(const c of cars){
-   if(c.v===0)continue;
-   if(abs(c.s-sc)<=c.hl+2.5){
-    const score=(c.s-G.s)+(c.v<0?12:0);
-    if(score>bestScore){bestScore=score;best=c}
-   }
-  }
-  if(!best)continue;
-  // 決定往哪個方向錯開（避開目前這個窄點）
-  const dir=best.s>=sc?1:-1;
-  let moved=false;
-  for(let step=1;step<=8;step++){
-   const tryS=best.s+dir*(best.hl+step*3.2);
-   if(carCorridorAt(best,tryS)>=minReq){
-    best.s=tryS;moved=true;break;
-   }
-  }
-  if(!moved){
-   best.s+=dir*(best.hl+14);
-  }
- }
-}
-
-function hasPassableLane(s,x,hw,hl,ignoreObj,candV=0){
+function hasPassableLane(s,x,hw,hl,ignoreObj,candV=0,isRockCand=false){
  const req=TUNE.minCorridor+TUNE.corridorMargin;
- // 檢查現在以及玩家抵達前後數個時間點的預測位置
- const tArr=s>G.s?(s-G.s)/max(G.v,18):0;
- const times=[0];
- if(tArr>0.3){
-  times.push(max(0,tArr-1.2),tArr,tArr+1.2);
- }else{
-  times.push(1.5,3.0);
- }
- for(const t of times){
-  const sT=s+candV*t;
-  const iv=[[x-hw,x+hw]];
+ const pad=TUNE.staggerPadS;
+ const slices=[s-hl,s,s+hl];
+ for(const sc of slices){
+  const iv=[[x-hw,x+hw]],staticIv=[[x-hw,x+hw]];
   for(const c of cars){
    if(c===ignoreObj)continue;
-   const csT=c.s+c.v*t;
-   if(abs(csT-sT)<=c.hl+hl+3.5){
-    const cx=c.cx??c.x;
+   if(abs(c.s-sc)<=c.hl+pad){
+    const cx=carLateralAt(c,c.s);
     iv.push([cx-c.hw,cx+c.hw]);
+    if(c.k==='rock')staticIv.push([c.x-c.hw,c.x+c.hw]);
    }
   }
   for(const h of hazards){
    if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
-   if(abs(h.s-sT)<=h.hl+hl+3.5)iv.push([h.x-h.hw,h.x+h.hw]);
+   if(abs(h.s-sc)<=h.hl+pad){
+    iv.push([h.x-h.hw,h.x+h.hw]);
+    staticIv.push([h.x-h.hw,h.x+h.hw]);
+   }
   }
   if(maxClearGap(iv)<req)return false;
+  if(candV===0&&!staticBusClear(staticIv,sc,x,hw,isRockCand,req))return false;
+ }
+ const winIv=[[x-hw,x+hw]],winStatic=[[x-hw,x+hw]];
+ for(const c of cars){
+  if(c===ignoreObj)continue;
+  if(abs(c.s-s)<=c.hl+hl+3.5){
+   const cx=carLateralAt(c,c.s);
+   winIv.push([cx-c.hw,cx+c.hw]);
+   if(c.k==='rock')winStatic.push([c.x-c.hw,c.x+c.hw]);
+  }
+ }
+ for(const h of hazards){
+  if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
+  if(abs(h.s-s)<=h.hl+hl+3.5){
+   winIv.push([h.x-h.hw,h.x+h.hw]);
+   winStatic.push([h.x-h.hw,h.x+h.hw]);
+  }
+ }
+ if(maxClearGap(winIv)<TUNE.minCorridor)return false;
+ if(candV===0&&!staticBusClear(winStatic,s,x,hw,isRockCand,TUNE.minCorridor))return false;
+
+ // 推算未來 28 秒移動車輛的交會位置，避免生成需要急煞的窄口組合
+ if(candV===0){
+  for(let i=0;i<cars.length;i++){
+   const c=cars[i];
+   if(c===ignoreObj||c.v===0)continue;
+   const tHit=(s-c.s)/c.v;
+   if(tHit<0||tHit>28)continue;
+   for(let j=i+1;j<cars.length;j++){
+    const o=cars[j];
+    if(o===ignoreObj||o.v===0||Math.sign(o.v)===Math.sign(c.v))continue;
+    const os=o.s+o.v*tHit;
+    if(abs(os-s)<=o.hl+hl+pad){
+     const cx=c.v>0?carLateralAt(c,s):c.x;
+     const ox=o.v>0?carLateralAt(o,os):o.x;
+     if(maxClearGap([...winStatic,[cx-c.hw,cx+c.hw],[ox-o.hw,ox+o.hw]])<TUNE.staggerGap)return false;
+    }
+   }
+  }
+ }else{
+  for(const o of cars){
+   if(o===ignoreObj||o.v===0||Math.sign(o.v)===Math.sign(candV))continue;
+   const tMeet=(o.s-s)/(candV-o.v);
+   if(tMeet<0||tMeet>28)continue;
+   const sMeet=s+candV*tMeet;
+   const iv=[[x-hw,x+hw],[o.x-o.hw,o.x+o.hw]];
+   let hasBlocker=false;
+   for(const h of hazards){
+    if(h===ignoreObj||!h.blocking||h.state==='flying')continue;
+    if(abs(h.s-sMeet)<=h.hl+hl+pad){iv.push([h.x-h.hw,h.x+h.hw]);hasBlocker=true}
+   }
+   for(const r of cars){
+    if(r===ignoreObj||r.k!=='rock')continue;
+    if(abs(r.s-sMeet)<=r.hl+hl+pad){iv.push([r.x-r.hw,r.x+r.hw]);hasBlocker=true}
+   }
+   if(hasBlocker&&maxClearGap(iv)<req)return false;
+  }
  }
  return true;
 }
@@ -1018,6 +1202,22 @@ function isSharpCurve(s){
  return false;
 }
 
+function simDropRange(s0,x0,y0,vs0,vx0,vy0,hw){
+ let s=s0,x=x0,y=y0,vs=vs0,vx=vx0,vy=vy0,minS=s0,maxS=s0;
+ const dt=.05;
+ for(let i=0;i<140;i++){
+  s+=vs*dt;x=clamp(x+vx*dt,-LIM+hw,LIM-hw);
+  vy-=11*dt;y+=vy*dt;
+  if(y<=0){
+   y=0;
+   if(abs(vy)>1.1){vy=-vy*.42;vs*=.65;vx*=.68}
+   else{vy=0;vs*=exp(-dt*3.5);vx*=exp(-dt*3.5);if(abs(vs)<.3&&abs(vx)<.2)break}
+  }
+  if(s<minS)minS=s;if(s>maxS)maxS=s;
+ }
+ return{minS,maxS,s,x};
+}
+
 function tryTruckDrop(c){
  const poolKinds=['pineapple','pineapple','box','coconut','bottle','tarp','tire','pallet','drum','gas'];
  const kind=poolKinds[floor(Math.random()*poolKinds.length)];
@@ -1025,16 +1225,52 @@ function tryTruckDrop(c){
  const cx=c.cx??c.x;
  const dropS=c.s-c.hl-.4;
  const vx=(Math.random()-.5)*2.2;
- const landX=clamp(cx+vx*.65,-LIM+t.hw+.2,LIM-t.hw-.2);
- const landS=dropS+c.v*.38;
- if(t.blocking&&!hasPassableLane(landS,landX,t.hw,t.hl,c))return;
+ const vy=1.1+Math.random()*.7;
+ const sim=simDropRange(dropS,cx,1.05,c.v*.62,vx,vy,t.hw);
+ if(t.blocking){
+  if(!hasPassableLane(sim.s,sim.x,t.hw,t.hl+1.5,c,0))return;
+  if(!hasPassableLane((sim.minS+sim.maxS)/2,sim.x,t.hw,(sim.maxS-sim.minS)/2+t.hl,c,0))return;
+  // 確保掉落處附近不會讓已進入煞車距離的車輛無法平順錯開
+  const zLo=sim.minS-t.hl-TUNE.staggerPadS,zHi=sim.maxS+t.hl+TUNE.staggerPadS;
+  for(const o of cars){
+   if(o.v>=0)continue;
+   const sp=abs(o.spd??o.v);
+   const stopD=(sp*sp)/(2*TUNE.staggerPlanDecel)+12;
+   if(o.s+o.hl>=zLo&&o.s-o.hl<=zHi+stopD)return;
+  }
+ }
  addHazard(kind,dropS,cx,{
   state:'drop',
   y:1.05,
   vs:c.v*.62,
   vx,
-  vy:1.1+Math.random()*.7
+  vy
  });
+}
+
+function rollHazardOpts(kind){
+ const t=HT[kind];
+ if(kind==='pothole'){
+  const diam=lerp(.6,1.4,Math.random());
+  return{diam,hw:.5*diam,hl:.5*diam*1.15};
+ }
+ if(kind==='bump'){
+  const len=lerp(3,6,Math.random()),sx=lerp(.85,1.4,Math.random());
+  return{len,sx,hw:sx,hl:len/2};
+ }
+ if(kind==='gravel'){
+  const len=lerp(8,20,Math.random()),sx=lerp(.85,1.4,Math.random());
+  return{len,sx,hw:sx,hl:len/2};
+ }
+ if(kind==='puddle'){
+  const sx=lerp(1.0,1.9,Math.random()),sz=lerp(2.0,4.2,Math.random());
+  return{sx,sz,hw:sx*.92,hl:sz*.92};
+ }
+ if(kind==='plate'){
+  const sx=lerp(.95,1.25,Math.random()),sz=lerp(.9,1.25,Math.random());
+  return{sx,sz,hw:t.hw*sx,hl:t.hl*sz};
+ }
+ return{hw:t.hw,hl:t.hl};
 }
 
 function spawnHazards(){
@@ -1054,9 +1290,14 @@ function spawnHazards(){
      const candidates=sharp?['gravel','bump','plate']:ROAD_HAZARD_KINDS;
      const kind=candidates[floor(Math.random()*candidates.length)];
      const t=HT[kind];
-     const hx=clamp((Math.random()*2-1)*(LIM-t.hw-.4),-LIM+t.hw+.2,LIM-t.hw-.2);
-     if(!t.blocking||hasPassableLane(hs,hx,t.hw*1.3,t.hl*1.3)){
-      addHazard(kind,hs,hx);
+     const opts=rollHazardOpts(kind);
+     let ok=false,hx=0;
+     for(let tries=0;tries<(t.blocking?4:1);tries++){
+      hx=clamp((Math.random()*2-1)*(LIM-opts.hw-.4),-LIM+opts.hw+.2,LIM-opts.hw-.2);
+      if(!t.blocking||hasPassableLane(hs,hx,opts.hw,opts.hl,null,0)){ok=true;break}
+     }
+     if(ok){
+      addHazard(kind,hs,hx,opts);
       placed++;
      }
     }
@@ -1069,8 +1310,12 @@ function spawnHazards(){
     // 事先散在路上的掉落物
     const kind=DEBRIS_KINDS[floor(Math.random()*DEBRIS_KINDS.length)];
     const t=HT[kind];
-    const hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw-.2);
-    if(!t.blocking||hasPassableLane(s,hx,t.hw,t.hl))addHazard(kind,s,hx);
+    let ok=false,hx=0;
+    for(let tries=0;tries<(t.blocking?4:1);tries++){
+     hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw-.2);
+     if(!t.blocking||hasPassableLane(s,hx,t.hw,t.hl,null,0)){ok=true;break}
+    }
+    if(ok)addHazard(kind,s,hx);
    }
   }
   const dAfter=clamp((s-TUNE.hazardStartS)/3500,0,1);
