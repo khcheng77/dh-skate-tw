@@ -24,18 +24,19 @@ body:not(.play) .hud{opacity:0}
 #pa{right:64px}#mu{right:12px}.ic svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}#mu.off .w{display:none}#mu:not(.off) .x{display:none}
 #st{position:fixed;width:120px;height:44px;margin:-22px 0 0 -60px;border-radius:22px;border:2px solid #fff8;pointer-events:none;opacity:0;transition:opacity .15s}#st.on{opacity:.85}
 #st i{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px;border-radius:50%;background:#fff}
-.pane{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:9vh 20px 5vh;text-align:center;background:linear-gradient(#10204a99,#10204a00 42%,#0b173000 55%,#0b1730c0);transition:opacity .35s}
+.pane{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:clamp(22px,6vh,64px) 20px clamp(16px,4vh,40px);text-align:center;background:linear-gradient(#10204a99,#10204a00 42%,#0b173000 55%,#0b1730c0);transition:opacity .35s}
 .pane[hidden]{display:none}
-h1{margin:0;font-size:clamp(64px,21vw,118px);line-height:1;letter-spacing:-.02em;text-shadow:0 4px 30px #10204a80}
-.sub{margin:12px 0 0;font-size:18px;font-weight:600;text-shadow:0 1px 8px #0008}
-.sign{width:min(100%,400px);background:var(--sign);border:3px solid #fff;outline:3px solid var(--sign);border-radius:14px;padding:16px 18px 18px;box-shadow:0 14px 40px #0006}
-.sign p{margin:0 0 6px;font-size:16px;display:flex;gap:12px;text-align:left}.sign p b{flex:none;width:5.2em}
-button.go{display:block;width:100%;min-height:56px;margin-top:14px;border:0;border-radius:9px;background:var(--y);color:#1b2430;font-family:inherit;font-size:22px;font-weight:800;line-height:1;cursor:pointer}
+h1{margin:0;font-size:clamp(58px,18vw,114px);line-height:1;letter-spacing:-.02em;text-shadow:0 4px 30px #10204a80}
+.sub{margin:10px 0 0;font-size:clamp(15px,4.2vw,18px);font-weight:600;text-shadow:0 1px 8px #0008}
+.sign{width:min(100%,400px);background:var(--sign);border:3px solid #fff;outline:3px solid var(--sign);border-radius:14px;padding:13px 15px 15px;box-shadow:0 14px 40px #0006}
+.sign p{margin:0 0 5px;font-size:15px;line-height:1.38;display:flex;gap:10px;text-align:left;white-space:nowrap}.sign p b{flex:none;width:4.4em}.sign p span{overflow:hidden;text-overflow:ellipsis}
+button.go{display:block;width:100%;min-height:52px;margin-top:11px;border:0;border-radius:9px;background:var(--y);color:#1b2430;font-family:inherit;font-size:21px;font-weight:800;line-height:1;cursor:pointer}
 button:focus-visible{outline:3px solid #fff;outline-offset:3px}
-#res{font-size:clamp(56px,18vw,92px);line-height:1}#over h2{margin:0 0 4px;font-size:26px}
-dl{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:0;text-align:left}dt{font-size:14px;opacity:.9}dd{margin:0;font-size:22px;font-weight:800;line-height:1.2}
+#res{font-size:clamp(52px,17vw,92px);line-height:1}#over h2{margin:0 0 4px;font-size:24px}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:8px 14px;margin:0;text-align:left}dt{font-size:13px;opacity:.9}dd{margin:0;font-size:20px;font-weight:800;line-height:1.2}
 #err{position:fixed;inset:0;display:grid;place-items:center;padding:30px;text-align:center;background:#24305a}#err[hidden]{display:none}
-@media (max-height:520px){.pane{padding:4vh 20px;flex-direction:row;gap:24px}h1{font-size:72px}#res{font-size:60px}#sl{right:26px}#pop{top:10%}}
+@media (max-height:680px){.pane{padding:clamp(16px,4.5vh,36px) 18px clamp(14px,3.2vh,26px)}h1{font-size:clamp(50px,15.5vw,84px)}.sub{margin-top:6px}.sign{padding:11px 13px 13px}.sign p{font-size:14px;gap:8px;margin-bottom:4px}.sign p b{width:4.2em}button.go{min-height:48px;margin-top:9px;font-size:20px}}
+@media (max-height:520px){.pane{padding:16px 24px;flex-direction:row;justify-content:center;gap:28px}h1{font-size:66px}#res{font-size:58px}.sign{width:min(380px,56vw);padding:11px 14px 12px}.sign p{font-size:14px;margin-bottom:4px}button.go{min-height:46px;margin-top:8px;font-size:20px}#sl{right:26px}#pop{top:10%}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <canvas id="c" aria-label="長板下坡遊戲畫面"></canvas>
@@ -49,7 +50,7 @@ dl{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin:0;text-align:
 <button id="pa" class="ic" type="button" aria-label="暫停"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
 <button id="mu" class="ic" type="button" aria-label="聲音開關"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="w" d="M16.5 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/><path class="x" d="m17 10 4 4m0-4-4 4"/></svg></button>
 <div class="pane" id="home"><div><h1 class="n">濱海<br>下坡</h1><p class="sub">迎著日出，從花蓮一路滑到台東</p></div>
-<div class="sign"><p><b>左右拖曳</b><span>轉向，手指放哪都行</span></p><p><b>按住甩尾</b><span>急彎減速、轉更緊，還能得分</span></p><p><b>貼身超車</b><span>擦過車邊，分數倍率往上疊</span></p><button class="go" id="go" type="button">出發</button></div></div>
+<div class="sign"><p><b>拖曳轉向</b><span>左右滑動，放哪都行</span></p><p><b>按住甩尾</b><span>急彎減速過彎，也能得分</span></p><p><b>穩住方向</b><span>失控抖動時別猛轉</span></p><p><b>車隊讓路</b><span>靠近車隊甩尾可讓車讓開</span></p><button class="go" id="go" type="button">出發</button></div></div>
 <div class="pane" id="over" hidden><div><h2 id="ot"></h2><div class="n" id="res">0</div><p class="sub" id="ob"></p></div>
 <div class="sign"><dl id="od"></dl><button class="go" id="again" type="button">再滑一次</button></div></div>
 <div class="pane" id="hold" hidden><div><h1 class="n" style="font-size:64px">暫停</h1></div><div class="sign" style="padding-top:4px"><button class="go" id="res2" type="button">繼續</button></div></div>

@@ -149,7 +149,41 @@ const TUNE={
   vignetteStrength:0.15,      // 畫面四角輕微暗角強度
   motionBlurStartV:17,        // 邊緣動態模糊開始浮現的速度（m/s）
   motionBlurFullV:32,         // 邊緣動態模糊達滿幅的速度（m/s）
-  motionBlurStrength:0.016    // 畫面外緣動態模糊最大取樣步長
+  motionBlurStrength:0.016,   // 畫面外緣動態模糊最大取樣步長
+  // 階段 4：整體平衡、車隊後喘息、音效限幅與近岸泡沫
+  maxThreatsEarly:2,          // 前 1500m 玩家前方 0~120m 同時存在的威脅類型上限
+  maxThreatsLate:3,           // 1500m 後玩家前方 0~120m 同時存在的威脅類型上限
+  threatLookAhead:120,        // 威脅類型計算的前方範圍（m）
+  threatRotMinS:180,          // 威脅組合輪替最小里程間隔（m）
+  threatRotMaxS:260,          // 威脅組合輪替最大里程間隔（m）
+  introSafeS:500,             // 新手熟悉轉向與甩尾的稀疏里程上限（m）
+  introCarGapMin:148,         // 前 500m 車輛最小生成間隔（m）
+  introCarGapMax:192,         // 前 500m 車輛最大生成間隔（m）
+  introHazardGapMin:144,      // 前 500m 爛路／掉落物最小生成間隔（m）
+  introHazardGapMax:188,      // 前 500m 爛路／掉落物最大生成間隔（m）
+  bikeRestDist:104,           // 穿過重機車隊後保證無新障礙的喘息距離（m，規格 80m + 餘裕）
+  bikeHazardLeadBuf:255,      // 生成車隊時清掉前方固定障礙的緩衝距離（m，涵蓋慢速追平距離）
+  audioMasterGain:0.86,       // 主輸出音量（接在限幅器前）
+  audioLimiterThresh:-3,      // 總輸出限幅門檻（dB，防止破音）
+  audioLimiterRatio:20,       // 總輸出限幅壓縮比
+  audioWindGain:0.16,         // 風聲最大音量（不蓋過提示音）
+  audioRollBaseGain:0.07,     // 滾動胎噪基礎音量
+  audioRollGain:0.15,         // 滾動胎噪隨速額外音量
+  audioSlideGain:0.18,        // 甩尾輪胎聲最大音量
+  audioScrapeGain:0.20,       // 擦撞摩擦聲最大音量
+  audioOceanBaseGain:0.045,   // 海浪環境底噪基礎音量
+  audioOceanAmpGain:0.025,    // 海浪環境底噪起伏幅度
+  audioBellGain:0.38,         // 到站／穿越車隊提示音音量
+  audioWhooshGain:0.56,       // 貼身超車／會車／閃石提示音音量
+  audioScoreGain:0.30,        // 甩尾／穩住了得分提示音音量
+  audioPackCueGain:0.28,      // 重機車隊接近提示音音量
+  audioDuckLevel:0.60,        // 提示音播放時環境背景暫時壓低倍率
+  seaNearFoamAmt:0.16,        // 近岸海面浪紋白沫強度（露出藍綠水面）
+  seaCapFoamAmt:0.24,         // 海面浪尖碎沫強度
+  surfShoreWidth:5.8,         // 岸線動態泡沫帶寬度（m，貼合岸邊）
+  surfRingOuter:1.42,         // 消波塊／礁石周圍泡沫環外徑倍率
+  surfRingAmt:0.62,           // 水平泡沫環最大透明度
+  surfSprayAmt:0.82           // 消波塊／礁石拍打飛沫透明度
 };
 
 // 台 11 線由北往南的地名，距離為遊戲縮短過
@@ -191,17 +225,17 @@ float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i)
 `;
 const fu={uSun:U.sun,uSunC:U.sunC,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uSea:U.sea,uT:U.t};
 const SHORE_GLSL=`float shWave=sin(uT*1.65+ns(vWp.xz*.07)*7.5-vWp.x*.09);
-float shSurge=ns(vWp.xz*.32+vec2(uT*.28,-uT*.16))*2.1+shWave*.85+.45;
+float shSurge=ns(vWp.xz*.32+vec2(uT*.28,-uT*.16))*.95+shWave*.45+.22;
 float shHh=vWp.y-uSea;
-if(shHh<5.2){
- float wet=smoothstep(0.,4.6,shHh);
- outgoingLight*=mix(.48,1.,wet);
- float lace=ns(vWp.xz*1.45+vec2(uT*.42,uT*.25))*.58+ns(vWp.xz*3.8-uT*.55)*.42;
- float foamLine=smoothstep(shSurge+1.15,shSurge-.15,shHh);
- float crest=smoothstep(.42,.74,lace+foamLine*.42)*foamLine;
- float splashBand=smoothstep(2.8,0.,abs(shHh-shSurge))*smoothstep(.55,.88,lace)*max(0.,shWave)*.65;
+if(shHh<3.6){
+ float wet=smoothstep(0.,3.2,shHh);
+ outgoingLight*=mix(.5,1.,wet);
+ float lace=ns(vWp.xz*1.6+vec2(uT*.42,uT*.25))*.58+ns(vWp.xz*4.2-uT*.55)*.42;
+ float foamLine=smoothstep(shSurge+.62,shSurge-.1,shHh)*smoothstep(-.35,.5,shHh);
+ float crest=smoothstep(.56,.86,lace+foamLine*.28)*foamLine;
+ float splashBand=smoothstep(1.3,0.,abs(shHh-shSurge))*smoothstep(.66,.92,lace)*max(0.,shWave)*.55;
  vec3 fCol=mix(vec3(.78,.87,.92),uSunC*.72+vec3(.48),.42);
- outgoingLight=mix(outgoingLight,fCol,clamp((crest*.88+splashBand)*${TUNE.surfFoamAmt.toFixed(2)},0.,.92));
+ outgoingLight=mix(outgoingLight,fCol,clamp((crest*.8+splashBand)*${TUNE.surfFoamAmt.toFixed(2)},0.,.88));
 }`;
 function lit(o,shore){const m=new T.MeshLambertMaterial(o);m.onBeforeCompile=s=>{Object.assign(s.uniforms,fu);
   s.vertexShader='varying vec3 vWp;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;');
@@ -311,15 +345,16 @@ function makeSurfMat(){
     float lace=n1*.58+n2*.42;
     float alpha=0.;
     if(vKind<.5){
-     // 水平破浪泡沫環：隨波浪向外推開消散
-     float edge=sin(clamp(vUv.y,0.,1.)*3.14159);
-     float ring=smoothstep(.15,.72,lace+.28*sin(vUv.y*9.-uT*2.8+vPh));
-     alpha=edge*ring*mix(.48,.92,surge)*uAmt;
+     // 貼近岸線與礁石的蕾絲破浪環：內緣明顯、向外迅速消散露出藍綠水面
+     float u=clamp(vUv.y,0.,1.);
+     float edge=smoothstep(0.,.18,u)*pow(1.-u,1.65);
+     float ring=smoothstep(.46,.84,lace+.24*sin(u*11.-uT*2.6+vPh));
+     alpha=edge*ring*mix(.26,.82,surge)*uAmt*${TUNE.surfRingAmt.toFixed(2)};
     }else{
      // 消波塊與礁石飛濺浪花：浪湧拍上時拉高炸開成白沫霧氣
      float body=(1.-vUv.y)*sin(clamp(vUv.x,0.,1.)*3.14159);
-     float spray=smoothstep(.26,.74,lace+body*.55);
-     alpha=body*spray*pow(surge,1.25)*uAmt*.95;
+     float spray=smoothstep(.34,.78,lace+body*.48);
+     alpha=body*spray*pow(surge,1.3)*uAmt*${TUNE.surfSprayAmt.toFixed(2)};
     }
     if(alpha<.03)discard;
     vec3 c=mix(vec3(.80,.89,.95),uSunC*.55+vec3(.62),.38);
@@ -963,8 +998,10 @@ function buildChunk(ci){
     let k,kd;if(j===0){k=mul(K.conc2,.9);kd=0}else if(j<3){k=mix(K.g1,K.g3,e);kd=4}else if(j<5){if(nn>.48){k=mix(K.rock,K.rock2,e);kd=3}else{k=mix(K.g2,K.g1,e);kd=4}}else{k=mix(K.rock2,K.rock,e*.7);kd=3}
     // 左側地形向外法線：pl[j] → b[j] → b[j+1] → pl[j+1]
     tQuad(pl[j],b[j],b[j+1],pl[j+1],k,mul(k,.9+.16*e),kd,[psPrev,0],[s,0],[s,1],[psPrev,1])}
-   // 沿左岸海線加入動態破浪白沫帶（頂點 Y 由著色器鎖定於 uSea）
-   const qIn=side(pPrev,24,-1),qOut=side(pPrev,37,-1),qIn2=side(p,24,-1),qOut2=side(p,37,-1);
+   // 沿左岸實際水線加入窄版動態破浪白沫帶（頂點 Y 由著色器鎖定於 uSea）
+   const shoreD=(pp,ss)=>{let lo=18,hi=42;for(let k=0;k<6;k++){const mid=(lo+hi)*.5,q=side(pp,mid,-1);if(leftH(pp,ss,mid,q)>-SEA)lo=mid;else hi=mid}return lo};
+   const sd1=shoreD(pPrev,psPrev),sd2=shoreD(p,s);
+   const qIn=side(pPrev,sd1-.8,-1),qOut=side(pPrev,sd1+TUNE.surfShoreWidth-.8,-1),qIn2=side(p,sd2-.8,-1),qOut2=side(p,sd2+TUNE.surfShoreWidth-.8,-1);
    sfQuad([qIn[0]-O.x,0,qIn[1]-O.z],[qIn2[0]-O.x,0,qIn2[1]-O.z],[qOut2[0]-O.x,0,qOut2[1]-O.z],[qOut[0]-O.x,0,qOut[1]-O.z],[0,0],[1,0],[1,1],[0,1],ci*.7+i*.35,0);
   }
   pr=a;pl=b;psPrev=s;pPrev=p}
@@ -1089,7 +1126,7 @@ function buildChunk(ci){
  plantSys.flush();
  // 消波塊與礁石（含周圍破浪白沫環與拍打飛沫扇面）
  const addSurf=(q,rad,hgt,ph)=>{
-  const lx=q[0]-O.x,lz=q[1]-O.z,r0=rad*.55,r1=rad*1.75;
+  const lx=q[0]-O.x,lz=q[1]-O.z,r0=rad*.65,r1=rad*TUNE.surfRingOuter;
   for(let k=0;k<6;k++){
    const a=k/6*PI*2,b=(k+1)/6*PI*2;
    sfQuad([lx+cos(a)*r0,0,lz+sin(a)*r0],[lx+cos(b)*r0,0,lz+sin(b)*r0],[lx+cos(b)*r1,0,lz+sin(b)*r1],[lx+cos(a)*r1,0,lz+sin(a)*r1],[0,0],[1,0],[1,1],[0,1],ph+k*.18,0);
@@ -1763,6 +1800,74 @@ function inAnyPackZone(s,margin=TUNE.bikeZoneMargin){
  }
  return false;
 }
+const THREAT_ALL=['same','opp','road','debris'];
+const ROAD_HAZARD_SET=new Set(['pothole','gravel','bump','puddle','plate']);
+let threatSlots=['same','road'],threatRetire=null,threatEnter=null,nextThreatRotS=460,threatRotCursor=0;
+function maxThreatTypes(s){return s<TUNE.hazardDenseS?TUNE.maxThreatsEarly:TUNE.maxThreatsLate}
+function threatKindOfCar(c){return c.k==='bike'?'pack':c.k==='rock'?'debris':c.v<0?'opp':'same'}
+function threatKindOfHazard(h){return ROAD_HAZARD_SET.has(h.kind)?'road':'debris'}
+function getThreatsAhead(lo=G.s,hi=1e9){
+ const st=new Set();
+ for(const c of cars){
+  if(c.s+c.hl<lo||c.s-c.hl>hi)continue;
+  st.add(threatKindOfCar(c));
+ }
+ for(const h of hazards){
+  if(h.state==='flying')continue;
+  if(h.s+h.hl<lo||h.s-h.hl>hi)continue;
+  st.add(threatKindOfHazard(h));
+ }
+ return st;
+}
+function resetThreatSched(){
+ threatSlots=['same','road'];
+ threatRetire=null;
+ threatEnter=null;
+ nextThreatRotS=460;
+ threatRotCursor=0;
+}
+function updateThreatSched(){
+ if(G.auto||G.dead)return;
+ const cap=maxThreatTypes(G.s);
+ const present=getThreatsAhead(G.s-2);
+ if(threatSlots.length<cap&&!threatEnter){
+  const cand=THREAT_ALL.filter(t=>!threatSlots.includes(t)&&t!==threatRetire);
+  if(cand.length){
+   const pick=cand.includes('opp')?'opp':cand[floor(Math.random()*cand.length)];
+   threatSlots.push(pick);
+  }
+ }
+ if(threatRetire&&!present.has(threatRetire)){
+  const idx=threatSlots.indexOf(threatRetire);
+  if(idx>=0)threatSlots.splice(idx,1);
+  threatRetire=null;
+  if(threatEnter&&threatSlots.length<cap&&!threatSlots.includes(threatEnter)){
+   threatSlots.push(threatEnter);
+  }
+  threatEnter=null;
+ }
+ if(!threatRetire&&!bikePacks.length&&G.s>=nextThreatRotS){
+  const rotCand=threatSlots.filter(t=>t!=='pack');
+  const unused=THREAT_ALL.filter(t=>!threatSlots.includes(t));
+  if(rotCand.length&&unused.length){
+   // 輪流退場最久的一項，避免特定類型（如對向車）永遠被餓死
+   threatRetire=rotCand[0];
+   if(G.s<1000&&unused.includes('opp'))threatEnter='opp';
+   else threatEnter=unused[threatRotCursor++%unused.length];
+  }
+  nextThreatRotS=G.s+lerp(TUNE.threatRotMinS,TUNE.threatRotMaxS,Math.random());
+ }
+}
+function canSpawnThreat(type){
+ if(G.auto||G.dead)return false;
+ if(type===threatRetire)return false;
+ const cap=maxThreatTypes(G.s);
+ const present=getThreatsAhead(G.s-2);
+ if(present.has(type))return true;
+ if(!threatSlots.includes(type))return false;
+ if(present.size>=cap)return false;
+ return true;
+}
 function willOncomingHitPack(s,v){
  for(const pk of bikePacks){
   const relV=pk.v-v;
@@ -1770,10 +1875,20 @@ function willOncomingHitPack(s,v){
   const tEnter=(s-TUNE.bikeZoneMargin-pk.sHead)/relV;
   const tExit=(s+TUNE.bikeZoneMargin-pk.sTail)/relV;
   const tHi=max(tEnter,tExit);
-  if(tHi<0)continue;
-  const tailAtMeet=pk.sTail+pk.v*max(0,min(tEnter,tExit));
-  if(tailAtMeet>G.s-25&&s>pk.sTail-TUNE.bikeZoneMargin)return true;
+  if(tHi>=0){
+   const tailAtMeet=pk.sTail+pk.v*max(0,min(tEnter,tExit));
+   if(tailAtMeet>G.s-25&&s>pk.sTail-TUNE.bikeZoneMargin)return true;
+  }
+  // 確保對向車不會在玩家剛穿過車隊時位於 80m 喘息段內
+  if(pk.sHead>G.s){
+   const pRel=max(4,G.v-pk.v);
+   const tPass=(pk.sHead-G.s)/pRel;
+   const headPass=pk.sHead+pk.v*tPass;
+   const oppPass=s+v*tPass;
+   if(oppPass>=headPass-20&&oppPass<=headPass+TUNE.bikeRestDist+18)return true;
+  }
  }
+ if((G.restUntilS||0)>G.s&&s>=G.s&&s<=G.restUntilS+90)return true;
  return false;
 }
 function canSeePack(sTail,sHead){
@@ -1810,12 +1925,14 @@ function canSeePack(sTail,sHead){
 }
 function hasConflictForPack(sTail,sHead){
  const m=TUNE.bikeZoneMargin+6;
+ const other=getThreatsAhead(G.s-2,G.s+144);other.delete('pack');
+ if(other.size>=maxThreatTypes(G.s))return true;
  for(const c of cars){
   if(c.v<0){
    if(c.s>=sTail-m&&c.s<=sHead+TUNE.bikeOncomingAhead)return true;
   }else if(c.k==='rock'){
-   if(c.s>=sTail-m&&c.s<=min(sHead+m,G.s+150))return true;
-  }else if(c.s>=sTail-m&&c.s<=sHead+m){
+   if(c.s>=sTail-m&&c.s<=min(sHead+TUNE.bikeHazardLeadBuf,G.s+150))return true;
+  }else if(c.s>=sTail-m&&c.s<=sHead+135){
    return true;
   }
  }
@@ -1833,18 +1950,18 @@ function spawnBikePack(sTail,opts={}){
  const n=clamp(Math.round(opts.n??nDefault),TUNE.bikePackMinN,TUNE.bikePackMaxN);
  const v=clamp(opts.v??lerp(TUNE.bikeSpeedMin,TUNE.bikeSpeedMax,r()),TUNE.bikeSpeedMin,TUNE.bikeSpeedMax);
  const lay=buildFormationLayout(formation,n,r);
- // 若遠端視線外有阻擋型障礙或落石，先清掉，保證車隊前後 80m 乾淨
+ // 若遠端視線外有任何障礙或落石，先清掉，保證車隊前後 80m 與喘息段乾淨
  if(!opts.keepHazards){
   const m=TUNE.bikeZoneMargin+6;
   for(let i=hazards.length-1;i>=0;i--){
    const h=hazards[i];
-   if(h.blocking&&h.state!=='flying'&&h.s>=sTail-m&&h.s<=sTail+lay.len+220&&(opts.force||h.s-G.s>=150)){
+   if(h.state!=='flying'&&h.s>=sTail-m&&h.s<=sTail+lay.len+TUNE.bikeHazardLeadBuf&&(opts.force||h.s-G.s>=145)){
     rmHazard(i);
    }
   }
   for(let i=cars.length-1;i>=0;i--){
    const c=cars[i];
-   if(c.k==='rock'&&c.s>=sTail-m&&c.s<=sTail+lay.len+220&&(opts.force||c.s-G.s>=150)){
+   if(c.k==='rock'&&c.s>=sTail-m&&c.s<=sTail+lay.len+TUNE.bikeHazardLeadBuf&&(opts.force||c.s-G.s>=145)){
     rmCar(i);
    }
   }
@@ -2113,6 +2230,7 @@ function updateBikePacks(dt){
   pk.sTail=minS;pk.sHead=maxS;
   if(!pk.cleared&&!G.dead&&!G.auto&&G.s>pk.sHead+1.2){
    pk.cleared=true;
+   G.restUntilS=max(G.restUntilS||0,pk.sHead+TUNE.bikeRestDist);
    if(!pk.hit){gain(TUNE.bikeClearScore,'穿越車隊');sfx.bell()}
   }
  }
@@ -2154,21 +2272,31 @@ function applyBikeVisual(c,dt){
 }
 
 function traffic(dt){
+ updateThreatSched();
  updateBikePacksSpawn();
  const packPending=wantBikePackSoon();
  if(packPending)nextCar=max(nextCar,G.s+330);
  if(!packPending&&G.s+330>nextCar){const s=nextCar,d=min(s/5500,1),r=Math.random();
-  if(s>150&&!inAnyPackZone(s,TUNE.bikeZoneMargin)){
-   const rockProb=(.13+.05*d)*TUNE.rockFreqMult;
+  const isIntro=s<TUNE.introSafeS;
+  const inRest=s<=(G.restUntilS||0)+12;
+  if(s>150&&!inRest&&!inAnyPackZone(s,TUNE.bikeZoneMargin)){
+   const rockProb=(.13+.05*d)*TUNE.rockFreqMult*(isIntro?0:1);
+   let tType=r<rockProb?'debris':(r<.6?'same':'opp');
+   if(!canSpawnThreat(tType)){
+    const fallback=['same','opp','debris'].filter(t=>(!isIntro||t!=='debris')&&canSpawnThreat(t));
+    tType=fallback.length?fallback[floor(Math.random()*fallback.length)]:null;
+   }
    let kind=null,x=0,v=0;
-   if(r<rockProb){kind='rock';x=2.1+Math.random()*1.7;v=0}
-   else if(r<.6){const t=Math.random();if(t<.36){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<.7){kind='truck';x=2.15;v=11}else if(t<.85){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
-   else{const t=Math.random();kind=t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':'bus';x=-2.2;v=-11-3*d}
+   if(tType==='debris'){kind='rock';x=2.1+Math.random()*1.7;v=0}
+   else if(tType==='same'){const t=Math.random();if(t<(isIntro?.48:.36)){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<(isIntro?.78:.7)){kind='truck';x=2.15;v=11}else if(t<(isIntro?1:.85)){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
+   else if(tType==='opp'){const t=Math.random();kind=t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':(isIntro?'car':'bus');x=-2.2;v=-11-3*d}
+   const samePackBlocked=kind&&v>0&&bikePacks.some(pk=>s>=pk.sTail-TUNE.bikeZoneMargin&&s<=pk.sHead+(v<pk.v?215:TUNE.bikeRestDist+35));
    const rockBlocked=kind==='rock'&&(hazardBlockedByPack(s)||reservedForUpcomingPack(s,false));
-   const carBlocked=kind&&kind!=='rock'&&reservedForUpcomingPack(s,v<0);
+   const carBlocked=kind&&kind!=='rock'&&(samePackBlocked||reservedForUpcomingPack(s,v<0));
    if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v);
   }
-  nextCar+=lerp(115,62,d)*(.65+Math.random()*.7)}
+  const gap=isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(s<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,s)):lerp(60,42,clamp((s-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
+  nextCar+=gap}
 
  // 更新車隊（整隊共用速度、隊形鎖定、讓路與急彎縮排）
  updateBikePacks(dt);
@@ -3088,7 +3216,9 @@ function simDropRange(s0,x0,y0,vs0,vx0,vy0,hw){
 }
 
 function tryTruckDrop(c){
- if(inAnyPackZone(c.s,TUNE.bikeZoneMargin))return;
+ if(!canSpawnThreat('debris'))return;
+ if(c.s<=(G.restUntilS||0)+12||inAnyPackZone(c.s,TUNE.bikeZoneMargin))return;
+ if(bikePacks.some(pk=>c.s>=pk.sTail-TUNE.bikeZoneMargin-6&&c.s<=pk.sHead+TUNE.bikeRestDist+18))return;
  const poolKinds=['pineapple','pineapple','box','coconut','bottle','tarp','tire','pallet','drum','gas'];
  const kind=poolKinds[floor(Math.random()*poolKinds.length)];
  const t=HT[kind];
@@ -3097,7 +3227,8 @@ function tryTruckDrop(c){
  const vx=(Math.random()-.5)*2.2;
  const vy=1.1+Math.random()*.7;
  const sim=simDropRange(dropS,cx,1.05,c.v*.62,vx,vy,t.hw);
- if(inAnyPackZone(sim.s,TUNE.bikeZoneMargin)||inAnyPackZone(sim.minS,TUNE.bikeZoneMargin)||inAnyPackZone(sim.maxS,TUNE.bikeZoneMargin))return;
+ if(sim.minS<=(G.restUntilS||0)+10||inAnyPackZone(sim.s,TUNE.bikeZoneMargin)||inAnyPackZone(sim.minS,TUNE.bikeZoneMargin)||inAnyPackZone(sim.maxS,TUNE.bikeZoneMargin))return;
+ if(bikePacks.some(pk=>sim.maxS>=pk.sTail-TUNE.bikeZoneMargin-6&&sim.minS<=pk.sHead+TUNE.bikeRestDist+18))return;
  if(t.blocking){
   if(!hasPassableLane(sim.s,sim.x,t.hw,t.hl+1.5,c,0))return;
   if(!hasPassableLane((sim.minS+sim.maxS)/2,sim.x,t.hw,(sim.maxS-sim.minS)/2+t.hl,c,0))return;
@@ -3144,11 +3275,18 @@ function rollHazardOpts(kind){
  return{hw:t.hw,hl:t.hl};
 }
 
+function projectedRestEnd(pk){
+ if(pk.sHead<=G.s)return pk.sHead+TUNE.bikeRestDist;
+ const pv=max(18,(G.v||24)-2.5);
+ const tPass=(pk.sHead-G.s)/max(5,pv-pk.spd);
+ return pk.sHead+pk.spd*tPass+TUNE.bikeRestDist+18;
+}
 function hazardBlockedByPack(s){
+ if(s<=(G.restUntilS||0)+4)return true;
  if(wantBikePackSoon()&&s>=G.s+90)return true;
  for(const pk of bikePacks){
-  // 涵蓋車隊前後 80m 以及車隊前進途中可能經過的前方路段
-  if(s>=pk.sTail-TUNE.bikeZoneMargin&&s<=pk.sHead+240)return true;
+  // 涵蓋車隊後方 80m 至玩家預計穿過車隊後再 +96m 的喘息段
+  if(s>=pk.sTail-TUNE.bikeZoneMargin-6&&s<=projectedRestEnd(pk))return true;
  }
  return false;
 }
@@ -3157,19 +3295,31 @@ function spawnHazards(){
  if(G.auto)return;
  while(G.s+280>nextHazardS){
   const s=nextHazardS;
-  if(s>=TUNE.hazardStartS){
+  const isIntro=s<TUNE.introSafeS;
+  // 等待車隊視線／對向車淨空時，仍允許非阻擋型爛路或小型掉落物維持節奏（避免 200m 空窗）
+  const pkWaitNonBlock=wantBikePackSoon()&&s>=G.s+90&&!bikePacks.some(pk=>s>=pk.sTail-TUNE.bikeZoneMargin-6&&s<=projectedRestEnd(pk))&&s>(G.restUntilS||0)+4;
+  if(s>=TUNE.hazardStartS&&(!hazardBlockedByPack(s)||pkWaitNonBlock)){
    const d=clamp((s-TUNE.hazardStartS)/(TUNE.hazardDenseS-TUNE.hazardStartS),0,1);
    const r=Math.random();
-   if(r<.6){
-    // 爛路（單一或連續爛路群組）
-    const cluster=r<.22+d*.14?2+(Math.random()<.4?1:0):1;
+   let wantRoad=r<.6,isFallback=false;
+   if(wantRoad&&!canSpawnThreat('road')){
+    if(canSpawnThreat('debris')){wantRoad=false;isFallback=true}
+    else wantRoad=null;
+   }else if(!wantRoad&&!canSpawnThreat('debris')){
+    if(canSpawnThreat('road')){wantRoad=true;isFallback=true}
+    else wantRoad=null;
+   }
+   if(wantRoad===true){
+    // 爛路（前 1000m 單一、1000~1500m 最多 2 連，1500m 後逐漸出現連續爛路群組）
+    const maxCl=s<1000?1:(s<TUNE.hazardDenseS?2:3);
+    const cluster=(!isIntro&&!isFallback&&!pkWaitNonBlock&&maxCl>1&&r<.22+d*.14)?min(maxCl,2+(Math.random()<.4?1:0)):1;
     let placed=0;
     for(let ci=0;ci<cluster;ci++){
      const hs=s+ci*lerp(11,18,Math.random());
+     if(hazardBlockedByPack(hs)&&!pkWaitNonBlock)continue;
      const sharp=isSharpCurve(hs);
-     const noBlock=hazardBlockedByPack(hs);
      let candidates=sharp?['gravel','bump','plate']:ROAD_HAZARD_KINDS;
-     if(noBlock)candidates=candidates.filter(k=>!HT[k].blocking);
+     if(pkWaitNonBlock)candidates=candidates.filter(k=>!HT[k].blocking);
      if(!candidates.length)continue;
      const kind=candidates[floor(Math.random()*candidates.length)];
      const t=HT[kind];
@@ -3189,24 +3339,23 @@ function spawnHazards(){
      const ws=s-lerp(TUNE.warnLeadMin,TUNE.warnLeadMax,Math.random());
      if(ws>TUNE.hazardStartS*.5&&!shed(ws))addWarnProp(Math.random()<.55?'warnSign':'warnCone',ws);
     }
-   }else{
-    // 事先散在路上的掉落物（車隊範圍內不放大型阻擋掉落物）
-    const noBlock=hazardBlockedByPack(s);
-    const poolK=noBlock?DEBRIS_KINDS.filter(k=>!HT[k].blocking):DEBRIS_KINDS;
+   }else if(wantRoad===false){
+    // 事先散在路上的掉落物（已於外側避開車隊與喘息段）
+    const poolK=(isIntro||pkWaitNonBlock)?DEBRIS_KINDS.filter(k=>!HT[k].blocking):DEBRIS_KINDS;
     if(poolK.length){
      const kind=poolK[floor(Math.random()*poolK.length)];
      const t=HT[kind];
      let ok=false,hx=0;
      for(let tries=0;tries<(t.blocking?4:1);tries++){
-      hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw-.2);
+      hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw+.2);
       if(!t.blocking||hasPassableLane(s,hx,t.hw,t.hl,null,0)){ok=true;break}
      }
      if(ok)addHazard(kind,s,hx);
     }
    }
   }
-  const dAfter=clamp((s-TUNE.hazardStartS)/3500,0,1);
-  nextHazardS+=lerp(88,36,dAfter)*(.65+Math.random()*.7);
+  const gap=isIntro?lerp(TUNE.introHazardGapMin,TUNE.introHazardGapMax,Math.random()):(s<TUNE.hazardDenseS?lerp(134,94,sm(TUNE.introSafeS,TUNE.hazardDenseS,s)):lerp(42,29,clamp((s-TUNE.hazardDenseS)/3500,0,1)))*(.68+Math.random()*.64);
+  nextHazardS+=gap;
  }
 }
 
@@ -4116,13 +4265,13 @@ function world(){
   void main(){vec3 d=w-cameraPosition;float l=length(d);d/=l;vec2 p=w.xz;float e=.35+l*.006;float h=hgt(p);float a=1./(1.+l*.0045);vec3 n=normalize(vec3((h-hgt(p+vec2(e,0.)))/e*a,1.6,(h-hgt(p+vec2(0.,e)))/e*a));
   float f=.03+.97*pow(1.-max(dot(-d,n),0.),5.);f=min(f,.72);vec3 r=reflect(d,n);r.y=abs(r.y);vec3 b=mix(uTurq,uDeep,smoothstep(30.,330.,l+ns(p*.02)*120.-40.));b*=.75+.25*h/3.;vec3 c=mix(b,sky(r)*.95,f);
   float s=max(dot(r,uSun),0.);c+=uSunC*(pow(s,260.)*7.+pow(s,30.)*.38);
-  // 浪湧泡沫與近岸捲浪白紋
+  // 稀疏海面浪紋與浪尖碎沫（泡沫集中在岸線、礁石與消波塊，讓近岸藍綠水面清楚可見）
   float swell=sin(dot(p,vec2(.16,-.06))-uT*1.65+ns(p*.06)*5.5)*.5+.5;
-  float lacy=ns(p*.42+vec2(uT*.32,-uT*.18))*.6+ns(p*1.25-uT*.42)*.4;
-  float nearS=exp(-l*.007)*smoothstep(.62,.92,swell*.65+lacy*.55);
-  float cap=smoothstep(2.25,2.7,h+ns(p*.7)*.42)*exp(-l*.004);
-  vec3 foamC=mix(vec3(.82,.90,.94),uSunC*.65+vec3(.55),.42);
-  c=mix(c,foamC,clamp(cap*.62+nearS*.48,0.,.82));
+  float lacy=ns(p*.48+vec2(uT*.30,-uT*.18))*.6+ns(p*1.35-uT*.40)*.4;
+  float nearS=exp(-l*.009)*smoothstep(.82,.98,swell*.62+lacy*.45);
+  float cap=smoothstep(2.6,3.05,h+ns(p*.72)*.34)*exp(-l*.005);
+  vec3 foamC=mix(vec3(.82,.90,.94),uSunC*.62+vec3(.55),.38);
+  c=mix(c,foamC,clamp(cap*${TUNE.seaCapFoamAmt.toFixed(2)}+nearS*${TUNE.seaNearFoamAmt.toFixed(2)},0.,.52));
   float g=1.-exp(-pow(l*uDen*.22,1.6));vec3 hz=normalize(vec3(d.x,.012,d.z));c=mix(c,mix(sky(hz),uFogB,pow(max(dot(hz,uSun),0.),6.)*.3),g*.8);gl_FragColor=vec4(c,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -4145,11 +4294,11 @@ function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor
 let G,mode='home',best=0;try{best=+localStorage.getItem('binhai.best')||0}catch(e){}
 const inp={t:0,key:0,slide:0},cp=new V3(),cl=new V3();
 function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
- bikePacks.length=0;nextGroupId=1;
+ bikePacks.length=0;nextGroupId=1;resetThreatSched();
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
- G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0};
+ G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0};
  nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;nextBikeS=auto?1e9:TUNE.bikeStartS+Math.random()*200;
  sfx.setBike?.(0,200,0,0);
  mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
@@ -4168,7 +4317,7 @@ function step(dt){
   const tg=clamp(inp.key||inp.t,-1,1);G.st+=(tg-G.st)*min(1,dt*10);
   const want=inp.slide&&G.v>6;
   if(want&&!G.on){G.on=true;G.dir=abs(tg)>.12?Math.sign(tg):Math.sign(at(G.s+8,P1).k)||1;G.slT=G.slP=0}
-  if(!want&&G.on){G.on=false;if(G.slT>.45){G.long=max(G.long,G.slT);if(!G.auto)gain(G.slP,G.slT>1.6?'超長甩尾':'甩尾');G.boost=.7}}
+  if(!want&&G.on){G.on=false;if(G.slT>.45){G.long=max(G.long,G.slT);if(!G.auto){gain(G.slP,G.slT>1.6?'超長甩尾':'甩尾');sfx.score()}G.boost=.7}}
   if(G.on&&abs(tg)>.35)G.dir=Math.sign(tg);
   const sg=G.on?G.dir:0;G.sl+=(sg-G.sl)*min(1,dt*(G.on?7:6));const a=abs(G.sl),v=G.v;
   // 1B 失控值回復與加劇
@@ -4190,7 +4339,7 @@ function step(dt){
    }
    if(G.wobHigh&&G.wob<=TUNE.wobSaveLow&&!G.dead&&!G.auto){
     G.wobHigh=false;
-    gain(TUNE.wobSaveScore,'穩住了');
+    gain(TUNE.wobSaveScore,'穩住了');sfx.score();
    }
   }
   const wobVis=G.wob>TUNE.wobVisualThresh?(G.wob-TUNE.wobVisualThresh)/(1-TUNE.wobVisualThresh):0;
@@ -4256,35 +4405,56 @@ function hud(){if(mode!=='play')return;$('scn').textContent=Math.round(G.score).
  const n=G.stop+1;$('nxd').textContent=n<STOPS.length?`${max(0,Math.round((n*GAP+60-G.s)/10)*10)} 公尺`:'東海岸';$('nxn').textContent=STOPS[n]||'一路向南';
  let w=0;for(let d=22;d<max(45,G.v*2.3);d+=6){const k=at(G.s+d,P1).k;if(abs(k)>1/52){w=Math.sign(k);break}}if(abs(at(G.s,P1).k)>1/60||G.v<13)w=0;const c='hud'+(w?' on':'')+(w<0?' l':'');if(c!==hs)$('warn').className=hs=c;$('sl').classList.toggle('on',!!inp.slide)}
 
-/* ---------- 聲音：全部即時合成 ---------- */
-const sfx={on:true,init(){if(this.c){this.c.resume();return}const A=window.AudioContext||window.webkitAudioContext;if(!A)return;try{const c=this.c=new A(),b=c.createBuffer(1,c.sampleRate*3,c.sampleRate),d=b.getChannelData(0);let l=0;for(let i=0;i<d.length;i++){l=l*.6+(Math.random()*2-1)*.4;d[i]=l*1.4}this.b=b;this.m=c.createGain();this.m.gain.value=this.on?.8:0;this.m.connect(c.destination);
-  const ch=(ty,f,q)=>{const s=c.createBufferSource(),fl=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;fl.type=ty;fl.frequency.value=f;fl.Q.value=q;g.gain.value=0;s.connect(fl).connect(g).connect(this.m);s.start(0,Math.random()*2);return{s,f:fl.frequency,g:g.gain}};
-  this.w=ch('bandpass',500,.5);this.r=ch('lowpass',170,1);this.q=ch('bandpass',1500,5);this.o=ch('lowpass',420,.4);this.o.g.value=.12;
-  // 階段 2：重機車隊低沉雙缸引擎聲＋左右聲道定位＋超過降音調
+/* ---------- 聲音：全部即時合成（三匯流排＋限幅器＋提示音壓低背景） ---------- */
+const sfx={on:true,duckUntil:0,init(){if(this.c){this.c.resume();return}const A=window.AudioContext||window.webkitAudioContext;if(!A)return;try{const c=this.c=new A(),b=c.createBuffer(1,c.sampleRate*3,c.sampleRate),d=b.getChannelData(0);let l=0;for(let i=0;i<d.length;i++){l=l*.6+(Math.random()*2-1)*.4;d[i]=l*1.4}this.b=b;
+  this.m=c.createGain();this.m.gain.value=this.on?TUNE.audioMasterGain:0;
+  // 總輸出限幅器：防止引擎、風聲、輪胎聲與碰撞／提示音同時疊加破音
+  if(c.createDynamicsCompressor){
+   const lim=this.lim=c.createDynamicsCompressor();
+   lim.threshold.value=TUNE.audioLimiterThresh;lim.knee.value=2;lim.ratio.value=TUNE.audioLimiterRatio;
+   lim.attack.value=.003;lim.release.value=.12;
+   this.m.connect(lim);lim.connect(c.destination);
+  }else{this.lim=null;this.m.connect(c.destination)}
+  this.amb=c.createGain();this.amb.gain.value=1;this.amb.connect(this.m);
+  this.cue=c.createGain();this.cue.gain.value=1;this.cue.connect(this.m);
+  const ch=(ty,f,q)=>{const s=c.createBufferSource(),fl=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;fl.type=ty;fl.frequency.value=f;fl.Q.value=q;g.gain.value=0;s.connect(fl).connect(g).connect(this.amb);s.start(0,Math.random()*2);return{s,f:fl.frequency,g:g.gain}};
+  this.w=ch('bandpass',500,.5);this.r=ch('lowpass',170,1);this.q=ch('bandpass',1500,5);this.o=ch('lowpass',420,.4);this.o.g.value=TUNE.audioOceanBaseGain;
+  // 階段 2：重機車隊低沉雙缸引擎聲＋左右聲道定位＋超過降音調（微抬諧波使手機喇叭清楚可辨）
   const bo1=c.createOscillator(),bo2=c.createOscillator(),lfo=c.createOscillator(),lg=c.createGain(),bf=c.createBiquadFilter(),bg=c.createGain();
-  bo1.type='sawtooth';bo1.frequency.value=58;bo2.type='triangle';bo2.frequency.value=116;
+  bo1.type='sawtooth';bo1.frequency.value=68;bo2.type='triangle';bo2.frequency.value=136;
   lfo.type='sine';lfo.frequency.value=12.5;lg.gain.value=9;lfo.connect(lg);lg.connect(bo1.frequency);
-  bf.type='lowpass';bf.frequency.value=240;bf.Q.value=1.4;bg.gain.value=0;
+  bf.type='lowpass';bf.frequency.value=260;bf.Q.value=1.4;bg.gain.value=0;
   const bp=c.createStereoPanner?c.createStereoPanner():null;
   bo1.connect(bf);bo2.connect(bf);bf.connect(bg);
   if(bp){bg.connect(bp);bp.connect(this.m)}else bg.connect(this.m);
   bo1.start();bo2.start();lfo.start();
   this.bk={o1:bo1,o2:bo2,lfo,f:bf.frequency,g:bg.gain,p:bp};}catch(e){this.c=null}},
- set(v,sl,scr){if(!this.c)return;const t=this.c.currentTime,k=v/30;this.w.g.setTargetAtTime(k*k*.5,t,.1);this.w.f.setTargetAtTime(300+k*900,t,.1);this.r.g.setTargetAtTime(v>1?.25+k*.5:0,t,.08);this.r.s.playbackRate.setTargetAtTime(.5+k,t,.1);this.q.g.setTargetAtTime(sl*.5+scr*.5,t,.04);this.q.f.setTargetAtTime(scr?2600:850+k*700,t,.05);this.o.g.setTargetAtTime(.1+.06*sin(t*.7),t,.3)},
+ duck(dur=.5,lvl=TUNE.audioDuckLevel){if(!this.c||!this.amb)return;const t=this.c.currentTime;this.duckUntil=max(this.duckUntil,t+dur);this.amb.gain.cancelScheduledValues(t);this.amb.gain.setTargetAtTime(lvl,t,.025);this.amb.gain.setTargetAtTime(1,this.duckUntil,.18)},
+ set(v,sl,scr){if(!this.c)return;const t=this.c.currentTime,k=clamp(v/30,0,1.25);
+  this.w.g.setTargetAtTime(min(TUNE.audioWindGain,k*k*TUNE.audioWindGain),t,.1);
+  this.w.f.setTargetAtTime(300+k*900,t,.1);
+  this.r.g.setTargetAtTime(v>1?TUNE.audioRollBaseGain+min(1,k)*TUNE.audioRollGain:0,t,.08);
+  this.r.s.playbackRate.setTargetAtTime(.5+k,t,.1);
+  this.q.g.setTargetAtTime(min(.26,sl*TUNE.audioSlideGain+scr*TUNE.audioScrapeGain),t,.04);
+  this.q.f.setTargetAtTime(scr?2600:850+k*700,t,.05);
+  this.o.g.setTargetAtTime(TUNE.audioOceanBaseGain+TUNE.audioOceanAmpGain*sin(t*.7),t,.3)},
  setBike(active,dist,lat,ds){if(!this.c||!this.bk)return;const t=this.c.currentTime;if(!active||dist>TUNE.bikeAudioMaxDist){this.bk.g.setTargetAtTime(0,t,.18);return}
   const prox=Math.pow(clamp(1-dist/TUNE.bikeAudioMaxDist,0,1),1.45);
   const behindFade=ds<0?clamp(1+ds/35,0,1):1;
   const gainV=prox*behindFade*TUNE.bikeAudioPeakGain;
   const doppler=lerp(1.07,.86,sm(7,-7,ds));
   this.bk.g.setTargetAtTime(gainV,t,.08);
-  this.bk.o1.frequency.setTargetAtTime(58*doppler,t,.08);
-  this.bk.o2.frequency.setTargetAtTime(116*doppler,t,.08);
-  this.bk.f.setTargetAtTime(190+prox*190,t,.08);
+  this.bk.o1.frequency.setTargetAtTime(68*doppler,t,.08);
+  this.bk.o2.frequency.setTargetAtTime(136*doppler,t,.08);
+  this.bk.f.setTargetAtTime(220+prox*280,t,.08);
   if(this.bk.p)this.bk.p.pan.setTargetAtTime(clamp(lat/4.2,-1,1),t,.06)},
- hit(f0,f1,l,g,ty='lowpass'){if(!this.c)return;const c=this.c,t=c.currentTime,s=c.createBufferSource(),fl=c.createBiquadFilter(),v=c.createGain();s.buffer=this.b;fl.type=ty;fl.frequency.setValueAtTime(f0,t);fl.frequency.exponentialRampToValueAtTime(f1,t+l);v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.001,t+l);s.connect(fl).connect(v).connect(this.m);s.start(t,Math.random());s.stop(t+l)},
- thud(g){this.hit(900,70,.35,min(1.5,g*1.4))},whoosh(){this.hit(500,2400,.4,.8,'bandpass')},
- clang(){if(!this.c)return;const c=this.c,t=c.currentTime;[310,470,740].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type=i===0?'triangle':'square';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*.86,t+.24);g.gain.setValueAtTime(.11/(i+1),t);g.gain.exponentialRampToValueAtTime(.001,t+.25);o.connect(g).connect(this.m);o.start(t);o.stop(t+.26)});this.hit(1800,500,.14,.55,'bandpass')},
- bell(){if(!this.c)return;const c=this.c,t=c.currentTime;[784,1175].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0,t+i*.12);g.gain.linearRampToValueAtTime(.16,t+i*.12+.01);g.gain.exponentialRampToValueAtTime(.001,t+i*.12+.7);o.connect(g).connect(this.m);o.start(t+i*.12);o.stop(t+i*.12+.8)})}};
+ hit(f0,f1,l,g,ty='lowpass'){if(!this.c)return;const c=this.c,t=c.currentTime,s=c.createBufferSource(),fl=c.createBiquadFilter(),v=c.createGain();s.buffer=this.b;fl.type=ty;fl.frequency.setValueAtTime(f0,t);fl.frequency.exponentialRampToValueAtTime(f1,t+l);v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.001,t+l);s.connect(fl).connect(v).connect(this.cue||this.m);s.start(t,Math.random());s.stop(t+l)},
+ thud(g){this.hit(900,70,.35,min(.62,g*.48))},
+ whoosh(){this.duck(.32,.68);this.hit(600,2600,.38,TUNE.audioWhooshGain,'bandpass')},
+ score(){if(!this.c)return;const c=this.c,t=c.currentTime;this.duck(.26,.72);[659,988].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0,t+i*.06);g.gain.linearRampToValueAtTime(TUNE.audioScoreGain*(i?.82:1),t+i*.06+.01);g.gain.exponentialRampToValueAtTime(.001,t+i*.06+.32);o.connect(g).connect(this.cue||this.m);o.start(t+i*.06);o.stop(t+i*.06+.36)})},
+ packCue(lat=0){if(!this.c)return;const c=this.c,t=c.currentTime;this.duck(.45,.66);const dest=this.cue||this.m;const p=c.createStereoPanner?c.createStereoPanner():null;if(p){p.pan.value=clamp(lat/4.2,-1,1);p.connect(dest)}[294,294].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.setValueAtTime(f*(i?1.12:1),t+i*.16);g.gain.setValueAtTime(0,t+i*.16);g.gain.linearRampToValueAtTime(TUNE.audioPackCueGain,t+i*.16+.015);g.gain.exponentialRampToValueAtTime(.001,t+i*.16+.14);o.connect(g).connect(p||dest);o.start(t+i*.16);o.stop(t+i*.16+.17)})},
+ clang(){if(!this.c)return;const c=this.c,t=c.currentTime;[310,470,740].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type=i===0?'triangle':'square';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*.86,t+.24);g.gain.setValueAtTime(.11/(i+1),t);g.gain.exponentialRampToValueAtTime(.001,t+.25);o.connect(g).connect(this.cue||this.m);o.start(t);o.stop(t+.26)});this.hit(1800,500,.14,.32,'bandpass')},
+ bell(){if(!this.c)return;const c=this.c,t=c.currentTime;this.duck(.68,TUNE.audioDuckLevel);[784,1175].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0,t+i*.12);g.gain.linearRampToValueAtTime(TUNE.audioBellGain,t+i*.12+.01);g.gain.exponentialRampToValueAtTime(.001,t+i*.12+.7);o.connect(g).connect(this.cue||this.m);o.start(t+i*.12);o.stop(t+i*.12+.8)})}};
 
 /* ---------- 操作 ---------- */
 let sp=null,ox=0;const hold=new Set(),keys={};
@@ -4303,7 +4473,7 @@ function start(){sfx.init();clearInp();reset(false);mode='play';$('home').hidden
 function pause(){if(mode!=='play'||G.dead)return;mode='pause';clearInp();sfx.set(0,0,0);sfx.setBike(0,200,0,0);$('hold').hidden=false}
 function resume(){mode='play';$('hold').hidden=true;document.activeElement?.blur()}
 $('go').onclick=$('again').onclick=start;$('res2').onclick=resume;$('pa').onclick=pause;
-$('mu').onclick=()=>{sfx.on=!sfx.on;$('mu').classList.toggle('off',!sfx.on);if(sfx.c)sfx.m.gain.value=sfx.on?.8:0};
+$('mu').onclick=()=>{sfx.on=!sfx.on;$('mu').classList.toggle('off',!sfx.on);if(sfx.c)sfx.m.gain.value=sfx.on?TUNE.audioMasterGain:0};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();sfx.c?.suspend()}else sfx.c?.resume()});
 
 /* ---------- 主迴圈、後製與自動降畫質 ---------- */
@@ -4480,7 +4650,13 @@ function updateBikeAudio(){
   const ds=c.s-G.s,lat=c.x-G.x,d=Math.hypot(ds,lat);
   if(d<bestD){bestD=d;best=c;bestDs=ds;bestLat=lat}
  }
- if(best&&!G.dead&&mode==='play')sfx.setBike(1,bestD,bestLat,bestDs);
+ if(best&&!G.dead&&mode==='play'){
+  sfx.setBike(1,bestD,bestLat,bestDs);
+  if(bestDs>0&&bestD<95&&best.group){
+   const pk=bikePacks.find(p=>p.group===best.group);
+   if(pk&&!pk.alerted){pk.alerted=true;sfx.packCue(bestLat)}
+  }
+ }
  else sfx.setBike(0,200,0,0);
 }
 function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.25);last=now;const dt=min(raw,.05);
@@ -4491,5 +4667,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }

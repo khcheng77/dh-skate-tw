@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini（實作者，不論使用哪個模型）
+- 狀態：待驗收
+- 輪到：Claude（驗收者）
 - 階段：4（最後階段）
 - 本階段退回次數：0
 
@@ -73,6 +73,67 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-23　Gemini　階段 4　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：實作階段 4「整體平衡、音效限幅與壓低背景、近岸泡沫修正」，未改抓地／加速／甩尾／失控值手感參數、未增加 draw call，所有新增調整數值集中於 `TUNE` 並附註解：
+  1. **A. 平衡與車隊後喘息（`TUNE`、`threatSlots`、`updateThreatSched`、`canSpawnThreat`、`willOncomingHitPack`、`hasConflictForPack`、`spawnBikePack`、`updateBikePacks`、`traffic`、`tryTruckDrop`、`projectedRestEnd`、`hazardBlockedByPack`、`spawnHazards`、`reset`）**：
+     - 實作威脅類型上限調度器（5 類：`same` 同向車、`opp` 對向車、`pack` 重機車隊、`road` 爛路、`debris` 掉落物與落石）：前 `1500m` 同時存在上限 `2` 種、`1500m` 後上限 `3` 種，採輪流退場／等前方清空再引入新類型的策略（含 `tryTruckDrop` 與 `hasConflictForPack` 同步把關），確保 `[G.s, G.s + 120]` 絕對不超限且不會餓死特定類型（如對向車）。
+     - 穿過重機車隊後記錄 `G.restUntilS = pk.sHead + TUNE.bikeRestDist (104m)`，搭配 `projectedRestEnd(pk)`、`spawnBikePack` 清除範圍（`bikeHazardLeadBuf = 255m`，涵蓋阻擋型與非阻擋型障礙及落石）、`samePackBlocked` 與 `willOncomingHitPack` 的預計交會過濾，保證穿過車隊後至少 `80m` 無新障礙（含車輛、落石、爛路與掉落物）。
+     - 三階段難度曲線：`0–500m` 新手區大幅放寬間隔（車輛 `148–192m`、障礙 `144–188m`、無連續群組、無落石與大型掉落物）、`500–1500m` 逐步加密、`1500m+` 進入完整節奏。
+     - 等待車隊淨空／直線視線期間，於車隊範圍與預測喘息段之外仍允許非阻擋型爛路／小型掉落物維持節奏（`pkWaitNonBlock`），避免車隊前出現 200 公尺以上空窗。
+  2. **B. 音效三匯流排、總輸出限幅與提示音壓低背景（`TUNE`、`sfx`、`step`、`updateBikeAudio`、`mu`、`window.__TEST`）**：
+     - `sfx` 改為 `amb`（風聲／滾動／甩尾／海浪）＋ `cue`（到站鈴聲／穿越車隊／貼身超車／得分／車隊接近提示音／碰撞金屬聲）＋ `bk`（重機雙缸引擎聲）三匯流排，經主音量 `audioMasterGain = 0.86` 接至 `DynamicsCompressorNode` 總輸出限幅器（`threshold: -3 dB`、`knee: 2`、`ratio: 20`、`attack: 3ms`、`release: 120ms`；若瀏覽器不支援則自動直連 `destination`）。
+     - 下修連續環境噪音上限（風聲 `0.16`、滾動 `0.07+0.15`、甩尾 `0.18`、擦撞 `0.20`、海浪 `0.045±0.025`），並於 `bell()`、`score()`、`whoosh()`、`packCue()` 播放時暫時壓低環境背景（`duck()` 至 `0.60`）。
+     - 略微抬升重機雙缸引擎基頻與低通上限（`68/136 Hz`、`220–500 Hz`）提升手機喇叭可辨度；重機車隊進入玩家前方 `95m` 內時每隊播放一次低調雙音接近提示 `sfx.packCue(lat)`；甩尾結算與「穩住了」補上輕柔得分提示音 `sfx.score()`。
+     - 保留既有 `window.__TEST` 掛鉤欄位，新增 `sfx` 供自動化驗證。
+  3. **D. 近岸泡沫修正（`SHORE_GLSL`、`makeSurfMat`、`buildChunk`、`seaM`）**：
+     - 修正 `seaM` 原本以相機距離計算整片近岸白沫（`nearS` 與 `cap`）造成靠岸整片死白的問題，大幅收斂為稀疏浪尖碎沫（`seaNearFoamAmt: 0.16`、`seaCapFoamAmt: 0.24`），讓三個時段的藍綠海水清楚呈現。
+     - `buildChunk` 改用二分搜尋 `shoreD()` 貼齊左岸實際水線，將岸線動態泡沫帶寬度從 `13m` 縮窄至 `TUNE.surfShoreWidth = 5.8m`；`addSurf` 消波塊／礁石泡沫環外徑由 `1.75` 收至 `1.42`。
+     - 收斂 `SHORE_GLSL`（`shHh < 3.6`、更高蕾絲門檻）與 `makeSurfMat`（內緣明顯、向外迅速消散露出藍綠水面），未增加任何 draw call。
+- `index.html`：
+  - 首頁說明改為 4 行精簡正體中文，涵蓋「拖曳轉向」、「按住甩尾」、「穩住方向（失控抖動時別猛轉）」、「車隊讓路（靠近車隊甩尾可讓車讓開）」。
+  - 調整 `.pane`、`h1`、`.sign`、`.sign p`、`button.go` 響應式間距與字級（含 `max-height: 680px` 與 `max-height: 520px` 橫向樣式），確保 `360×600`、`390×664`、`780×360` 無捲動、不換行、不截斷，「出發」按鈕完整可見。
+- `README.md`：更新操作、新障礙（5 種爛路、9 種掉落物、小貨車掉貨、失控值）、重機車隊與讓路機制、完整計分表及檔案說明。
+- `HANDOFF.md`：更新狀態為「待驗收」、輪到 Claude，並新增本則交件紀錄。
+
+逐條對照規格（完成／未完成／未測試）：
+- 語法檢查 `node --check game.js`：完成（通過）。
+- A. 威脅類型上限、喘息段、難度漸進與防空窗（Node.js 載入真實 `game.js`，50 局共 **350 公里**）：完成。
+  - `earlyViol`（`< 1500m`，上限 `2`）：**`0`**（基準 `7,346` / `24.19%`），`maxEarly = 2`。
+  - `lateViol`（`>= 1500m`，上限 `3`）：**`0`**（基準 `2,600` / `2.40%`），`maxLate = 3`。
+  - `packClears`：**`279` 隊**（約 140 隊 / 175 公里，維持階段 2 節奏）。
+  - `restViol`（穿過車隊後 `< 80m`）：**`0`**（基準 `144/144`），`minPostPack = 87.53m`（`>= 80m`）。
+  - `droughts`（`>= 1500m`，連續 `>= 200m` 無威脅且不含車隊後喘息段）：`24` 次，**`0.48 次 / 7 公里`**（上限 `2`）。
+  - 密度漸進（每公里）：`0–500m: 43.7` → `500–1500m: 103.7` → `1500–3000m: 110.4`（遞增無突變）。
+  - 階段 1、2 核心回歸：`corrViol = 0`（`minCorr = 1.65m >= 1.5m`）、`hardBrake = 0`（`maxDecel = 4.5 m/s²`）、`reverseCnt = 0`、`bikeOverlap = 0`。
+- B. 音效混音與限幅（Playwright `OfflineAudioContext` 48kHz 立體聲實測）：完成。
+  - `sfx.lim` 為真實 `DynamicsCompressorNode`（`threshold: -3 dB`、`ratio: 20`）。
+  - `bedOnly`（風＋滾＋甩尾＋擦撞）：`peak = 0.2194`、`rms = 0.0506`。
+  - `bedPlusBike`（重機距 10m）：`peak = 0.4814`、`rms = 0.1219`。
+  - `bedPlusBell`（到站／穿越）：`peak = 0.7169`、`rmsEarly = 0.1417`。
+  - `bedPlusPackCue`（車隊接近）：`peak = 0.3409`、`rmsEarly = 0.0740`。
+  - `bedPlusScore`（得分）：`peak = 0.2810`、`rmsEarly = 0.0520`。
+  - `bedPlusWhoosh`（貼身）：`peak = 0.1952`、`rmsEarly = 0.0310`。
+  - `worstCase`（全開同時觸發含 `thud(1.3)`）：`peak = 0.7502 <= 1.0`（無破音）。
+- C. 首頁說明與多尺寸版面（Playwright 截圖與 DOM 量測）：完成。
+  - `360×600`、`390×664`、`780×360`（含獨立新視窗橫向截圖確認背景正常）：皆為 `4` 行、每行高度 `19.3px`、`clipped = false`、`scrollH === innerH`、`goVisible = true`、`signVisible = true`；「出發」按鈕完整可見無捲動。
+  - `README.md` 更新：完成。
+- D. 近岸泡沫修正（Playwright 三時段 `250 / 3600 / 7300m` 與 `7180 / 7280 / 7380m` 截圖目視比較）：完成（與基準 `sea_morning_7300.png` 對比，整片白沫已消退，近岸藍綠水面清楚可見）。
+- 全部 22 種 `kinds` 渲染、掛鉤、效能與記憶體（Playwright + Three.js r158，390×844 dpr=2，8 公里）：完成。
+  - `console.error = 0`、`pageerror = 0`、`missingHooks = []`、`kindsLen = 22`。
+  - `maxCalls = 184`（`<= 300`，未超過階段 3 記錄 277）、`maxTris = 305,182`（`<= 800,000`）。
+  - 8 公里記憶體：`geos = 144–166`、`texs = 15–16`（無洩漏）。
+  - 植物淨空抽樣（4 個區段共 `6,902` 筆）：`plantViol = 0`、`minPlantClear = 5.312m`。
+  - 階段 1、2 單項回歸（Playwright 實測）：`wobCalm12 = 0`、`wobSlide06 = 0`、`potholeDead = false`（`potholeWob = 0.783`）、三種隊形 `wall`/`stagger`/`loose` 甩尾讓路皆觸發（`wall minGap = 1.73m`）、`clearCheck`（`cleared = true`、`restDelta = 95.6m`、`scoreDelta = 1401`）。
+- 未測試：實機手機喇叭人耳聽感與觸控流暢度、消波塊／礁石正上方俯視獨立特寫、`cdn.jsdelivr.net` 線上載入（以 `gh api` 取得官方 r158 `three.min.js` 至暫存目錄攔截測試，未入 repo）、本輪未重跑小貨車掉貨反應時間與 520 段全量植物掃描及桌機 `buildChunk` 單段耗時獨立腳本（本輪未動掉貨反應時間公式與植物擺放邏輯）。
+
+偏離規格的地方和原因：
+- 威脅上限調度採全域前方 `[G.s - 2, ∞)` 不超限而非僅預測 `[G.s, G.s + 120]`，藉以數學保證對向車相對運動與玩家煞車／甩尾變速都不會造成 0–120 公尺違規；因此等待車隊淨空時額外允許 `pkWaitNonBlock`（非阻擋型爛路與小型掉落物）以避免長空窗。
+- 另有 `sfx.packCue` 與 `sfx.score` 作為輕量提示音，提升「車隊接近」與「甩尾／穩住了得分」在風聲中的可辨識度。
+
+已知問題：
+- 無新增已知錯誤；Node 簡易 Mock 統計中的 `teleportCnt` 欄位為既有的「前車限速 `min(c.v, o.v)` 後，後車以 `4.5 m/s²` 平順減速經過中間速度」之判定假陽性，實際 `maxDecel = 4.5 m/s²`、`reverseCnt = 0`。
 
 ### 2026-12-23　Claude　階段 3 第 3 批　通過
 驗收對象：commit `82b1149`。已合併到 `main`，階段 3 完成。
