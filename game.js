@@ -1415,8 +1415,68 @@ function getBikeMesh(vi){
 }
 
 const VT={};
+/* ---------- 外部車輛資料（vehicles.js，由 GLB 減面量化而來） ---------- */
+const b64=(t,C)=>{const q=atob(t),u=new Uint8Array(q.length);for(let i=0;i<q.length;i++)u[i]=q.charCodeAt(i);return new C(u.buffer)};
+function packGeo(d,q,pal,extra){
+ const P=b64(d[0],Int16Array),N=b64(d[1],Int8Array),C=b64(d[2],Uint8Array),I=b64(d[3],Uint16Array),n=C.length,m=extra?extra.p.length/3:0;
+ const p=new Float32Array((n+m)*3),nn=new Float32Array((n+m)*3),c=new Float32Array((n+m)*3);
+ for(let i=0;i<n*3;i++){p[i]=P[i]*q;nn[i]=N[i]/127}
+ for(let i=0;i<n;i++){const k=pal[C[i]][0]<0?K.glass:pal[C[i]];c[i*3]=k[0];c[i*3+1]=k[1];c[i*3+2]=k[2]}
+ let ix=I;
+ if(m){p.set(extra.p,n*3);nn.set(extra.n,n*3);c.set(extra.c,n*3);ix=new Uint32Array(I.length+m);ix.set(I);for(let i=0;i<m;i++)ix[I.length+i]=n+i}
+ const g=new T.BufferGeometry();
+ g.setAttribute('position',new T.BufferAttribute(p,3));g.setAttribute('normal',new T.BufferAttribute(nn,3));g.setAttribute('color',new T.BufferAttribute(c,3));
+ g.setIndex(new T.BufferAttribute(ix,1));return g;
+}
+// 機車騎士：坐在 (sy, sz) 的座墊上，雙手握住 (hx, hy, hz) 的把手
+function scooterRider(g,gl,{sy,sz,hx,hy,hz,fy,fz,jacket,pants,helmet}){
+ const f=idf,limb=(a,b,w,h,k)=>{const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],L=Math.hypot(...d),F=d.map(v=>v/L);
+  let R=[-F[2],0,F[0]];const rl=Math.hypot(...R)||1;R=R.map(v=>v/rl);const V=[R[1]*F[2]-R[2]*F[1],R[2]*F[0]-R[0]*F[2],R[0]*F[1]-R[1]*F[0]];
+  const xf=(x,y,z)=>[a[0]+R[0]*x+V[0]*y-F[0]*z,a[1]+R[1]*x+V[1]*y-F[1]*z,a[2]+R[2]*x+V[2]*y-F[2]*z];
+  g.chamferBox(xf,0,-h/2,-L/2,w,h,L+w*.5,k,w*.28)};
+ g.chamferBox(f,0,sy-.02,sz,.34,.2,.3,pants,.06,.92,.9);
+ g.chamferBox(f,0,sy+.1,sz-.02,.38,.5,.26,jacket,.07,.9,.9);
+ for(const s of[-1,1]){
+  const hip=[s*.12,sy+.06,sz-.04],knee=[s*.17,sy+.02,sz-.42],foot=[s*.16,fy+.06,fz],sh=[s*.2,sy+.52,sz-.03],el=[s*.27,sy+.3,(sz+hz)/2+.04],hd=[s*hx,hy,hz];
+  limb(hip,knee,.14,.14,pants);limb(knee,foot,.11,.11,pants);g.chamferBox(f,s*.16,fy,fz-.05,.1,.08,.24,K.blk,.025);
+  limb(sh,el,.1,.1,jacket);limb(el,hd,.085,.085,jacket);g.blob(f,...hd,.05,.05,.055,K.blk,1,0);
+  g.blob(f,...sh,.08,.08,.08,jacket,1,0);
+ }
+ g.blob(f,0,sy+.79,sz-.04,.165,.175,.185,helmet,1,0);
+ gl.chamferBox(f,0,sy+.71,sz-.19,.23,.12,.06,K.glass,.015);
+}
+const RIDERS={
+ vespa:{sy:.86,sz:.24,hx:.37,hy:1.09,hz:-.29,fy:.3,fz:-.24,jacket:col('#d9a441'),pants:col('#39424f'),helmet:col('#f1efe8')},
+ dax:{sy:.78,sz:.2,hx:.36,hy:.88,hz:-.23,fy:.24,fz:-.1,jacket:col('#4a6fa5'),pants:col('#4b4239'),helmet:col('#2c2f36')}};
+function loadExtraVehicles(mk){
+ const D=window.VEHDATA;if(!D)return;
+ for(const k in D.v){
+  const v=D.v[k];let rb=null,rg=null;
+  if(RIDERS[k])[rb,rg]=mk((g,gl)=>scooterRider(g,gl,RIDERS[k]));
+  const none=[ '','','','' ];
+  VT[k]={hw:v.hw,hl:v.hl,bodyGeo:packGeo(v.g.body,v.q,D.pal,rb),glassGeo:v.g.glass||rg?packGeo(v.g.glass||none,v.q,D.pal,rg):null,tailGeo:packGeo(v.g.tail,v.q,D.pal),
+   wheels:[],axles:v.w.map(([g,y,z,r])=>({geo:packGeo(v.g[g],v.q,D.pal),y,z,r}))};
+ }
+}
+// 原本的車種抽中後，再依比例換成新車（[車種, 比例, 同向車速]）
+const VEH_MIX={
+ moto:[['moto',.4],['vespa',.32],['dax',.28]],
+ car:[['car',.34],['suv',.36],['sports',.3]],
+ taxi:[['taxi',.4],['taxi2',.6]],
+ bus:[['bus',.4],['citybus',.6]],
+ truck:[['truck',.66],['dump',.22],['tractor',.12,9]]};
+function mixVehicle(kind,v){
+ const L=VEH_MIX[kind];if(!L)return[kind,v];
+ let r=Math.random();
+ for(const[k,p,sp]of L){if((r-=p)<0){
+  if(!VT[k]||(sp&&v<0))break; // 沒載入資料，或農用曳引機不逆向出現
+  return[k,sp||v]}}
+ return[kind,v];
+}
 function vehicles(){
  M.vehBody=litStd({vertexColors:true,roughness:.36,metalness:.14,side:T.DoubleSide});
+ // 外部車輛弧面多，陰影改由背面投射，避免車身出現細條紋
+ M.extBody=litStd({vertexColors:true,roughness:.36,metalness:.14,side:T.DoubleSide,shadowSide:T.BackSide});
  M.vehGlass=makeGlassMat();
  M.tailDim=lit({color:'#781210'});
  M.tailBright=new T.MeshBasicMaterial({color:new T.Color(1.75,.07,.04)});
@@ -1573,7 +1633,9 @@ function vehicles(){
   g.blob(f,0,1.62,.22,.175,.175,.195,K.white,1,0);
   gl.chamferBox(f,0,1.53,.06,.23,.12,.05,K.glass,.015);
  });
- // 6. 落石維持原狀
+ // 6. 使用者提供的 8 台車（vehicles.js；檔案沒載入時自動略過，沿用原有車種）
+ loadExtraVehicles(j=>{const g=new Geo(),gl=new Geo();j(g,gl);return[g,gl]});
+ // 7. 落石維持原狀
  {const g=new Geo();g.blob(idf,0,.25,0,.55,.45,.5,K.rock,0,.2);g.blob(idf,.62,.1,.25,.22,.2,.22,K.rock2,0,.2);g.blob(idf,-.5,.1,-.4,.26,.2,.2,K.rock,0,.2);VT.rock={hw:.5,hl:.45,geo:g.make()}}
  BIKE_VARS.length=0;
  for(const sp of BIKE_SPECS)BIKE_VARS.push(buildBikeVariant(sp));
@@ -1585,7 +1647,7 @@ function getVehMesh(k){
  const t=VT[k];
  if(t.geo){const m=new T.Mesh(t.geo,M.obj);m.castShadow=m.receiveShadow=true;return m}
  const grp=new T.Group();
- const body=new T.Mesh(t.bodyGeo,M.vehBody);body.castShadow=body.receiveShadow=true;grp.add(body);
+ const body=new T.Mesh(t.bodyGeo,t.axles?M.extBody:M.vehBody);body.castShadow=body.receiveShadow=true;grp.add(body);
  if(t.glassGeo){const glM=new T.Mesh(t.glassGeo,M.vehGlass);grp.add(glM)}
  let tail=null;
  if(t.tailGeo){tail=new T.Mesh(t.tailGeo,M.tailDim);grp.add(tail)}
@@ -1593,6 +1655,11 @@ function getVehMesh(k){
  for(const[wx,wy,wz,r,w,rc]of t.wheels){
   const wm=new T.Mesh(makeWheelGeo(r,w,rc),M.vehBody);
   wm.position.set(wx,wy,wz);wm.castShadow=true;wm.userData={r};
+  grp.add(wm);wheels.push(wm);
+ }
+ if(t.axles)for(const a of t.axles){ // 同軸左右輪合成一個網格，節省 draw call
+  const wm=new T.Mesh(a.geo,M.extBody);
+  wm.position.set(0,a.y,a.z);wm.castShadow=true;wm.userData={r:a.r};
   grp.add(wm);wheels.push(wm);
  }
  grp.userData={tail,wheels};
@@ -2290,6 +2357,7 @@ function traffic(dt){
    if(tType==='debris'){kind='rock';x=2.1+Math.random()*1.7;v=0}
    else if(tType==='same'){const t=Math.random();if(t<(isIntro?.48:.36)){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<(isIntro?.78:.7)){kind='truck';x=2.15;v=11}else if(t<(isIntro?1:.85)){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
    else if(tType==='opp'){const t=Math.random();kind=t<.35?'truck':t<.65?'car':t<.85?'taxi':t<.93?'moto':(isIntro?'car':'bus');x=-2.2;v=-11-3*d}
+   if(kind&&kind!=='rock')[kind,v]=mixVehicle(kind,v);
    const samePackBlocked=kind&&v>0&&bikePacks.some(pk=>s>=pk.sTail-TUNE.bikeZoneMargin&&s<=pk.sHead+(v<pk.v?215:TUNE.bikeRestDist+35));
    const rockBlocked=kind==='rock'&&(hazardBlockedByPack(s)||reservedForUpcomingPack(s,false));
    const carBlocked=kind&&kind!=='rock'&&(samePackBlocked||reservedForUpcomingPack(s,v<0));
@@ -2490,7 +2558,7 @@ function traffic(dt){
 }
 
 /* ---------- 階段 1：爛路、掉落物、公平性檢查 ---------- */
-const VEHICLE_KINDS=['truck','car','taxi','bus','moto','bike','bikes','rock'];
+const VEHICLE_KINDS=['truck','car','taxi','bus','moto','suv','sports','taxi2','citybus','dump','tractor','vespa','dax','bike','bikes','rock'];
 const ROAD_HAZARD_KINDS=['pothole','gravel','bump','puddle','plate'];
 const SMALL_DEBRIS_KINDS=['pineapple','box','bottle','coconut'];
 const LARGE_DEBRIS_KINDS=['tire','pallet','drum','gas'];
@@ -4363,7 +4431,7 @@ function step(dt){
  traffic(dt);
  if(!G.dead&&!G.auto)for(const c of cars){const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){
    if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
-   if(!(G.test&&G.god)){crash({rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車'}[c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
+   if(!(G.test&&G.god)){crash({rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車'}[c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
   if(!c.seen&&d<-c.hl*.4){c.seen=1;if(e<c.hw+1.15){G.near++;gain(c.v<0?350:c.k==='rock'?120:c.k==='bike'?TUNE.bikeNearScore:220,c.v<0?'驚險會車':c.k==='rock'?'閃過落石':'貼身超車');sfx.whoosh()}}}
  stream(G.s);if(popT>0&&(popT-=dt)<=0)$('pop').style.opacity=0;
 }
