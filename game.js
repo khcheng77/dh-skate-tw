@@ -191,6 +191,17 @@ const TUNE={
   rampCurve:0.36,             // 滑壁曲面的彎度（高度 = 彎度 × 距離²）
   rampPull:1.5,               // 滑壁時重力把板子拉回路面的倍率
   ditchEdge:4.85,             // 水溝邊緣的橫向位置（m），超過就摔進去
+  // 天氣
+  wxStartS:450,               // 第一段天氣最早出現的里程（m）
+  wxClearMin:650,             // 兩段天氣之間放晴的最短距離（m）
+  wxClearMax:1600,            // 兩段天氣之間放晴的最長距離（m）
+  wxLenMin:450,               // 單段天氣最短長度（m）
+  wxLenMax:950,               // 單段天氣最長長度（m）
+  wxFade:130,                 // 天氣漸強與漸弱的距離（m）
+  fogDensity:0.0125,          // 濃霧時的霧密度（約 80m 外開始看不清）
+  rainGrip:0.86,              // 大雨時的抓地力倍率
+  rainSlideBrake:0.75,        // 大雨時甩尾減速的倍率（煞停距離變長）
+  audioRainGain:0.13,         // 雨聲最大音量
   // 車輛行為
   overtakeStartS:900,         // 對向逆向超車最早出現里程（m）
   overtakeGapMin:400,         // 兩次逆向超車的最小間隔（m）
@@ -263,7 +274,7 @@ function at(s,o={}){s=max(0,s);const i=floor(s/DS),t=s/DS-i;grow(i+2);
   o.g=(R.y[i+1]-R.y[i])/DS;return o}
 
 /* ---------- 光線、霧、天空（三個時段隨里程推進） ---------- */
-const U={sun:{value:new T.Vector3()},sunC:{value:new T.Color()},fogA:{value:new T.Color()},fogB:{value:new T.Color()},top:{value:new T.Color()},hor:{value:new T.Color()},deep:{value:new T.Color()},turq:{value:new T.Color()},t:{value:0},sea:{value:-SEA},den:{value:1/330}};
+const U={sun:{value:new T.Vector3()},sunC:{value:new T.Color()},fogA:{value:new T.Color()},fogB:{value:new T.Color()},top:{value:new T.Color()},hor:{value:new T.Color()},deep:{value:new T.Color()},turq:{value:new T.Color()},t:{value:0},sea:{value:-SEA},den:{value:1/330},wet:{value:0},gray:{value:0}};
 const KEY=[
  {top:'#2f4f94',hor:'#ff9d78',fogA:'#a88fae',fogB:'#ff9a62',sunC:'#ff9550',deep:'#23406e',turq:'#5f7ea0',gs:'#b3a6d8',gg:'#8a6a66',si:3.6,hi:2.9,el:8},
  {top:'#3f86cf',hor:'#ffd9a0',fogA:'#b9c3cf',fogB:'#ffd08a',sunC:'#ffc27a',deep:'#17568c',turq:'#3b9db0',gs:'#c3d4f0',gg:'#94866a',si:3.8,hi:2.6,el:15},
@@ -2765,7 +2776,7 @@ function traffic(dt){
   const u=c.m.userData;
   if(u){
    if(u.tail)u.tail.material=c.braking?M.tailBright:M.tailDim;
-   if(dt&&u.wheels)for(const w of u.wheels)w.rotation.x-=abs(c.spd)*dt/w.userData.r;
+   if(u.wheels){const nearW=a2<95&&a2>-9;for(const w of u.wheels){w.visible=nearW;if(dt)w.rotation.x-=abs(c.spd)*dt/w.userData.r}} // 遠處看不清輪子，省繪製
   }
   // 1D：前方同向小貨車當場掉落貨物（車隊前後 80m 內不掉貨）
   if(!G.auto&&!G.dead&&c.k==='truck'&&c.v>0&&!c.dropped&&G.s>TUNE.hazardStartS&&!inAnyPackZone(c.s,TUNE.bikeZoneMargin)){
@@ -3670,8 +3681,9 @@ function updateHazards(dt){
  for(let i=warnProps.length-1;i>=0;i--){
   if(warnProps[i].s-G.s<-30)rmWarnProp(i);
  }
- G.grip=1;
- G.slBrake=1;
+ updateWeather(dt);
+ G.grip=lerp(1,TUNE.rainGrip,WX.rain); // 雨天濕滑
+ G.slBrake=lerp(1,TUNE.rainSlideBrake,WX.rain);
  G.onGravel=false;
  if(G.tarpT>0){
   G.tarpT=max(0,G.tarpT-dt);
@@ -4433,11 +4445,11 @@ function makeRoadMat(){
  });
  m.userData.textures=tx;
  m.onBeforeCompile=sh=>{
-  Object.assign(sh.uniforms,fu,{uHor:U.hor,uSheen:{value:TUNE.roadSheenAmt},uPatchCh:{value:TUNE.roadPatchChance},uCrackCh:{value:TUNE.roadCrackChance},uWear:{value:TUNE.roadWearAmt}});
+  Object.assign(sh.uniforms,fu,{uHor:U.hor,uTop:U.top,uWet:U.wet,uSheen:{value:TUNE.roadSheenAmt},uPatchCh:{value:TUNE.roadPatchChance},uCrackCh:{value:TUNE.roadCrackChance},uWear:{value:TUNE.roadWearAmt}});
   sh.vertexShader='varying vec3 vWp;varying vec2 vRoadUv;\n'+sh.vertexShader
    .replace('#include <uv_vertex>','#include <uv_vertex>\nvRoadUv=uv;')
    .replace('#include <project_vertex>','#include <project_vertex>\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;');
-  const roadFn=`uniform vec3 uHor;uniform float uSheen,uPatchCh,uCrackCh,uWear;varying vec2 vRoadUv;
+  const roadFn=`uniform vec3 uHor,uTop;uniform float uWet,uSheen,uPatchCh,uCrackCh,uWear;varying vec2 vRoadUv;
    float rSegD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-5),0.,1.);return length(pa-ba*h);}
    void evalPatch(float u,float s,float cellLen,float seedOff,inout float pAmt,inout float pTone,inout float pSeam){
     float cid=floor(s/cellLen);
@@ -4522,7 +4534,12 @@ function makeRoadMat(){
     roughnessFactor=mix(roughnessFactor,.58,_pAmt*.7);
     roughnessFactor=mix(roughnessFactor,.38,max(_pSeam*.8,_cCore*.9));
     roughnessFactor=mix(roughnessFactor,.58,max(_yMask,_wMask)*_paintKeep*.65);
-    roughnessFactor=mix(roughnessFactor,.95,_edgeGrit*.85);`)
+    roughnessFactor=mix(roughnessFactor,.95,_edgeGrit*.85);
+    // 雨天：路面變深、變亮滑，低窪處積出水膜
+    float _pool=smoothstep(.46,.8,ns(vec2(_rU*7.,_rS*.33))*.7+ns(vec2(_rU*19.,_rS*1.1))*.3+_tk*.1)*uWet;
+    diffuseColor.rgb*=1.-uWet*.42-_pool*.18;
+    roughnessFactor=mix(roughnessFactor,.46,uWet*.75);
+    roughnessFactor=mix(roughnessFactor,.12,_pool*.8);`)
    .replace('#include <opaque_fragment>',`vec3 dd=vWp-cameraPosition;float ll=length(dd);dd/=ll;
     // 低角度陽光與天空柔和掠射反光（搭配 PBR 漫反射與 GGX，不致整片發白）
     float _ndv=clamp(-dd.y,0.,1.);
@@ -4533,10 +4550,15 @@ function makeRoadMat(){
     vec3 _sheenC=mix(uHor,uSunC,pow(_sunA,5.)*.75+.15);
     float _glint=pow(_sunA,34.)*(.12+_smK*.58)+pow(_sunA,110.)*_smK*.75;
     outgoingLight+=_sheenC*_fres*(.022+_smK*uSheen)+uSunC*_glint*.055;
+    if(uWet>.01){
+     float _rip=(ns(vWp.xz*9.+vec2(0.,uT*7.))-.5)*(1.-smoothstep(8.,40.,ll));
+     vec3 _wr=mix(uHor,uTop,clamp(-dd.y*1.6+_rip*.5,0.,1.));
+     outgoingLight+=_wr*(pow(1.-_ndv,3.)*(.16+_pool*.5)+_pool*(.03+max(_rip,0.)*.2))*uWet;
+    }
     outgoingLight=haze(outgoingLight,dd,ll);
     #include <opaque_fragment>`);
  };
- m.customProgramCacheKey=()=>'road_pbr_v2';
+ m.customProgramCacheKey=()=>'road_pbr_v3';
  return m;
 }
 const SKY=`uniform vec3 uTop,uHor,uSun,uSunC;vec3 sky(vec3 d){float y=max(d.y,0.);float s=max(dot(d,uSun),0.);vec3 c=mix(uHor,uTop,pow(smoothstep(0.,.62,y),.62));c=mix(c,uSunC*1.15,pow(s,6.)*.42*(1.-y));c+=uSunC*(pow(s,48.)*.5);return c;}`;
@@ -4545,15 +4567,18 @@ function world(){
  M.world=lit({vertexColors:true,side:T.DoubleSide},true);M.terrain=makeTerrainMat();M.surf=makeSurfMat();M.obj=lit({vertexColors:true,side:T.DoubleSide});M.road=makeRoadMat();
  sunL=new T.DirectionalLight('#fff',3);sunL.castShadow=true;sunL.shadow.mapSize.set(1536,1536);const c=sunL.shadow.camera;c.left=c.bottom=-30;c.right=c.top=30;c.near=1;c.far=190;sunL.shadow.bias=TUNE.wallShadowBias;sunL.shadow.normalBias=TUNE.wallShadowNormBias;scene.add(sunL,sunL.target);
  hemi=new T.HemisphereLight('#fff','#888',2);scene.add(hemi);
- const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uDeep:U.deep,uTurq:U.turq};
- skyM=new T.Mesh(new T.SphereGeometry(4500,32,20),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:u,vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:SKY+NOI+`varying vec3 d;uniform float uT;uniform vec3 uFogA;
+ const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uDeep:U.deep,uTurq:U.turq,uGray:U.gray};
+ skyM=new T.Mesh(new T.SphereGeometry(4500,32,20),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:u,vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:SKY+NOI+`varying vec3 d;uniform float uT,uGray;uniform vec3 uFogA,uFogB;
   void main(){vec3 v=normalize(d);vec3 c=sky(v);if(v.y>.01){vec2 p=v.xz/(v.y+.16)*vec2(1.1,2.);p.x+=uT*.006;float n=ns(p*1.3)*.5+ns(p*2.9+7.)*.27+ns(p*6.1)*.15+ns(p*13.)*.08;float m=smoothstep(.5,.78,n)*smoothstep(.01,.14,v.y);float s=max(dot(v,uSun),0.);vec3 k=mix(mix(uFogA,vec3(1.),.35),uSunC*1.5,.25+.65*pow(s,3.));k=mix(k,uFogA*.8,smoothstep(.68,.95,n)*.5);c=mix(c,k,m*.8);}
-  float s=dot(v,uSun);c+=uSunC*smoothstep(.99905,.9994,s)*5.;gl_FragColor=vec4(c,1.);
+  float s=dot(v,uSun);c+=uSunC*smoothstep(.99905,.9994,s)*5.*(1.-uGray);
+  // 陰雨與濃霧：整片天空往霧色收斂，地平線與遠景才接得起來
+  float ov=ns(v.xz/(max(v.y,0.)+.3)*2.2+uT*.01);
+  c=mix(c,mix(mix(uFogA,uFogB,pow(max(dot(normalize(v*vec3(1.,.6,1.)),uSun),0.),3.)),uTop*(.75+.5*ov),smoothstep(.02,.7,v.y)*.75),uGray);gl_FragColor=vec4(c,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   }`}));skyM.renderOrder=-2;skyM.frustumCulled=false;scene.add(skyM);
  const sg=new T.CircleGeometry(4400,64);sg.rotateX(-PI/2);
- seaM=new T.Mesh(sg,new T.ShaderMaterial({uniforms:u,vertexShader:'varying vec3 w;void main(){vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',fragmentShader:SKY+NOI+`varying vec3 w;uniform float uT,uDen;uniform vec3 uDeep,uTurq,uFogA,uFogB;
+ seaM=new T.Mesh(sg,new T.ShaderMaterial({uniforms:u,vertexShader:'varying vec3 w;void main(){vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',fragmentShader:SKY+NOI+`varying vec3 w;uniform float uT,uDen;uniform vec3 uDeep,uTurq,uFogA,uFogB;uniform float uGray;
   float hgt(vec2 p){return ns(p*.09+vec2(uT*.22,uT*.1))*2.2+ns(p*.31-vec2(uT*.3,-uT*.2))*.8+ns(p*1.1+uT*.7)*.24;}
   void main(){vec3 d=w-cameraPosition;float l=length(d);d/=l;vec2 p=w.xz;float e=.35+l*.006;float h=hgt(p);float a=1./(1.+l*.0045);vec3 n=normalize(vec3((h-hgt(p+vec2(e,0.)))/e*a,1.6,(h-hgt(p+vec2(0.,e)))/e*a));
   float f=.03+.97*pow(1.-max(dot(-d,n),0.),5.);f=min(f,.72);vec3 r=reflect(d,n);r.y=abs(r.y);vec3 b=mix(uTurq,uDeep,smoothstep(30.,330.,l+ns(p*.02)*120.-40.));b*=.75+.25*h/3.;vec3 c=mix(b,sky(r)*.95,f);
@@ -4565,7 +4590,7 @@ function world(){
   float cap=smoothstep(2.6,3.05,h+ns(p*.72)*.34)*exp(-l*.005);
   vec3 foamC=mix(vec3(.82,.90,.94),uSunC*.62+vec3(.55),.38);
   c=mix(c,foamC,clamp(cap*${TUNE.seaCapFoamAmt.toFixed(2)}+nearS*${TUNE.seaNearFoamAmt.toFixed(2)},0.,.52));
-  float g=1.-exp(-pow(l*uDen*.22,1.6));vec3 hz=normalize(vec3(d.x,.012,d.z));c=mix(c,mix(sky(hz),uFogB,pow(max(dot(hz,uSun),0.),6.)*.3),g*.8);gl_FragColor=vec4(c,1.);
+  float g=1.-exp(-pow(l*uDen*.22,1.6));vec3 hz=normalize(vec3(d.x,.012,d.z));c=mix(c,mix(sky(hz),uFogB,pow(max(dot(hz,uSun),0.),6.)*.3),g*.8);c=mix(c,mix(uFogA,uFogB,pow(max(dot(normalize(d*vec3(1.,.6,1.)),uSun),0.),3.)),uGray*(1.-exp(-pow(l*uDen,1.7))));gl_FragColor=vec4(c,1.);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   }`}));seaM.frustumCulled=false;scene.add(seaM);
@@ -4574,12 +4599,101 @@ function world(){
  {const p=[],ix=[],N=30;for(let i=0;i<=N;i++){const t=i/N,x=(t-.5)*620,y=sm(0,.25,t)*sm(1,.65,t)*(62+45*noise(t*5,3)+40*exp(-Math.pow((t-.42)*7,2)));p.push(x,-60,0,x,y,0);if(i<N){const b=i*2;ix.push(b,b+1,b+3,b,b+3,b+2)}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(ix);isle=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));isle.frustumCulled=false;scene.add(isle)}
  for(let i=0;i<4;i++){const g=new Geo();g.box(idf,0,-.6,0,3,2.2,12,K.white,1.25,1.12);g.box(idf,0,1.6,0,3.7,.3,13.2,K.blue);g.box(idf,0,1.8,2,2.6,2.6,3.4,K.white);g.box(idf,0,2.8,.28,2.3,.9,.1,K.glass);g.cyl(idf,0,4,3,.1,.06,4.5,5,K.post);for(let u=-3;u<4;u++)g.blob(idf,u%2?1.4:-1.4,2.6,-u*1.4-1,.32,.4,.32,[2.6,2.2,1.4],0,0);const m=new T.Mesh(g.make(),M.obj);m.userData={dx:-150-i*95,dz:i*260,v:2+i*.7,r:i};m.scale.setScalar(1.5);scene.add(m);boats.push(m)}
  const gc=document.createElement('canvas');gc.width=gc.height=128;const q=gc.getContext('2d'),gr=q.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(.18,'#fff8');gr.addColorStop(.5,'#fff2');gr.addColorStop(1,'#fff0');q.fillStyle=gr;q.fillRect(0,0,128,128);glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(gc),blending:T.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true}));glow.scale.setScalar(70);glow.renderOrder=9;scene.add(glow);
- vehicles();initHazards();plantSys.init();skater();fxInit()}
+ vehicles();initHazards();plantSys.init();skater();fxInit();initRain()}
 const tc=new T.Color();
+/* ---------- 隨機天氣：每局重新安排下雨、起霧、雨霧路段 ---------- */
+const WX={rain:0,fog:0,segs:[],force:null,said:null,shed:0},WXC={rTop:new T.Color('#5d6b78'),rHor:new T.Color('#9ba7ae'),rFog:new T.Color('#8f9ca4'),fTop:new T.Color('#aab6bd'),fFog:new T.Color('#c3ccd0'),deep:new T.Color('#34515f'),turq:new T.Color('#55757c')};
+let rainM=null,lampP=null;
+function planWeather(auto){
+ WX.segs=[];WX.rain=WX.fog=WX.shed=0;WX.said=null;if(auto)return;
+ let s=TUNE.wxStartS+Math.random()*500;
+ while(s<60000){
+  const r=Math.random(),k=lerp(.65,1,Math.random()),b=s+lerp(TUNE.wxLenMin,TUNE.wxLenMax,Math.random());
+  WX.segs.push({a:s,b,rain:r<.42||r>.8?k:0,fog:r>=.42?(r>.8?k*.6:k):0});
+  s=b+lerp(TUNE.wxClearMin,TUNE.wxClearMax,Math.random());
+ }
+}
+function weatherAt(s){
+ let rain=0,fog=0;
+ for(const w of WX.segs){if(w.a>s)break;if(w.b<s)continue;const e=sm(w.a,w.a+TUNE.wxFade,s)*sm(w.b,w.b-TUNE.wxFade,s);rain=w.rain*e;fog=w.fog*e}
+ return{rain,fog};
+}
+function updateWeather(dt){
+ const w=WX.force||weatherAt(G.s);WX.rain=w.rain;WX.fog=w.fog;
+ const kind=w.rain>.3?(w.fog>.25?'雨霧':'下雨了'):w.fog>.3?'起霧了':null;
+ if(kind!==WX.said&&popT<=0&&!G.auto&&!G.dead){
+  if(kind)pop(kind,w.rain>.3?'路面濕滑':'視線變差');else if(w.rain<.05&&w.fog<.05)pop('放晴了','');else return;
+  WX.said=kind;
+ }
+}
+function applyWeather(){
+ const r=WX.rain,f=WX.fog,V=U,g=max(r*.9,f);
+ V.den.value=lerp(lerp(1/330,1/190,r),TUNE.fogDensity,f*f*.6+f*.4);
+ V.gray.value=clamp(g*1.05,0,1);
+ V.top.value.lerp(WXC.rTop,r*.85).lerp(WXC.fTop,f*.8);
+ V.hor.value.lerp(WXC.rHor,r*.85).lerp(WXC.fFog,f*.85);
+ V.fogA.value.lerp(WXC.rFog,r*.85).lerp(WXC.fFog,f*.75);
+ V.fogB.value.lerp(tc.copy(V.fogA.value),g*.85);
+ V.sunC.value.lerp(WXC.rHor,g*.7).multiplyScalar(1-g*.72);
+ V.deep.value.lerp(WXC.deep,g*.8);V.turq.value.lerp(WXC.turq,g*.75);
+ sunL.intensity*=(1-r*.86)*(1-f*.65);
+ hemi.color.lerp(WXC.fFog,g*.6);hemi.groundColor.lerp(WXC.rFog,g*.5);hemi.intensity*=1+g*.12;
+ const far=g<.72;ridges.forEach(m=>m.visible=far);isle.visible=far;for(const b of boats)b.visible=far;
+}
+// 雨絲：固定在鏡頭周圍的方塊內循環，一次繪製；隨板速往後斜
+function initRain(){
+ const N=1700,p=[],o=[],ix=[];
+ for(let i=0;i<N;i++){const a=Math.random(),b=Math.random(),c=Math.random(),k=Math.random();for(const[x,y]of[[-1,0],[1,0],[1,1],[-1,1]]){p.push(a,b,c);o.push(x,y,k)}ix.push(i*4,i*4+1,i*4+2,i*4,i*4+2,i*4+3)}
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('aO',new T.Float32BufferAttribute(o,3));g.setIndex(ix);
+ rainM=new T.Mesh(g,new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,uniforms:{uOff:{value:new V3()},uVel:{value:new V3()},uAmt:{value:0},uC:{value:new T.Color()}},
+  vertexShader:`attribute vec3 aO;uniform vec3 uOff,uVel;uniform float uAmt;varying float vA;
+  void main(){vec3 B=vec3(18.,12.,24.);vec3 q=(fract(position-uOff/B)-.5)*B;vec3 a=cameraPosition+q,b=a-uVel*(.016+.012*aO.z);
+   vec4 va=viewMatrix*vec4(a,1.),vb=viewMatrix*vec4(b,1.);vec2 d=vb.xy/max(-vb.z,.1)-va.xy/max(-va.z,.1);d=length(d)>1e-5?normalize(d):vec2(0.,1.);
+   vec4 v=mix(va,vb,aO.y);v.xy+=vec2(-d.y,d.x)*aO.x*(.0022+.00075*-va.z);
+   vA=step(aO.z,uAmt*.9+.1)*smoothstep(1.1,2.6,-va.z)*smoothstep(1.,1.6,-vb.z)*(1.-smoothstep(8.,12.,length(q)))*(.35+.65*aO.y);
+   gl_Position=projectionMatrix*v;}`,
+  fragmentShader:`uniform vec3 uC;uniform float uAmt;varying float vA;void main(){if(vA<.01)discard;gl_FragColor=vec4(uC,vA*.5*min(1.,uAmt*2.));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  }`}));
+ rainM.frustumCulled=false;rainM.visible=false;rainM.renderOrder=6;scene.add(rainM);
+ // 雨霧中的車燈光暈：對向白、同向紅
+ const LN=64,lg=new T.BufferGeometry();lg.setAttribute('position',new T.BufferAttribute(new Float32Array(LN*3),3).setUsage(T.DynamicDrawUsage));lg.setAttribute('color',new T.BufferAttribute(new Float32Array(LN*3),3).setUsage(T.DynamicDrawUsage));
+ lampP=new T.Points(lg,new T.PointsMaterial({map:glow.material.map,size:1.5,vertexColors:true,transparent:true,depthWrite:false,blending:T.AdditiveBlending,sizeAttenuation:true,fog:false}));
+ lampP.frustumCulled=false;lampP.visible=false;lampP.renderOrder=5;scene.add(lampP);
+}
+function viewWeather(dt,p){
+ WX.shed+=((shed(G.s)?1:0)-WX.shed)*(dt?min(1,dt*7):1);
+ const r=WX.rain*(1-WX.shed),g=max(WX.rain*.8,WX.fog);
+ U.wet.value=clamp(WX.rain*1.4,0,1)*(1-WX.shed*.8);
+ rainM.visible=r>.03;
+ if(rainM.visible){
+  const u=rainM.material.uniforms,vx=sin(p.h)*G.v,vz=-cos(p.h)*G.v;
+  u.uVel.value.set(-3.2-vx*.55,-15,1.5-vz*.55);
+  WX.fall=((WX.fall||0)+dt)%600;
+  u.uOff.value.set(cam.position.x+3.2*WX.fall,cam.position.y+15*WX.fall,cam.position.z-1.5*WX.fall);
+  u.uAmt.value=r;u.uC.value.copy(U.hor.value).multiplyScalar(1.25);
+  // 板輪與車輪帶起水花
+  if(dt&&!G.dead&&G.v>8&&Math.random()<dt*22*r)puff({x:p.x+cos(p.h)*G.x+(Math.random()-.5)*.3,y:p.y+.06+rampH(G.s,G.x),z:p.z+sin(p.h)*G.x},[vx*.45+(Math.random()-.5)*2,.9+Math.random(),vz*.45+(Math.random()-.5)*2],[.75,.82,.88,.32],.16,.4,7);
+  if(dt)for(const c of cars){const d=c.s-G.s;if(d<2||d>60||abs(c.spd||0)<4||Math.random()>dt*9*r)continue;at(c.s-Math.sign(c.v)*c.hl,Q);const x=(c.cx??c.x)+(Math.random()-.5)*c.hw*1.6;puff({x:Q.x+cos(Q.h)*x,y:Q.y+.25,z:Q.z+sin(Q.h)*x},[(Math.random()-.5)*1.5,.8+Math.random(),(Math.random()-.5)*1.5],[.72,.78,.83,.2],.7,.7)}
+ }
+ lampP.visible=g>.12;
+ if(lampP.visible){
+  const P=lampP.geometry.attributes.position,C=lampP.geometry.attributes.color;let n=0;
+  for(const c of cars){
+   if(c.k==='rock'||c.wreck||n>62)continue;const d=c.s-G.s;if(d<-4||d>260)continue;
+   const opp=c.v<0,two=c.k==='bike'||isTwo(c.k),I=g*(opp?1:c.braking?1.1:.6)*lerp(1,.35,clamp((d-90)/150,0,1));
+   at(c.s-c.hl-.1,Q);
+   for(const o of two?[0]:[-c.hw*.68,c.hw*.68]){const x=(c.cx??c.x)+o;P.setXYZ(n,Q.x+cos(Q.h)*x,Q.y+(two?.8:.78),Q.z+sin(Q.h)*x);if(opp)C.setXYZ(n,I,I*.95,I*.8);else C.setXYZ(n,I,I*.1,I*.06);n++}
+  }
+  lampP.geometry.setDrawRange(0,n);P.needsUpdate=C.needsUpdate=true;
+ }
+}
 function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor(t),1),f=t-i,a=KC[i],b=KC[i+1];
  for(const k of['top','hor','fogA','fogB','sunC','deep','turq'])U[k].value.copy(a[k]).lerp(b[k],f);
  const el=lerp(a.el,b.el,f)*PI/180,az=-.5;U.sun.value.set(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
  sunL.color.copy(U.sunC.value);sunL.intensity=lerp(a.si,b.si,f);hemi.color.copy(a.gs).lerp(b.gs,f);hemi.groundColor.copy(a.gg).lerp(b.gg,f);hemi.intensity=lerp(a.hi,b.hi,f);
+ applyWeather();
  ridges.forEach((m,q)=>m.material.color.copy(U.fogA.value).lerp(tc.copy(U.top.value),.32-.1*q).multiplyScalar(.78+.1*q));isle.material.color.copy(U.hor.value).lerp(tc.copy(U.top.value),.38).multiplyScalar(.72);
  glow.material.color.copy(U.sunC.value).multiplyScalar(.5)}
 
@@ -4587,7 +4701,7 @@ function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor
 let G,mode='home',best=0;try{best=+localStorage.getItem('binhai.best')||0}catch(e){}
 const inp={t:0,key:0,slide:0},cp=new V3(),cl=new V3();
 function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
- bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();
+ bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();planWeather(auto);
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
@@ -4707,11 +4821,11 @@ function view(dt){
  G.shake*=exp(-dt*5);const sh=G.shake*.22+k*k*.006+wobVis*.055;cam.position.set(cp.x+(Math.random()-.5)*sh,cp.y+(Math.random()-.5)*sh,cp.z);cam.up.set(0,1,0);cam.lookAt(cl);G.roll+=((G.dead?0:-G.st*.05-G.sl*.045)-G.roll)*min(1,dt*6);cam.rotateZ(G.roll);
  const fv=(por?70:56)+k*k*(por?9:12)+(G.boost>0?4:0);G.fovv+=(fv-G.fovv)*(dt?min(1,dt*4):1);cam.fov=G.fovv;cam.updateProjectionMatrix();
  // 天空、海、光
- light(G.s-G.d0);U.sea.value=at(G.s+45,{}).y-SEA;seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
+ light(G.s-G.d0);viewWeather(dt,p);U.sea.value=at(G.s+45,{}).y-SEA;seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
  ridges.forEach(m=>m.position.set(cam.position.x,U.sea.value,cam.position.z));isle.position.set(cam.position.x-1900,U.sea.value,cam.position.z-2300);isle.rotation.y=.69;
  for(const b of boats){const u=b.userData;let dz=((u.dz-cam.position.z*-1*.8+G.t*u.v)%1300+1300)%1300;b.position.set(cam.position.x+u.dx-60*sin(u.r+cam.position.z*.002),U.sea.value+.3+sin(G.t+u.r)*.35,cam.position.z+180-dz);b.rotation.set(sin(G.t*.9+u.r)*.04,.3+u.r*.7,sin(G.t*1.1+u.r)*.06)}
  const f=va.set(X+sin(p.h)*17,Y,Z-cos(p.h)*17),tx=60/1536*2;f.x=Math.round(f.x/tx)*tx;f.z=Math.round(f.z/tx)*tx;sunL.target.position.copy(f);sunL.position.copy(f).addScaledVector(U.sun.value,95);
- glow.position.copy(cam.position).addScaledVector(U.sun.value,100);glow.material.opacity=lerp(glow.material.opacity,shed(G.s)?.15:.8,dt?min(1,dt*3):1);
+ glow.position.copy(cam.position).addScaledVector(U.sun.value,100);glow.material.opacity=lerp(glow.material.opacity,shed(G.s)?.15:.8*(1-max(WX.rain,WX.fog)*.85),dt?min(1,dt*3):1);
  pt.material.uniforms.h.value=ren.domElement.height/2/Math.tan(cam.fov*PI/360)}
 let hs='';
 function hud(){if(mode!=='play')return;$('scn').textContent=Math.round(G.score).toLocaleString();$('cb').textContent=G.combo>1?`×${G.combo}`:'';$('spn').textContent=Math.round(G.v*3.6);
@@ -4731,7 +4845,7 @@ const sfx={on:true,duckUntil:0,init(){if(this.c){this.c.resume();return}const A=
   this.amb=c.createGain();this.amb.gain.value=1;this.amb.connect(this.m);
   this.cue=c.createGain();this.cue.gain.value=1;this.cue.connect(this.m);
   const ch=(ty,f,q)=>{const s=c.createBufferSource(),fl=c.createBiquadFilter(),g=c.createGain();s.buffer=b;s.loop=true;fl.type=ty;fl.frequency.value=f;fl.Q.value=q;g.gain.value=0;s.connect(fl).connect(g).connect(this.amb);s.start(0,Math.random()*2);return{s,f:fl.frequency,g:g.gain}};
-  this.w=ch('bandpass',500,.5);this.r=ch('lowpass',170,1);this.q=ch('bandpass',1500,5);this.o=ch('lowpass',420,.4);this.o.g.value=TUNE.audioOceanBaseGain;
+  this.w=ch('bandpass',500,.5);this.r=ch('lowpass',170,1);this.q=ch('bandpass',1500,5);this.o=ch('lowpass',420,.4);this.n=ch('highpass',1500,.3);this.o.g.value=TUNE.audioOceanBaseGain;
   // 階段 2：重機車隊低沉雙缸引擎聲＋左右聲道定位＋超過降音調（微抬諧波使手機喇叭清楚可辨）
   const bo1=c.createOscillator(),bo2=c.createOscillator(),lfo=c.createOscillator(),lg=c.createGain(),bf=c.createBiquadFilter(),bg=c.createGain();
   bo1.type='sawtooth';bo1.frequency.value=68;bo2.type='triangle';bo2.frequency.value=136;
@@ -4750,6 +4864,7 @@ const sfx={on:true,duckUntil:0,init(){if(this.c){this.c.resume();return}const A=
   this.r.s.playbackRate.setTargetAtTime(.5+k,t,.1);
   this.q.g.setTargetAtTime(min(.26,sl*TUNE.audioSlideGain+scr*TUNE.audioScrapeGain),t,.04);
   this.q.f.setTargetAtTime(scr?2600:850+k*700,t,.05);
+  this.n.g.setTargetAtTime(v>1?WX.rain*(1-WX.shed*.75)*TUNE.audioRainGain:0,t,.25);
   this.o.g.setTargetAtTime(TUNE.audioOceanBaseGain+TUNE.audioOceanAmpGain*sin(t*.7),t,.3)},
  setBike(active,dist,lat,ds){if(!this.c||!this.bk)return;const t=this.c.currentTime;if(!active||dist>TUNE.bikeAudioMaxDist){this.bk.g.setTargetAtTime(0,t,.18);return}
   const prox=Math.pow(clamp(1-dist/TUNE.bikeAudioMaxDist,0,1),1.45);
@@ -4982,5 +5097,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,sect,rampA,rampH,ditchAt,rightLim,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,sect,rampA,rampH,ditchAt,rightLim,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
