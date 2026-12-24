@@ -191,6 +191,14 @@ const TUNE={
   rampCurve:0.36,             // 滑壁曲面的彎度（高度 = 彎度 × 距離²）
   rampPull:1.5,               // 滑壁時重力把板子拉回路面的倍率
   ditchEdge:4.85,             // 水溝邊緣的橫向位置（m），超過就摔進去
+  // 跳躍
+  jumpV:5.4,                  // 起跳初速（m/s，最高約 0.91m、滯空約 0.68 秒）
+  jumpClear:0.12,             // 判定跳過障礙時的高度寬容值（m）
+  jumpAirSteer:0.18,          // 空中轉向能力（地面的比例）
+  jumpCool:0.3,               // 落地後到能再次起跳的時間（秒）
+  jumpLandWob:0.27,           // 落地基礎失控增量
+  jumpLandSteerWob:0.15,      // 落地時還在大幅轉向的額外失控增量
+  jumpFlickPx:38,             // 手指往上撥多少像素算起跳
   // 中央槽化線與黃色立竿
   postChance:0.28,            // 每 150m 路段出現中央立竿的機率
   hatchChance:0.24,           // 每 150m 路段只畫斜紋槽化線的機率
@@ -3742,6 +3750,23 @@ function addWobble(baseAmt,isSingleRoad){
  }
 }
 
+// 障礙物頂端高度（m）；小型掉落物只要離地就踢不到
+const HTOP={pothole:.06,gravel:.11,bump:.15,puddle:.03,plate:.07,tarp:.08,pineapple:.4,box:.4,bottle:.35,coconut:.34,tire:.24,pallet:.15,drum:.89,gas:.82},ROCKTOP=.67;
+const overJump=top=>G.air&&G.hopY>max(.04,top-TUNE.jumpClear);
+function jumped(o,name,pts){if(o.jumped)return;o.jumped=1;if(!pts)return;G.jc++;G.jp+=pts;if(pts>=200||!G.jn)G.jn=name}
+function jump(){if(mode==='play'&&!G.dead&&!G.auto)G.jq=.16}
+function updateJump(dt){
+ G.jq=max(0,G.jq-dt);G.land=max(0,G.land-dt);
+ if(G.jq>0&&!G.air&&G.land<=0&&G.hopY<.05&&rampH(G.s,G.x)<.15){
+  G.jq=0;G.air=true;G.hopV=TUNE.jumpV;G.jc=G.jp=0;G.jn='';sfx.hit(1500,240,.1,.5,'bandpass');
+ }
+ if(G.air&&G.hopY<=0&&G.hopV<=0){ // 落地：板子會晃，轉向越大越不穩
+  G.air=false;G.land=TUNE.jumpCool;G.sq=1;G.shake=max(G.shake,.3);sfx.thud(.6);
+  const p=at(G.s,P1);for(let i=0;i<6;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.08,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*3+sin(p.h)*G.v*.4,.5+Math.random(),(Math.random()-.5)*3-cos(p.h)*G.v*.4],[.8,.76,.7,.35],.25,.45);
+  if(G.jc>0){gain(G.jp,G.jc>1?'連續飛越 ×'+G.jc:G.jn);sfx.score()}
+  addWobble(TUNE.jumpLandWob*(1+WX.rain*.25)+TUNE.jumpLandSteerWob*max(0,abs(G.st)-TUNE.wobSteerThresh),false);
+ }
+}
 function updateHazards(dt){
  spawnHazards();
  for(let i=warnProps.length-1;i>=0;i--){
@@ -3814,6 +3839,7 @@ function updateHazards(dt){
   // 玩家判定（只在板子實際壓到時觸發）
   if(G.dead||G.auto)continue;
   if(abs(h.s-G.s)<=h.hl+.32&&abs(h.x-G.x)<=h.hw+.14){
+   if(overJump(HTOP[h.kind]??.3)){jumped(h,h.category==='large'?'飛越障礙':'跳過路面障礙',h.category==='large'?200:h.kind==='gravel'||h.kind==='puddle'?0:60);continue}
    if(h.kind==='pothole'){
     if(!h.hit){
      h.hit=true;
@@ -4746,7 +4772,7 @@ function bendPost(s,dir,amt=1){const o=postBend.get(s)||{a:0,v:0};o.dir=dir;o.ho
 function hitPosts(s0){ // 玩家撞到立竿：減速並晃動，連撞會摔
  const P=TUNE.postGap;
  for(let s=Math.ceil(s0/P)*P;s<=G.s;s+=P){
-  if(!postAt(s)||abs(G.x)>.2)continue;
+  if(!postAt(s)||abs(G.x)>.2||(G.air&&G.hopY>.45))continue;
   bendPost(s,1);sfx.hit(900,160,.12,.4);G.shake=max(G.shake,.35);
   if(!(G.test&&G.god)){G.v=max(4,G.v*TUNE.postSlow);addWobble(TUNE.postWob,false)}
   if(G.dead)return;
@@ -4807,7 +4833,7 @@ function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
- G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null};
+ G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null,air:false,jq:0,jc:0,jp:0,jn:'',land:0};
  nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;nextBikeS=auto?1e9:TUNE.bikeStartS+Math.random()*200;
  sfx.setBike?.(0,200,0,0);
  mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
@@ -4825,7 +4851,7 @@ function step(dt){
  if(G.dead){G.dead+=dt;G.v*=exp(-dt*1.7);G.s+=G.v*dt;G.x=clamp(G.x+G.vx*dt,-LIM,max(LIM,rightLim(G.s)));G.vx*=exp(-dt*2);G.spin+=dt*G.v*.55}
  else{
   const tg=clamp(inp.key||inp.t,-1,1);G.st+=(tg-G.st)*min(1,dt*10);
-  const want=inp.slide&&G.v>6;
+  const want=inp.slide&&G.v>6&&!G.air; // 空中不能甩尾
   if(want&&!G.on){G.on=true;G.dir=abs(tg)>.12?Math.sign(tg):Math.sign(at(G.s+8,P1).k)||1;G.slT=G.slP=0}
   if(!want&&G.on){G.on=false;if(G.slT>.45){G.long=max(G.long,G.slT);if(!G.auto){gain(G.slP,G.slT>1.6?'超長甩尾':'甩尾');sfx.score()}G.boost=.7}}
   if(G.on&&abs(tg)>.35)G.dir=Math.sign(tg);
@@ -4855,8 +4881,8 @@ function step(dt){
   const wobVis=G.wob>TUNE.wobVisualThresh?(G.wob-TUNE.wobVisualThresh)/(1-TUNE.wobVisualThresh):0;
   const wobSteer=wobVis>0?sin(G.t*TUNE.wobFreq)*TUNE.wobSteerAmp*wobVis:0;
   const grip=G.grip??1,slBrake=G.slBrake??1;
-  const w=clamp(G.st+(G.on?G.dir*.22:0)+wobSteer,-1,1)*lerp(min(1.25,11/max(v,1)),min(1.75,20/max(v,1)),a)*grip;
-  G.phi+=(w-p.k*v*.62)*dt;G.phi-=G.phi*(1-min(abs(G.st),1))*2.2*grip*dt;G.phi=clamp(G.phi,-.72,.72);
+  const w=clamp(G.st+(G.on?G.dir*.22:0)+wobSteer,-1,1)*lerp(min(1.25,11/max(v,1)),min(1.75,20/max(v,1)),a)*grip*(G.air?TUNE.jumpAirSteer:1);
+  G.phi+=(w-p.k*v*.62)*dt;G.phi-=G.phi*(1-min(abs(G.st),1))*2.2*grip*(G.air?.3:1)*dt;G.phi=clamp(G.phi,-.72,.72);
   // 滑壁：重力把板子往路面拉，爬高減速、滑下加速
   const wy0=rampH(G.s,G.x);
   if(wy0>.01){const m=rampSlope(G.s,G.x);G.phi=max(-.72,G.phi-9.8*m/(1+m*m)*TUNE.rampPull/max(v,8)*dt)}
@@ -4865,13 +4891,14 @@ function step(dt){
   G.v+=((3.6+G.tk*1.3+(G.boost>0?5:0))*(1-(v/vm)**2)-a*(3.5+v*.2)*slBrake-abs(G.st)*v*.035)*dt;G.v=max(G.v,4);
   if(G.on){G.slT+=dt;G.slP+=v*dt*9}
   if(G.hopY>0||G.hopV>0){G.hopV-=TUNE.hopGravity*dt;G.hopY+=G.hopV*dt;if(G.hopY<=0){G.hopY=0;G.hopV=0}}
+  updateJump(dt);if(G.dead){traffic(dt);return}
   const lat=v*sin(G.phi);G.x+=lat*dt;G.s+=v*cos(G.phi)*dt/max(.6,1-p.k*G.x);
   const rl=G.auto?LIM:rightLim(G.s),wy=rampH(G.s,G.x);
   G.v=max(4,G.v-9.8*(wy-wy0)/max(G.v,6)*.6);
   wallRide(dt,wy);
   if(!G.auto)hitPosts(G.s-G.v*dt);
   if(G.x>LIM&&rl>LIM){
-   if(ditchAt(G.s)&&G.x>TUNE.ditchEdge){if(G.test&&G.god)G.x=TUNE.ditchEdge;else{G.x=5.2;crash('摔進水溝',0)}}
+   if(ditchAt(G.s)&&G.x>TUNE.ditchEdge&&!G.air){if(G.test&&G.god)G.x=TUNE.ditchEdge;else{G.x=5.2;crash('摔進水溝',0)}}
    else if(G.x>rl){G.x=rl;G.phi=min(G.phi,-.03)}
   }else if(abs(G.x)>LIM){const q=Math.sign(G.x),im=max(0,lat*q);G.x=q*LIM;
    if(im>8.5&&!G.auto){crash('撞上'+(q<0?'護欄':'山壁'),-q*3)}
@@ -4882,6 +4909,7 @@ function step(dt){
   }}
  traffic(dt);
  if(!G.dead&&!G.auto)for(const c of cars){const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){
+   if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
    if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
    if(!(G.test&&G.god)){crash(c.illegal&&c.passing?'被逆向超車的車撞上':{rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車'}[c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
   if(!c.seen&&d<-c.hl*.4){c.seen=1;if(e<c.hw+1.15){G.near++;gain(c.v<0?350:c.k==='rock'?120:c.k==='bike'?TUNE.bikeNearScore:220,c.v<0?'驚險會車':c.k==='rock'?'閃過落石':'貼身超車');sfx.whoosh()}}}
@@ -4898,7 +4926,7 @@ function wallRide(dt,y){
   G.wr=0;G.wrN=0;
  }
 }
-function crash(why,vx){G.dead=.001;G.why=why;G.wr=0;G.wrN=0;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);sfx.setBike(0,200,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
+function crash(why,vx){G.dead=.001;G.why=why;G.wr=0;G.wrN=0;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.air=false;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);sfx.setBike(0,200,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
 function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=sc>best;if(nb){best=sc;try{localStorage.setItem('binhai.best',sc)}catch(e){}}
  $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=nb?'新紀錄！':`最佳紀錄 ${best.toLocaleString()}`;
  $('od').replaceChildren(...[['滑到',STOPS[min(G.stop,STOPS.length-1)]],['距離',((G.s-G.d0)/1000).toFixed(2)+' 公里'],['極速',Math.round(G.top*3.6)+' km/h'],['最長甩尾',G.long.toFixed(1)+' 秒']].map(([a,b])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd');t.textContent=a;e.textContent=b;d.append(t,e);return d}));$('over').hidden=false}
@@ -4906,11 +4934,13 @@ function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.clas
 function view(dt){
  const p=at(G.s,P0),rx=cos(p.h),rz=sin(p.h),X=p.x+rx*G.x,Y=p.y+.05*(1-abs(G.x)/ROADW)+.02+(G.hopY||0)+(ditchAt(G.s)&&G.x>TUNE.ditchEdge?-.5:rampH(G.s,G.x)),Z=p.z+rz*G.x,a=abs(G.sl),hd=p.h+G.phi;
  sk.g.position.set(X,Y,Z);sk.g.rotation.y=-hd;sk.tilt.rotation.x=Math.atan(p.g);
+ G.sq=max(0,(G.sq||0)-dt*4.5);G.airP=(G.airP||0)+((G.air?.85:0)-(G.airP||0))*min(1,dt*13); // 空中收腿、落地屈膝
+ sk.lean.rotation.x=G.dead?0:(sk.lean.rotation.x||0)+((G.air?clamp(G.hopV*.045,-.13,.24):0)-(sk.lean.rotation.x||0))*min(1,dt*16);
  const k=(G.v/28);sk.lean.rotation.z=G.dead?0:-G.st*.42*min(k,1)*(1-a*.75);sk.g.rotation.z=0;G.bank=(G.bank||0)+(Math.atan(rampSlope(G.s,G.x))-(G.bank||0))*(dt?min(1,dt*14):1);if(!G.dead)sk.lean.rotation.z+=G.bank*.92;sk.fig.rotation.y=-G.sl*1.15-G.st*.12;
  const wobVis=!G.dead&&G.wob>TUNE.wobVisualThresh?(G.wob-TUNE.wobVisualThresh)/(1-TUNE.wobVisualThresh):0;
  const wobOsc=wobVis>0?sin(G.t*TUNE.wobFreq)*wobVis:0;
  if(G.dead){const q=min(1,G.dead*3);sk.fig.rotation.x=-G.spin;sk.fig.position.y=.35*q+abs(sin(G.spin))*.35*min(1,G.v/4);sk.deck.position.set(.6*q*2,.25*sin(min(G.dead*2.5,PI)),-G.dead*1.2);sk.deck.rotation.y=0;pose(.8,0,0,0)}
- else{sk.fig.rotation.x=0;sk.fig.position.y=0;sk.deck.position.set(0,0,0);sk.deck.rotation.y=wobOsc*.28;sk.deck.rotation.z=G.st*.12+wobOsc*.18;pose(G.tk*(1-a),G.sl,sin(G.t*21)*.006*k+sin(G.t*2.1)*.008,wobVis)}
+ else{sk.fig.rotation.x=0;sk.fig.position.y=0;sk.deck.position.set(0,0,0);sk.deck.rotation.y=wobOsc*.28;sk.deck.rotation.z=G.st*.12+wobOsc*.18;pose(clamp(max(G.tk*(1-a),G.airP,(G.sq||0)*.9),0,1),G.sl,sin(G.t*21)*.006*k+sin(G.t*2.1)*.008,wobVis)}
  sk.head.rotation.y=G.sl*1.0-.0+(1-a)*.0;sk.head.rotation.x=G.tk*.15;
  if(dt&&sk.wheels)for(const w of sk.wheels)w.rotation.x-=G.v*dt/.045;
  // 甩尾煙、胎痕
@@ -4991,16 +5021,27 @@ const sfx={on:true,duckUntil:0,init(){if(this.c){this.c.resume();return}const A=
  bell(){if(!this.c)return;const c=this.c,t=c.currentTime;this.duck(.68,TUNE.audioDuckLevel);[784,1175].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(0,t+i*.12);g.gain.linearRampToValueAtTime(TUNE.audioBellGain,t+i*.12+.01);g.gain.exponentialRampToValueAtTime(.001,t+i*.12+.7);o.connect(g).connect(this.cue||this.m);o.start(t+i*.12);o.stop(t+i*.12+.8)})}};
 
 /* ---------- 操作 ---------- */
-let sp=null,ox=0;const hold=new Set(),keys={};
+let sp=null,ox=0,fl=null;const hold=new Set(),keys={};
 const knob=(x,y)=>{const e=$('st');e.style.left=x+'px';e.style.top=y+'px';e.firstElementChild.style.transform=`translateX(${inp.t*42}px)`};
 function down(e,btn){if(mode!=='play')return;e.preventDefault();sfx.init();try{e.currentTarget.setPointerCapture(e.pointerId)}catch(x){}
  if(btn||sp!==null){hold.add(e.pointerId);inp.slide=1}
  if(sp===null){sp=e.pointerId;ox=e.clientX;inp.t=0;if(!btn){$('st').classList.add('on');knob(ox,e.clientY)}}}
-function move(e){if(e.pointerId!==sp)return;const R_=clamp(innerWidth*.17,54,84);let d=e.clientX-ox;if(d>R_){ox=e.clientX-R_;d=R_}if(d<-R_){ox=e.clientX+R_;d=-R_}const v=d/R_;inp.t=Math.sign(v)*Math.pow(abs(v),1.25);if($('st').classList.contains('on'))knob(ox,e.clientY)}
+// 往上快撥＝跳躍：短時間內以垂直方向為主的移動才算，拖曳轉向不會誤觸
+function flick(e){
+ const n=e.timeStamp;
+ if(!fl||fl.id!==e.pointerId||n-fl.t>150||e.clientY>fl.y){fl={id:e.pointerId,x:e.clientX,y:e.clientY,t:n,off:fl&&fl.id===e.pointerId&&n<fl.off?fl.off:0};return}
+ const up_=fl.y-e.clientY;
+ if(n>=fl.off&&up_>TUNE.jumpFlickPx&&up_>abs(e.clientX-fl.x)*1.6){jump();fl={id:e.pointerId,x:e.clientX,y:e.clientY,t:n,off:n+350}}
+}
+function move(e){if(mode==='play'&&(e.pointerId===sp||hold.has(e.pointerId)))flick(e);if(e.pointerId===sp)steer(e)}
+function steer(e){const R_=clamp(innerWidth*.17,54,84);let d=e.clientX-ox;if(d>R_){ox=e.clientX-R_;d=R_}if(d<-R_){ox=e.clientX+R_;d=-R_}const v=d/R_;inp.t=Math.sign(v)*Math.pow(abs(v),1.25);if($('st').classList.contains('on'))knob(ox,e.clientY)}
 function up(e){hold.delete(e.pointerId);if(!hold.size&&!keys.sl)inp.slide=0;if(e.pointerId===sp){sp=null;inp.t=0;$('st').classList.remove('on')}}
 for(const[id,b]of[['c',0],['sl',1]]){const el=$(id);el.addEventListener('pointerdown',e=>down(e,b));el.addEventListener('pointermove',move);for(const n of['pointerup','pointercancel','lostpointercapture'])el.addEventListener(n,up)}
+{const j=$('jp');j.addEventListener('pointerdown',e=>{if(mode!=='play')return;e.preventDefault();sfx.init();jump();j.classList.add('on');try{j.setPointerCapture(e.pointerId)}catch(x){}
+  if(sp===null){sp=e.pointerId;ox=e.clientX;inp.t=0}});
+ j.addEventListener('pointermove',e=>{if(e.pointerId===sp)steer(e)});for(const n of['pointerup','pointercancel','lostpointercapture'])j.addEventListener(n,e=>{j.classList.remove('on');up(e)})}
 for(const n of['touchmove','gesturestart','contextmenu'])document.addEventListener(n,e=>e.preventDefault(),{passive:false});
-addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(mode==='play'){if(k==='arrowleft'||k==='a')keys.l=1;else if(k==='arrowright'||k==='d')keys.r=1;else if(k===' '){keys.sl=1;inp.slide=1}else if(k==='p'||k==='escape')pause();else return;inp.key=(keys.r||0)-(keys.l||0);e.preventDefault()}else if(mode==='pause'&&(k==='p'||k==='escape'))resume()});
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(mode==='play'){if(k==='arrowleft'||k==='a')keys.l=1;else if(k==='arrowright'||k==='d')keys.r=1;else if(k===' '){keys.sl=1;inp.slide=1}else if(k==='arrowup'||k==='w'){if(!e.repeat)jump()}else if(k==='p'||k==='escape')pause();else return;inp.key=(keys.r||0)-(keys.l||0);e.preventDefault()}else if(mode==='pause'&&(k==='p'||k==='escape'))resume()});
 addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=0;if(k==='arrowright'||k==='d')keys.r=0;if(k===' '){keys.sl=0;if(!hold.size)inp.slide=0}inp.key=(keys.r||0)-(keys.l||0)});
 function clearInp(){sp=null;hold.clear();keys.l=keys.r=keys.sl=0;inp.t=inp.key=inp.slide=0;$('st').classList.remove('on')}
 function start(){sfx.init();clearInp();reset(false);mode='play';$('home').hidden=$('over').hidden=true;document.body.classList.add('play');$('pop').style.opacity=0;document.activeElement?.blur();pop('花蓮出發','目標：台東')}
@@ -5201,5 +5242,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
