@@ -305,8 +305,10 @@ function lit(o,shore){const m=new T.MeshLambertMaterial(o);m.onBeforeCompile=s=>
    float leaf=smoothstep(0.,.06,diffuseColor.g-max(diffuseColor.r*.92,diffuseColor.b));
    outgoingLight+=diffuseColor.rgb*uSunC*leaf*pow(max(dot(dd,uSun),0.),2.)*.9;
    ${shore?SHORE_GLSL:''}
-   outgoingLight=haze(outgoingLight,dd,ll);
-   #include <opaque_fragment>`)};m.customProgramCacheKey=()=>'l'+(shore?2:0);return m}
+   // 頂點色紅色超過 2.9 代表 LED 燈點：自行發光並閃爍，霧中也比較看得見
+   if(diffuseColor.r>2.9){float on=step(.45,fract(uT*1.25));outgoingLight=mix(haze(vec3(.10,.035,.012),dd,ll),mix(vec3(2.1,.62,.02),haze(vec3(2.1,.62,.02),dd,ll),.45),on);}
+   else outgoingLight=haze(outgoingLight,dd,ll);
+   #include <opaque_fragment>`)};m.customProgramCacheKey=()=>'lb'+(shore?2:0);return m}
 // 山壁岩層、水泥擋土牆水痕青苔、泥土與草坡著色器（世界座標＋公路里程 meta，零 UV 拉伸）
 function makeTerrainMat(){
  const m=new T.MeshLambertMaterial({vertexColors:true,side:T.FrontSide});
@@ -1226,7 +1228,20 @@ function buildChunk(ci){
  for(let s=Math.ceil(s0/30)*30;s<s0+CL;s+=30){if(inShed(s)||inShed(s+30)||s<30)continue;const p=at(s),q=at(s+30),xa=poleX(s),xb=poleX(s+30),ya=xa>7?rightH(p,s,xa,side(p,xa,1))-.3:0,yb=xb>7?rightH(q,s+30,xb,side(q,xb,1))-.3:0,f=F(p,xa,ya);g.cyl(f,0,0,0,.17,.11,8.6,6,K.conc);g.box(f,0,7.7,0,1.9,.12,.12,K.post);for(let u=0;u<4;u++)g.box(f,0,.6+u*.4,0,.36,.2,.36,u%2?K.blk:K.yel);if(h2(s,1)<.3)g.cyl(f,.42,6,0,.25,.25,.85,7,K.post);
   for(const x of[-.85,.85,0]){let a=null;for(let u=0;u<=6;u++){const t=u/6,X=lerp(p.x+cos(p.h)*(xa+x),q.x+cos(q.h)*(xb+x),t)-O.x,Y=lerp(p.y+ya,q.y+yb,t)+(x?7.85:6.9)-sin(t*PI)*.7-O.y,Z=lerp(p.z+sin(p.h)*(xa+x),q.z+sin(q.h)*(xb+x),t)-O.z;const b=[X,Y,Z];if(a)g.quad(a,b,[X,Y+.035,Z],[a[0],a[1]+.035,a[2]],K.blk);a=b}}}
  // 急彎標誌與反光鏡
- for(let i=0;i<n;i+=3){const s=s0+i*DS,p=at(s);if(abs(p.k)<1/62||inShed(s)||(p.k<0&&(ditchAt(s)||rampA(s-2)>0||rampA(s+2)>0)))continue;const o=p.k>0?-5.35:5.45,f=F(p,o,0,p.k>0?.5:-.5),d=p.k>0?1:-1;g.box(f,0,0,0,.08,1.2,.08,K.post);g.box(f,0,1,0,.72,.78,.05,K.red);const z=.035;for(const e of[-.13,.15]){g.quad(f((e-.12)*d,1.68,z),f((e+.05)*d,1.68,z),f((e+.21)*d,1.39,z),f((e+.04)*d,1.39,z),mul(K.white,1.3));g.quad(f((e-.12)*d,1.1,z),f((e+.05)*d,1.1,z),f((e+.21)*d,1.39,z),f((e+.04)*d,1.39,z),mul(K.white,1.3))}
+ // 台灣的彎道導引標誌：橘黃底、單一黑色粗箭頭，LED 款另有會閃的燈點、太陽能板與控制箱
+ const curveSign=(f,d,led_)=>{
+  const Y=1.78,z=.036,amb=col('#f59a0c'),led=[3.2,1,.1];
+  g.cyl(f,0,0,-.06,.045,.045,2.45,8,K.post);
+  g.box(f,0,Y-.5,0,.76,1,.05,K.post);
+  g.quad(f(-.38,Y-.5,z-.006),f(.38,Y-.5,z-.006),f(.38,Y+.5,z-.006),f(-.38,Y+.5,z-.006),amb);
+  for(const u of[-1,1])g.quad(f(-.31*d,Y+.45*u,z),f(.03*d,Y+.45*u,z),f(.33*d,Y,z),f(-.01*d,Y,z),K.blk);
+  g.box(f,0,.36,0,.13,.13,.03,mul(amb,1.3));
+  if(!led_)return; // 只有部分彎道是 LED 款
+  for(let k=-4;k<=4;k++){const y=Y+k*.09,x=(.16-abs(k)*.0745)*d,q=.026;g.quad(f(x-q,y-q,z+.006),f(x+q,y-q,z+.006),f(x+q,y+q,z+.006),f(x-q,y+q,z+.006),led)}
+  g.quad(f(-.27,2.4,.14),f(.27,2.4,.14),f(.27,2.56,-.2),f(-.27,2.56,-.2),K.blk);
+  g.box(f,0,1.06,0,.44,.17,.12,K.blk);
+ };
+ for(let i=0;i<n;i+=3){const s=s0+i*DS,p=at(s);if(abs(p.k)<1/62||inShed(s)||(p.k<0&&(ditchAt(s)||rampA(s-2)>0||rampA(s+2)>0)))continue;const o=p.k>0?-5.35:5.45,f=F(p,o,0,p.k>0?.5:-.5),d=p.k>0?1:-1;curveSign(f,d,h2(floor(s/120)+seed,77)<.55);
   if(i%9===0&&h2(s,3)<.5){const m=F(p,p.k>0?-5.5:5.6,0,p.k>0?.7:-.7);g.cyl(m,0,0,-.15,.06,.06,2.9,6,K.org);const c=[];for(let u=0;u<14;u++)c.push([cos(u/14*2*PI),sin(u/14*2*PI)]);for(let u=0;u<14;u++){const a=c[u],b=c[(u+1)%14];g.tri(m(a[0]*.52,2.7+a[1]*.52,.02),m(b[0]*.52,2.7+b[1]*.52,.02),m(0,2.7,.02),K.org);g.tri(m(a[0]*.42,2.7+a[1]*.42,.06),m(b[0]*.42,2.7+b[1]*.42,.06),m(0,2.7,.14),col('#a9c4d8'))}}}
  // 路邊小物：土地公廟、小攤
  const extra=h2(ci,77),sx=s0+30,px=at(sx);
