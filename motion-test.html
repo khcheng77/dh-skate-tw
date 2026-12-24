@@ -62,7 +62,7 @@ body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #
  <div id="err" role="alert" hidden></div>
  <ul>
   <li>筆電放在電視下方或桌上，鏡頭朝向你。</li>
-  <li>往後站約 2 到 3 公尺，讓鏡頭拍到頭和腳。</li>
+  <li>站在鏡頭前約 1 公尺，拍到頭和肩膀就可以，不用拍到腳。</li>
   <li>光線要夠，旁邊先不要有人走動。</li>
   <li>跳躍前確認四周沒有東西，地板不滑。</li>
  </ul>
@@ -91,7 +91,7 @@ body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #
 </div></main>
 
 <video id="v" playsinline muted hidden></video>
-<script src="motion.js"></script>
+<script src="motion.js?v=2"></script>
 <script>
 'use strict';
 const VER='1.5.0',LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+VER,
@@ -153,7 +153,7 @@ function handle(lm,t,wall){
 }
 
 /* ---------- 引導檢測：隨機出題，量成功率、誤判、反應時間 ---------- */
-const ACT={L:'往左',R:'往右',C:'蹲低',J:'跳！'},NAME={L:'往左',R:'往右',C:'蹲低',J:'跳躍',S:'站著不動'};
+const ACT={L:'往左',R:'往右',C:'蹲低！',J:'跳！'},NAME={L:'往左',R:'往右',C:'蹲低',J:'跳躍',S:'站著不動'};
 function begin(){
  if(!last||!last.ready)return;
  const q=['L','L','L','R','R','R','C','C','C','C','J','J','J','J','J','J','S','S'];
@@ -181,7 +181,7 @@ function finish(){
  const verdict=f>=25&&okA&&bad<=1?'可以接進遊戲。':f<25?'辨識速度偏低，接進遊戲前要先省效能。':'速度夠，動作判定還要再調整。';
  $('rs').textContent=verdict+(load?'':' 建議勾選「背景同時跑遊戲」再測一次，才是接近實際的狀況。');
  $('rt').replaceChildren(...rows.map(r=>{const tr=document.createElement('tr');for(const x of[NAME[r.k],r.g+'／'+r.n,r.ms===null?'–':r.ms+' 毫秒']){const td=document.createElement('td');td.textContent=x;tr.append(td)}return tr}));
- $('rep').value=['體感測試結果'+(load?'（背景同時跑遊戲）':'（只跑辨識）'),...rows.map(r=>`${NAME[r.k]}：${r.g}/${r.n}，平均反應 ${r.ms===null?'–':r.ms+'ms'}`),`誤判：跳躍 ${T.extra.J} 次、蹲低 ${T.extra.C} 次`,`每秒辨識 ${f.toFixed(0)} 次，單次 ${inf.toFixed(1)}ms，鏡頭到判定 ${l===null?'無法量測':l.toFixed(0)+'ms'}，畫面 ${rfps().toFixed(0)} FPS`,`運算 ${deleg}，鏡頭 ${v.videoWidth}×${v.videoHeight}，螢幕 ${innerWidth}×${innerHeight}`,navigator.userAgent].join('\n');
+ $('rep').value=['體感測試結果，'+(mo.ref&&mo.ref.full?'全身模式':'上半身模式')+(load?'（背景同時跑遊戲）':'（只跑辨識）'),...rows.map(r=>`${NAME[r.k]}：${r.g}/${r.n}，平均反應 ${r.ms===null?'–':r.ms+'ms'}`),`誤判：跳躍 ${T.extra.J} 次、蹲低 ${T.extra.C} 次`,`每秒辨識 ${f.toFixed(0)} 次，單次 ${inf.toFixed(1)}ms，鏡頭到判定 ${l===null?'無法量測':l.toFixed(0)+'ms'}，畫面 ${rfps().toFixed(0)} FPS`,`運算 ${deleg}，鏡頭 ${v.videoWidth}×${v.videoHeight}，螢幕 ${innerWidth}×${innerHeight}`,navigator.userAgent].join('\n');
  stop();$('res').hidden=false;beep(990,.3);
 }
 function again(){$('res').hidden=true;begin()}
@@ -191,11 +191,12 @@ const rate=a=>a.length>5?(a.length-1)*1000/(a[a.length-1]-a[0]):0,fps=()=>rate(t
 const BONE=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
 function say(a,b=''){const k=a+'|'+b;if(say.k===k)return;say.k=k;const s=document.createElement('small');s.textContent=b;$('say').replaceChildren(document.createTextNode(a),s)}
 function guide(o,now){
- if(!o||!o.seen)return say('看不到你','往後站，讓鏡頭拍到全身');
- if(!o.ready)return o.p&&o.p.hands?say('手放下','站直，準備校正'):say(o.calib>.05?'站好別動':'站直','校正中 '+Math.round(o.calib*100)+'%'+(o.feet?'':'　拍不到腳，再退後一點'));
+ if(!o||!o.seen)return say('看不到你','讓鏡頭拍到頭和肩膀');
+ if(!o.ready)return o.p&&o.p.hands?say('手放下','站直，準備校正'):o.frame?say(...FR[o.frame]):say(o.calib>.05?'站好別動':'站直','校正中 '+Math.round(o.calib*100)+'%'+(o.feet?'　全身模式':'　上半身模式'));
  if(test){const T=test,k=T.q[T.i],n=`${Math.max(T.i+1,1)}／${T.q.length}`;if(T.phase==='go')return say(k==='S'?'別動':ACT[k],n);return say(T.i<0?'準備':'站回中間',T.i<0?'照著大字做動作':n)}
- say(o.air||flash.J>now?'跳':o.crouch?'蹲低':o.steer<-.3?'往左':o.steer>.3?'往右':'站直','舉手開始檢測'+(o.feet?'':'　目前拍不到腳，跳躍較容易誤判'));
+ say(o.air||flash.J>now?'跳':o.crouch?'蹲低':o.steer<-.3?'往左':o.steer>.3?'往右':'站直','舉手開始檢測　'+(o.full?'全身模式':'上半身模式'));
 }
+const FR={back:['退後一點','頭上和肩膀下方都要留一點空間'],up:['鏡頭抬高','把筆電螢幕往後仰一點，頭上要留跳躍空間'],down:['鏡頭壓低','把筆電螢幕往前傾一點，肩膀下方要留蹲低空間']};
 let ui=0;
 function draw(now){
  if(!running)return;requestAnimationFrame(draw);push(frames,now,90);
