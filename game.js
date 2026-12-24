@@ -276,7 +276,11 @@ function rampH(s,x){
  return A*TUNE.rampCurve*u*u+(1-A)*wall;
 }
 const rampSlope=(s,x)=>(rampH(s,x+.05)-rampH(s,x-.05))/.1;
-function rightLim(s){const A=rampA(s);return A>0?LIM+TUNE.rampReach*A*A:ditchAt(s)?5.2:LIM}
+// 體感模式的難度調整；一般模式維持原值
+const EZ={on:false,v:1,gap:1,curve:.62,wob:1,jumpV:0,clear:0};
+function setMotion(on){Object.assign(EZ,on?{on:true,v:.74,gap:1.7,curve:.36,wob:.6,jumpV:.6,clear:.16}:{on:false,v:1,gap:1,curve:.62,wob:1,jumpV:0,clear:0})}
+function rightLim(s){if(EZ.on&&ditchAt(s))return LIM; // 體感模式不會摔進水溝
+ const A=rampA(s);return A>0?LIM+TUNE.rampReach*A*A:ditchAt(s)?5.2:LIM}
 const poleX=s=>rampA(s)>0||rampA(s-3)>0||rampA(s+3)>0?8.6:6.1;
 const hasPole=s=>s>=30&&s%30===0&&![s,s+4,s-4,s+30,s+34,s+26].some(shed);
 function newRoad(seed){secCache.clear();rr=rng(seed);R={x:[0],y:[0],z:[0],h:[0],k:[0],kt:0,left:70,last:1}}
@@ -2337,7 +2341,7 @@ function updateBikePacksSpawn(){
   if(!canSeePack(sTail,sHead))continue;
   if(hasConflictForPack(sTail,sHead))continue;
   spawnBikePack(sTail);
-  nextBikeS=sTail+lerp(TUNE.bikeGapMin,TUNE.bikeGapMax,Math.random());
+  nextBikeS=sTail+lerp(TUNE.bikeGapMin,TUNE.bikeGapMax,Math.random())*EZ.gap;
   return;
  }
 }
@@ -2661,7 +2665,7 @@ function traffic(dt){
    if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v);
   }
   const gap=isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(s<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,s)):lerp(60,42,clamp((s-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
-  nextCar+=gap}
+  nextCar+=gap*EZ.gap}
 
  // 更新車隊（整隊共用速度、隊形鎖定、讓路與急彎縮排）
  updateBikePacks(dt);
@@ -3737,12 +3741,12 @@ function spawnHazards(){
    }
   }
   const gap=isIntro?lerp(TUNE.introHazardGapMin,TUNE.introHazardGapMax,Math.random()):(s<TUNE.hazardDenseS?lerp(134,94,sm(TUNE.introSafeS,TUNE.hazardDenseS,s)):lerp(42,29,clamp((s-TUNE.hazardDenseS)/3500,0,1)))*(.68+Math.random()*.64);
-  nextHazardS+=gap;
+  nextHazardS+=gap*EZ.gap;
  }
 }
 
 function addWobble(baseAmt,isSingleRoad){
- const speedMult=clamp(G.v/TUNE.wobSpeedRef,.55,1.35);
+ const speedMult=clamp(G.v/TUNE.wobSpeedRef,.55,1.35)*EZ.wob;
  const wasCalm=G.wob<.1;
  let next=G.wob+baseAmt*speedMult;
  if(isSingleRoad&&wasCalm)next=min(next,TUNE.wobSingleCap);
@@ -3756,13 +3760,13 @@ function addWobble(baseAmt,isSingleRoad){
 
 // 障礙物頂端高度（m）；小型掉落物只要離地就踢不到
 const HTOP={pothole:.06,gravel:.11,bump:.15,puddle:.03,plate:.07,tarp:.08,pineapple:.4,box:.4,bottle:.35,coconut:.34,tire:.24,pallet:.15,drum:.89,gas:.82},ROCKTOP=.67;
-const overJump=top=>G.air&&G.hopY>max(.04,top-TUNE.jumpClear);
+const overJump=top=>G.air&&G.hopY>max(.04,top-TUNE.jumpClear-EZ.clear);
 function jumped(o,name,pts){if(o.jumped)return;o.jumped=1;if(!pts)return;G.jc++;G.jp+=pts;if(pts>=200||!G.jn)G.jn=name}
 function jump(){if(mode==='play'&&!G.dead&&!G.auto)G.jq=.16}
 function updateJump(dt){
  G.jq=max(0,G.jq-dt);G.land=max(0,G.land-dt);
  if(G.jq>0&&!G.air&&G.land<=0&&G.hopY<.05&&rampH(G.s,G.x)<.15){
-  G.jq=0;G.air=true;G.hopV=TUNE.jumpV;G.jc=G.jp=0;G.jn='';sfx.hit(1500,240,.1,.5,'bandpass');
+  G.jq=0;G.air=true;G.hopV=TUNE.jumpV+EZ.jumpV;G.jc=G.jp=0;G.jn='';sfx.hit(1500,240,.1,.5,'bandpass');
  }
  if(G.air&&G.hopY<=0&&G.hopV<=0){ // 落地：板子會晃，轉向越大越不穩
   G.air=false;G.land=TUNE.jumpCool;G.sq=1;G.shake=max(G.shake,.3);sfx.thud(.6);
@@ -3857,7 +3861,7 @@ function updateHazards(dt){
    }else if(h.kind==='gravel'){
     G.onGravel=true;
     G.grip=min(G.grip,TUNE.gravelGrip);
-    const speedMult=clamp(G.v/TUNE.wobSpeedRef,.55,1.35);
+    const speedMult=clamp(G.v/TUNE.wobSpeedRef,.55,1.35)*EZ.wob;
     G.wob=min(TUNE.wobSingleCap,G.wob+TUNE.gravelWobRate*speedMult*dt);
     if(G.wob>=TUNE.wobSavePeak)G.wobHigh=true;
     if(Math.random()<dt*26){
@@ -4838,7 +4842,7 @@ function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
  G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null,air:false,jq:0,jc:0,jp:0,jn:'',land:0};
- nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;nextBikeS=auto?1e9:TUNE.bikeStartS+Math.random()*200;
+ nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;nextBikeS=auto?1e9:TUNE.bikeStartS*EZ.gap+Math.random()*200;
  sfx.setBike?.(0,200,0,0);
  mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
  stream(G.s,true);G.snap=true;pose(0,0,0)}
@@ -4894,12 +4898,12 @@ function step(dt){
   const wobSteer=wobVis>0?sin(G.t*TUNE.wobFreq)*TUNE.wobSteerAmp*wobVis:0;
   const grip=G.grip??1,slBrake=G.slBrake??1;
   const w=clamp(G.st+(G.on?G.dir*.22:0)+wobSteer,-1,1)*lerp(min(1.25,11/max(v,1)),min(1.75,20/max(v,1)),a)*grip*(G.air?TUNE.jumpAirSteer:1);
-  G.phi+=(w-p.k*v*.62)*dt;G.phi-=G.phi*(1-min(abs(G.st),1))*2.2*grip*(G.air?.3:1)*dt;G.phi=clamp(G.phi,-.72,.72);
+  G.phi+=(w-p.k*v*EZ.curve)*dt;G.phi-=G.phi*(1-min(abs(G.st),1))*2.2*grip*(G.air?.3:1)*dt;G.phi=clamp(G.phi,-.72,.72);
   // 滑壁：重力把板子往路面拉，爬高減速、滑下加速
   const wy0=rampH(G.s,G.x);
   if(wy0>.01){const m=rampSlope(G.s,G.x);G.phi=max(-.72,G.phi-9.8*m/(1+m*m)*TUNE.rampPull/max(v,8)*dt)}
   G.tk+=((abs(G.st)<.3&&!G.on&&v>13?1:0)-G.tk)*min(1,dt*3.5);
-  const vm=lerp(27,33,min((G.s-G.d0)/6000,1));G.boost=max(0,G.boost-dt);
+  const vm=lerp(27,33,min((G.s-G.d0)/6000,1))*EZ.v;G.boost=max(0,G.boost-dt);
   G.v+=((3.6+G.tk*1.3+(G.boost>0?5:0))*(1-(v/vm)**2)-a*(3.5+v*.2)*slBrake-abs(G.st)*v*.035)*dt;G.v=max(G.v,4);
   if(G.on){G.slT+=dt;G.slP+=v*dt*9}
   if(G.hopY>0||G.hopV>0){G.hopV-=TUNE.hopGravity*dt;G.hopY+=G.hopV*dt;if(G.hopY<=0){G.hopY=0;G.hopV=0}}
@@ -4940,8 +4944,9 @@ function wallRide(dt,y){
  }
 }
 function crash(why,vx){G.dead=.001;G.why=why;G.wr=0;G.wrN=0;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.air=false;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);sfx.setBike(0,200,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
-function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=sc>best;if(nb){best=sc;try{localStorage.setItem('binhai.best',sc)}catch(e){}}
- $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=nb?'新紀錄！':`最佳紀錄 ${best.toLocaleString()}`;
+let bestM=0;try{bestM=+localStorage.getItem('binhai.best.motion')||0}catch(e){}
+function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=sc>(EZ.on?bestM:best);if(nb){if(EZ.on)bestM=sc;else best=sc;try{localStorage.setItem(EZ.on?'binhai.best.motion':'binhai.best',sc)}catch(e){}}
+ $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=nb?'新紀錄！':`${EZ.on?'體感':''}最佳紀錄 ${(EZ.on?bestM:best).toLocaleString()}`;
  $('od').replaceChildren(...[['滑到',STOPS[min(G.stop,STOPS.length-1)]],['距離',((G.s-G.d0)/1000).toFixed(2)+' 公里'],['極速',Math.round(G.top*3.6)+' km/h'],['最長甩尾',G.long.toFixed(1)+' 秒']].map(([a,b])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd');t.textContent=a;e.textContent=b;d.append(t,e);return d}));$('over').hidden=false}
 
 function view(dt){
@@ -5060,6 +5065,10 @@ function clearInp(){sp=null;hold.clear();keys.l=keys.r=keys.sl=0;inp.t=inp.key=i
 function start(){sfx.init();clearInp();reset(false);mode='play';$('home').hidden=$('over').hidden=true;document.body.classList.add('play');$('pop').style.opacity=0;document.activeElement?.blur();pop('花蓮出發','目標：台東')}
 function pause(){if(mode!=='play'||G.dead)return;mode='pause';clearInp();sfx.set(0,0,0);sfx.setBike(0,200,0,0);$('hold').hidden=false}
 function resume(){mode='play';$('hold').hidden=true;document.activeElement?.blur()}
+function goHome(){clearInp();reset(true);mode='home';$('over').hidden=$('hold').hidden=true;$('home').hidden=false;document.body.classList.remove('play');sfx.set(0,0,0);sfx.setBike(0,200,0,0)}
+// 給體感模式（motion-game.js）用的介面
+window.__GAME={start,pause,resume,goHome,jump,clearInp,setMotion,inp,mode:()=>mode,dead:()=>!!(G&&G.dead),audio:()=>sfx.init(),beep:(f,g)=>sfx.hit(f,f,.09,g||.25,'bandpass'),
+ light(){postForced=true;postOn=false;pr=min(pr,1.25);size()}};
 $('go').onclick=$('again').onclick=start;$('res2').onclick=resume;$('pa').onclick=pause;
 $('mu').onclick=()=>{sfx.on=!sfx.on;$('mu').classList.toggle('off',!sfx.on);if(sfx.c)sfx.m.gain.value=sfx.on?TUNE.audioMasterGain:0};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();sfx.c?.suspend()}else sfx.c?.resume()});
