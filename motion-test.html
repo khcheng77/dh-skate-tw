@@ -43,7 +43,7 @@ h1{font-size:clamp(28px,4.5vw,44px);margin:0 0 14px;line-height:1.2}
 /* 背景跑遊戲時：鏡頭縮到角落，文字加底色 */
 body.load #stage{grid-template-columns:minmax(0,1fr) minmax(300px,420px)}
 body.load #cam{position:absolute;left:0;bottom:0;width:auto;height:36%;max-width:60%;border:3px solid #fff;border-radius:12px}
-body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #say{font-size:clamp(30px,3.4vw,54px)}
+body.load #side{background:#10181df2;border-radius:14px;padding:18px}body.load #say{font-size:clamp(30px,3.4vw,54px)}
 /* 結果 */
 #res{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:28px;display:grid;place-items:center}
 #res>div{width:min(760px,100%)}
@@ -51,7 +51,16 @@ body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #
 #res th,#res td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
 #res p{font-size:19px;line-height:1.7}
 #rep{width:100%;height:150px;background:#0008;color:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;font:15px/1.6 inherit}
-@media (max-width:760px){#stage,body.load #stage{grid-template-columns:1fr;grid-template-rows:minmax(0,42vh) 1fr;padding:12px;gap:12px}body.load #cam{height:70%}#intro>div{padding:20px}}
+/* 手機橫放：矮畫面收緊，全部內容要放得下 */
+@media (max-height:520px) and (orientation:landscape){
+ #stage{padding:10px 14px;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}body.load #stage{grid-template-columns:minmax(0,1fr) minmax(0,.95fr)}
+ #side{gap:7px}#say{font-size:46px;min-height:1.75em}body.load #say{font-size:36px}#say small{font-size:15px;margin-top:.15em}body.load #side{padding:8px 12px}
+ .bar{height:18px}.lab{font-size:13px;margin-bottom:2px}.lights{gap:8px}.lights div{padding:4px;font-size:17px;border-width:2px}.lights span{font-size:12px}
+ #stat{font-size:12.5px;grid-template-columns:auto 1fr auto 1fr;gap:1px 10px}#side .row{gap:8px}#side .row button{padding:6px 12px;font-size:14px}#side .row label{font-size:14px}
+ #intro{padding:10px}#intro>div{padding:14px 22px}#intro ul{font-size:15px;line-height:1.55;margin-bottom:10px}h1{font-size:26px;margin-bottom:6px}.go{font-size:19px;padding:9px 24px}#intro .note{font-size:12.5px;line-height:1.5;margin-top:9px}
+ #res{padding:12px 20px}#res table{font-size:15px;margin-bottom:8px}#res th,#res td{padding:4px 8px}#res p{font-size:15px;line-height:1.5;margin:0 0 8px}#rep{height:80px;font-size:12px}
+}
+@media (max-width:760px) and (orientation:portrait){#stage,body.load #stage{grid-template-columns:1fr;grid-template-rows:minmax(0,42vh) 1fr;padding:12px;gap:12px}body.load #cam{height:70%}#intro>div{padding:20px}}
 </style>
 </head>
 <body>
@@ -61,13 +70,13 @@ body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #
  <h1>體感測試</h1>
  <div id="err" role="alert" hidden></div>
  <ul>
-  <li>筆電放在電視下方或桌上，鏡頭朝向你。</li>
+  <li>手機橫放立在電視前面，前鏡頭朝向你。用筆電也可以。</li>
   <li>站在鏡頭前約 1 公尺，拍到頭和肩膀就可以，不用拍到腳。</li>
   <li>光線要夠，旁邊先不要有人走動。</li>
   <li>跳躍前確認四周沒有東西，地板不滑。</li>
  </ul>
  <button class="go" id="go" type="button">開啟鏡頭</button>
- <p class="note">鏡頭影像只在這台電腦上處理，不會上傳。辨識功能使用 Google MediaPipe，它會把效能與使用統計傳給 Google，按下按鈕表示你同意。第一次要下載約 20 MB。</p>
+ <p class="note">鏡頭影像只在這台裝置上處理，不會上傳。辨識功能使用 Google MediaPipe，它會把效能與使用統計傳給 Google，按下按鈕表示你同意。第一次要下載約 20 MB。</p>
 </div></main>
 
 <main id="stage" hidden>
@@ -106,7 +115,7 @@ function beep(f,d=.09,g=.12){if(!actx)return;const o=actx.createOscillator(),a=a
 
 /* ---------- 啟動 ---------- */
 function fail(m){$('err').textContent=m;$('err').hidden=false;$('go').disabled=false;$('go').textContent='再試一次';$('intro').hidden=false;$('stage').hidden=true}
-const camErr=e=>({NotAllowedError:'沒有鏡頭權限。請按網址列旁的鏡頭圖示，改成允許，再試一次。',NotFoundError:'找不到鏡頭。請確認筆電鏡頭沒有被關閉，或接上外接鏡頭。',NotReadableError:'鏡頭正被其他程式使用。請關掉視訊會議或相機程式，再試一次。'}[e.name]||'鏡頭開不起來（'+(e.message||e.name)+'）。');
+const camErr=e=>({NotAllowedError:'沒有鏡頭權限。請按網址列旁的鏡頭圖示，改成允許，再試一次。',NotFoundError:'找不到鏡頭。請確認鏡頭沒有被關閉，或接上外接鏡頭。',NotReadableError:'鏡頭正被其他程式使用。請關掉視訊會議或相機程式，再試一次。'}[e.name]||'鏡頭開不起來（'+(e.message||e.name)+'）。');
 // 優先用背景執行緒；不支援或失敗才在主執行緒跑
 let wk=null,wkBusy=false,where='';
 function loadWorker(){
@@ -129,8 +138,15 @@ async function loadPose(){
   deleg=d;return p;
  }catch(e){if(d==='CPU')throw e}
 }
+// 玩的時候不會碰螢幕，要避免手機自動關螢幕；並盡量全螢幕橫向
+let wl=null;
+async function awake(){try{if(!wl&&navigator.wakeLock&&!document.hidden){wl=await navigator.wakeLock.request('screen');wl.onrelease=()=>{wl=null}}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&running){awake();v.play().catch(()=>{})}});
+async function wide(){if(!matchMedia('(pointer:coarse)').matches)return;try{await document.documentElement.requestFullscreen()}catch(e){}try{await screen.orientation.lock('landscape')}catch(e){}}
+// 轉動手機後鏡頭畫面的長寬會對調，要重新校正
+v.addEventListener('resize',()=>{if(!running||!v.videoWidth||(cv.width===v.videoWidth&&cv.height===v.videoHeight))return;cv.width=v.videoWidth;cv.height=v.videoHeight;recal()});
 async function start(){
- $('err').hidden=true;$('go').disabled=true;$('go').textContent='開啟鏡頭中…';
+ $('err').hidden=true;$('go').disabled=true;$('go').textContent='開啟鏡頭中…';wide();
  try{actx=actx||new(window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}
  if(!navigator.mediaDevices?.getUserMedia){fail('這個瀏覽器或網址不能開鏡頭。請用 Chrome 或 Edge 開啟 https 開頭的網址。');return}
  let s=null;
@@ -139,7 +155,7 @@ async function start(){
  $('go').textContent='載入辨識模型中…';
  try{pose=pose||await(window.__mockPose?window.__mockPose():loadAny())}catch(e){console.warn(e);fail('辨識模型載入失敗，請確認網路後再試一次。');return}
  cv.width=v.videoWidth||640;cv.height=v.videoHeight||480;
- $('go').disabled=false;$('intro').hidden=true;$('stage').hidden=false;mo.reset();
+ $('go').disabled=false;$('intro').hidden=true;$('stage').hidden=false;mo.reset();awake();
  if(!running){running=true;next();requestAnimationFrame(draw)}
 }
 /* ---------- 辨識：每張新影像做一次 ---------- */
@@ -219,7 +235,7 @@ function guide(o,now){
  if(test){const T=test,k=T.q[T.i],n=`${Math.max(T.i+1,1)}／${T.q.length}`;if(T.phase==='go')return say(k==='S'?'別動':ACT[k],n);return say(T.i<0?'準備':'站回中間',T.i<0?'照著大字做動作':n)}
  say(o.air||flash.J>now?'跳':o.crouch?'蹲低':o.steer<-.3?'往左':o.steer>.3?'往右':'站直','舉手開始檢測　'+(o.full?'全身模式':'上半身模式'));
 }
-const FR={back:['退後一點','頭上和肩膀下方都要留一點空間'],up:['鏡頭抬高','把筆電螢幕往後仰一點，頭上要留跳躍空間'],down:['鏡頭壓低','把筆電螢幕往前傾一點，肩膀下方要留蹲低空間']};
+const FR={back:['退後一點','頭上和肩膀下方都要留一點空間'],up:['鏡頭抬高','把手機或筆電螢幕往後仰一點，頭上要留跳躍空間'],down:['鏡頭壓低','把手機或筆電螢幕往前傾一點，肩膀下方要留蹲低空間']};
 let ui=0;
 function draw(now){
  if(!running)return;requestAnimationFrame(draw);push(frames,now,90);
