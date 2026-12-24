@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>濱海下坡　體感測試</title>
+<style>
+:root{color-scheme:dark;--sign:#0b6b46;--y:#ffd23e;--blue:#1c4fa0;--ink:#fff;--bg:#10181d;--line:#ffffff2e}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow:hidden}
+button{font:inherit;font-weight:700;color:var(--ink);background:#ffffff1f;border:2px solid var(--line);border-radius:10px;padding:10px 18px;cursor:pointer}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--y);outline-offset:3px}
+.go{background:var(--y);border-color:var(--y);color:#1b2430;font-size:24px;padding:14px 30px}
+#bg{position:fixed;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+/* 開始頁 */
+#intro{position:fixed;inset:0;overflow:auto;display:grid;place-items:center;padding:24px}
+#intro>div{max-width:720px;background:var(--sign);border:3px solid #fff;outline:6px solid var(--sign);border-radius:16px;padding:28px 32px}
+h1{font-size:clamp(28px,4.5vw,44px);margin:0 0 14px;line-height:1.2}
+#intro ul{margin:0 0 18px;padding-left:1.3em;font-size:18px;line-height:1.75}
+#intro .note{font-size:15px;line-height:1.7;margin:16px 0 0}
+#err{background:#7a1f1a;border-radius:10px;padding:12px 16px;margin:0 0 16px;font-size:17px;line-height:1.6}
+/* 測試畫面 */
+#stage{position:fixed;inset:0;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);gap:20px;padding:20px}
+#camBox{position:relative;min-height:0;min-width:0;height:100%;overflow:hidden}
+#cam{width:100%;height:100%;min-height:0;object-fit:contain;display:block}
+#side{display:flex;flex-direction:column;gap:18px;min-height:0;overflow:auto}
+#say{font-size:clamp(34px,5.4vw,86px);font-weight:900;line-height:1.1;min-height:2.2em;display:flex;flex-direction:column;justify-content:center}
+#say small{font-size:clamp(17px,1.8vw,28px);font-weight:500;line-height:1.4;color:var(--y);margin-top:.35em}
+.bar{position:relative;height:34px;border-radius:17px;background:#ffffff1c;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;left:50%;width:0;background:var(--y)}
+.bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:3px;margin-left:-1.5px;background:#fff}
+.lab{display:flex;justify-content:space-between;font-size:18px;margin-bottom:6px}
+.lights{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.lights div{border:3px solid var(--line);border-radius:12px;padding:12px 6px;text-align:center;font-size:clamp(20px,2vw,30px);font-weight:700;transition:background .12s}
+.lights div.on{background:var(--y);border-color:var(--y);color:#1b2430}
+.lights span{display:block;font-size:16px;font-weight:500;font-variant-numeric:tabular-nums}
+#stat{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;font-size:17px;margin:0;font-variant-numeric:tabular-nums}
+#stat dt{opacity:.75}#stat dd{margin:0;font-weight:700}
+.bad{color:#ff9d8a}.ok{color:#9be8b4}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.row label{display:flex;gap:8px;align-items:center;font-size:17px;cursor:pointer}.row input{width:20px;height:20px;accent-color:var(--y)}
+/* 背景跑遊戲時：鏡頭縮到角落，文字加底色 */
+body.load #stage{grid-template-columns:minmax(0,1fr) minmax(300px,420px)}
+body.load #cam{position:absolute;left:0;bottom:0;width:auto;height:36%;max-width:60%;border:3px solid #fff;border-radius:12px}
+body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #say{font-size:clamp(30px,3.4vw,54px)}
+/* 結果 */
+#res{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:28px;display:grid;place-items:center}
+#res>div{width:min(760px,100%)}
+#res table{width:100%;border-collapse:collapse;font-size:20px;margin:0 0 18px;font-variant-numeric:tabular-nums}
+#res th,#res td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
+#res p{font-size:19px;line-height:1.7}
+#rep{width:100%;height:150px;background:#0008;color:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;font:15px/1.6 inherit}
+@media (max-width:760px){#stage,body.load #stage{grid-template-columns:1fr;grid-template-rows:minmax(0,42vh) 1fr;padding:12px;gap:12px}body.load #cam{height:70%}#intro>div{padding:20px}}
+</style>
+</head>
+<body>
+<iframe id="bg" title="背景遊戲畫面" hidden></iframe>
+
+<main id="intro"><div>
+ <h1>體感測試</h1>
+ <div id="err" role="alert" hidden></div>
+ <ul>
+  <li>筆電放在電視下方或桌上，鏡頭朝向你。</li>
+  <li>往後站約 2 到 3 公尺，讓鏡頭拍到頭和腳。</li>
+  <li>光線要夠，旁邊先不要有人走動。</li>
+  <li>跳躍前確認四周沒有東西，地板不滑。</li>
+ </ul>
+ <button class="go" id="go" type="button">開啟鏡頭</button>
+ <p class="note">鏡頭影像只在這台電腦上處理，不會上傳。辨識功能使用 Google MediaPipe，它會把效能與使用統計傳給 Google，按下按鈕表示你同意。第一次要下載約 20 MB。</p>
+</div></main>
+
+<main id="stage" hidden>
+ <div id="camBox"><canvas id="cam" width="640" height="480"></canvas></div>
+ <div id="side">
+  <div id="say" aria-live="polite"></div>
+  <div><div class="lab"><span>左</span><span>轉向</span><span>右</span></div><div class="bar"><i id="st"></i></div></div>
+  <div class="lights"><div id="lC">蹲低<span id="nC">0 次</span></div><div id="lJ">跳躍<span id="nJ">0 次</span></div><div id="lH">舉手<span id="nH">&nbsp;</span></div></div>
+  <dl id="stat">
+   <dt>每秒辨識</dt><dd id="sF">–</dd><dt>單次辨識時間</dt><dd id="sM">–</dd><dt>鏡頭到判定</dt><dd id="sL">–</dd><dt>畫面更新</dt><dd id="sR">–</dd><dt>運算方式</dt><dd id="sD">–</dd>
+  </dl>
+  <div class="row"><button id="bT" type="button">開始檢測</button><button id="bC" type="button">重新校正</button><label><input type="checkbox" id="cL">背景同時跑遊戲</label></div>
+ </div>
+</main>
+
+<main id="res" hidden><div>
+ <h1>檢測結果</h1><p id="rs"></p>
+ <table><thead><tr><th>動作</th><th>成功</th><th>平均反應</th></tr></thead><tbody id="rt"></tbody></table>
+ <textarea id="rep" readonly aria-label="檢測結果文字"></textarea>
+ <p class="row"><button class="go" id="bX" type="button">複製結果</button><button id="bA" type="button">再測一次</button><button id="bB" type="button">回到自由測試</button></p>
+</div></main>
+
+<video id="v" playsinline muted hidden></video>
+<script src="motion.js"></script>
+<script>
+'use strict';
+const VER='1.5.0',LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+VER,
+ MODEL='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const $=i=>document.getElementById(i),v=$('v'),cv=$('cam'),cx=cv.getContext('2d'),mo=new Motion();
+let pose=null,deleg='',running=false,last=null,cntC=0,cntJ=0,test=null,flash={},actx=null,lmNow=null;
+const infer=[],times=[],lat=[],frames=[];
+const push=(a,x,n)=>{a.push(x);if(a.length>n)a.shift()},avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+
+/* ---------- 提示音 ---------- */
+function beep(f,d=.09,g=.12){if(!actx)return;const o=actx.createOscillator(),a=actx.createGain(),t=actx.currentTime;o.frequency.value=f;a.gain.setValueAtTime(g,t);a.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(a);a.connect(actx.destination);o.start(t);o.stop(t+d)}
+
+/* ---------- 啟動 ---------- */
+function fail(m){$('err').textContent=m;$('err').hidden=false;$('go').disabled=false;$('go').textContent='再試一次';$('intro').hidden=false;$('stage').hidden=true}
+const camErr=e=>({NotAllowedError:'沒有鏡頭權限。請按網址列旁的鏡頭圖示，改成允許，再試一次。',NotFoundError:'找不到鏡頭。請確認筆電鏡頭沒有被關閉，或接上外接鏡頭。',NotReadableError:'鏡頭正被其他程式使用。請關掉視訊會議或相機程式，再試一次。'}[e.name]||'鏡頭開不起來（'+(e.message||e.name)+'）。');
+async function loadPose(){
+ const m=await import(LIB+'/vision_bundle.mjs'),fs=await m.FilesetResolver.forVisionTasks(LIB+'/wasm');
+ for(const d of['GPU','CPU'])try{
+  const p=await m.PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numPoses:1});
+  deleg=d;return p;
+ }catch(e){if(d==='CPU')throw e}
+}
+async function start(){
+ $('err').hidden=true;$('go').disabled=true;$('go').textContent='開啟鏡頭中…';
+ try{actx=actx||new(window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}
+ if(!navigator.mediaDevices?.getUserMedia){fail('這個瀏覽器或網址不能開鏡頭。請用 Chrome 或 Edge 開啟 https 開頭的網址。');return}
+ let s=null;
+ try{s=v.srcObject&&v.srcObject.active?v.srcObject:await navigator.mediaDevices.getUserMedia({audio:false,video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:60},facingMode:'user'}});v.srcObject=s;await v.play()}catch(e){fail(camErr(e));return}
+ s.getVideoTracks()[0].onended=()=>{running=false;fail('鏡頭中斷了。')};
+ $('go').textContent='載入辨識模型中…';
+ try{pose=pose||await(window.__mockPose?window.__mockPose():loadPose())}catch(e){console.warn(e);fail('辨識模型載入失敗，請確認網路後再試一次。');return}
+ cv.width=v.videoWidth||640;cv.height=v.videoHeight||480;
+ $('go').disabled=false;$('intro').hidden=true;$('stage').hidden=false;mo.reset();
+ if(!running){running=true;next();requestAnimationFrame(draw)}
+}
+/* ---------- 辨識：每張新影像做一次 ---------- */
+function next(){if(!running)return;if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(onFrame);else requestAnimationFrame(t=>onFrame(t,null))}
+let lastVT=-1;
+function onFrame(now,meta){
+ if(!running)return;
+ if(!meta&&v.currentTime===lastVT){next();return}
+ lastVT=v.currentTime;
+ const a=performance.now();let r=null;
+ try{r=pose.detectForVideo(v,a)}catch(e){console.warn(e)}
+ const b=performance.now();push(infer,b-a,60);push(times,b,60);
+ if(meta&&meta.captureTime)push(lat,b-meta.captureTime,60);
+ handle(r&&r.landmarks&&r.landmarks[0]||null,(meta?.captureTime??a)/1000,b);
+ next();
+}
+function handle(lm,t,wall){
+ lmNow=lm;last=mo.update(lm,(v.videoWidth||640)/(v.videoHeight||480),t);
+ for(const e of last.events){
+  if(e==='jump'){cntJ++;flash.J=wall+350;beep(880)}
+  if(e==='crouchOn'){cntC++;beep(330)}
+  if(e==='ready'){beep(660,.2);cntC=cntJ=0}
+  if(e==='hand'){beep(520,.15);if($('res').hidden){if(!test&&last.ready)begin();}else again()}
+ }
+ if(test)judge(last,wall);
+}
+
+/* ---------- 引導檢測：隨機出題，量成功率、誤判、反應時間 ---------- */
+const ACT={L:'往左',R:'往右',C:'蹲低',J:'跳！'},NAME={L:'往左',R:'往右',C:'蹲低',J:'跳躍',S:'站著不動'};
+function begin(){
+ if(!last||!last.ready)return;
+ const q=['L','L','L','R','R','R','C','C','C','C','J','J','J','J','J','J','S','S'];
+ for(let i=q.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[q[i],q[j]]=[q[j],q[i]]}
+ test={q,i:-1,phase:'rest',until:performance.now()+3000,log:[],extra:{J:0,C:0},inf:[],fps:[],late:[]};$('bT').textContent='停止檢測';
+}
+function stop(){test=null;$('bT').textContent='開始檢測'}
+function neutral(o){return o.seen&&!o.crouch&&!o.air&&Math.abs(o.steer)<.3}
+function judge(o,now){
+ const T=test,k=T.q[T.i];
+ T.inf.push(infer[infer.length-1]);if(lat.length)T.late.push(lat[lat.length-1]);
+ if(T.phase==='rest'){
+  if(o.events.includes('jump'))T.extra.J++;if(o.events.includes('crouchOn'))T.extra.C++;
+  if(now>=T.until&&(neutral(o)||now>T.until+4000)){T.i++;if(T.i>=T.q.length){finish();return}T.phase='go';T.at=now;T.until=now+2500;beep(T.q[T.i]==='S'?240:1200,.07,.08)}
+  return;
+ }
+ const hit={L:o.steer<-.55,R:o.steer>.55,C:o.crouch,J:o.events.includes('jump'),S:false}[k];
+ if(k!=='J'&&o.events.includes('jump'))T.extra.J++;
+ if(k!=='C'&&k!=='J'&&o.events.includes('crouchOn'))T.extra.C++; // 起跳前本來就會蹲，不算誤判
+ if(hit||now>T.until){T.log.push({k,ok:k==='S'?true:hit,ms:hit?now-T.at:null});T.phase='rest';T.until=now+900+Math.random()*700}
+}
+function finish(){
+ const T=test,rows=['L','R','C','J'].map(k=>{const a=T.log.filter(x=>x.k===k),g=a.filter(x=>x.ok);return{k,n:a.length,g:g.length,ms:g.length?Math.round(avg(g.map(x=>x.ms))):null}});
+ const f=fps(),inf=avg(T.inf),l=T.late.length?avg(T.late):null,J=rows[3],bad=T.extra.J+T.extra.C,okA=rows.every(r=>r.g>=r.n-(r.n>4?1:0)),load=!$('bg').hidden;
+ const verdict=f>=25&&okA&&bad<=1?'可以接進遊戲。':f<25?'辨識速度偏低，接進遊戲前要先省效能。':'速度夠，動作判定還要再調整。';
+ $('rs').textContent=verdict+(load?'':' 建議勾選「背景同時跑遊戲」再測一次，才是接近實際的狀況。');
+ $('rt').replaceChildren(...rows.map(r=>{const tr=document.createElement('tr');for(const x of[NAME[r.k],r.g+'／'+r.n,r.ms===null?'–':r.ms+' 毫秒']){const td=document.createElement('td');td.textContent=x;tr.append(td)}return tr}));
+ $('rep').value=['體感測試結果'+(load?'（背景同時跑遊戲）':'（只跑辨識）'),...rows.map(r=>`${NAME[r.k]}：${r.g}/${r.n}，平均反應 ${r.ms===null?'–':r.ms+'ms'}`),`誤判：跳躍 ${T.extra.J} 次、蹲低 ${T.extra.C} 次`,`每秒辨識 ${f.toFixed(0)} 次，單次 ${inf.toFixed(1)}ms，鏡頭到判定 ${l===null?'無法量測':l.toFixed(0)+'ms'}，畫面 ${rfps().toFixed(0)} FPS`,`運算 ${deleg}，鏡頭 ${v.videoWidth}×${v.videoHeight}，螢幕 ${innerWidth}×${innerHeight}`,navigator.userAgent].join('\n');
+ stop();$('res').hidden=false;beep(990,.3);
+}
+function again(){$('res').hidden=true;begin()}
+const rate=a=>a.length>5?(a.length-1)*1000/(a[a.length-1]-a[0]):0,fps=()=>rate(times),rfps=()=>rate(frames);
+
+/* ---------- 畫面 ---------- */
+const BONE=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+function say(a,b=''){const k=a+'|'+b;if(say.k===k)return;say.k=k;const s=document.createElement('small');s.textContent=b;$('say').replaceChildren(document.createTextNode(a),s)}
+function guide(o,now){
+ if(!o||!o.seen)return say('看不到你','往後站，讓鏡頭拍到全身');
+ if(!o.ready)return o.p&&o.p.hands?say('手放下','站直，準備校正'):say(o.calib>.05?'站好別動':'站直','校正中 '+Math.round(o.calib*100)+'%'+(o.feet?'':'　拍不到腳，再退後一點'));
+ if(test){const T=test,k=T.q[T.i],n=`${Math.max(T.i+1,1)}／${T.q.length}`;if(T.phase==='go')return say(k==='S'?'別動':ACT[k],n);return say(T.i<0?'準備':'站回中間',T.i<0?'照著大字做動作':n)}
+ say(o.air||flash.J>now?'跳':o.crouch?'蹲低':o.steer<-.3?'往左':o.steer>.3?'往右':'站直','舉手開始檢測'+(o.feet?'':'　目前拍不到腳，跳躍較容易誤判'));
+}
+let ui=0;
+function draw(now){
+ if(!running)return;requestAnimationFrame(draw);push(frames,now,90);
+ const w=cv.width,h=cv.height,o=last;
+ cx.save();cx.translate(w,0);cx.scale(-1,1);cx.drawImage(v,0,0,w,h);
+ if(lmNow){cx.lineWidth=h/90;cx.lineCap='round';cx.strokeStyle='#ffd23e';for(const[a,b]of BONE){const p=lmNow[a],q=lmNow[b];if((p.visibility??1)<.5||(q.visibility??1)<.5)continue;cx.beginPath();cx.moveTo(p.x*w,p.y*h);cx.lineTo(q.x*w,q.y*h);cx.stroke()}
+  cx.fillStyle='#fff';for(let i=11;i<33;i++){const p=lmNow[i];if((p.visibility??1)>=.5&&(i<17||i>22)&&i<29){cx.beginPath();cx.arc(p.x*w,p.y*h,h/95,0,7);cx.fill()}}}
+ if(mo.ref){cx.strokeStyle='#ffffff80';cx.lineWidth=2;cx.setLineDash([8,8]);cx.beginPath();cx.moveTo(mo.ref.sx*h,0);cx.lineTo(mo.ref.sx*h,h);cx.stroke()}
+ cx.restore();
+ guide(o,now);
+ const s=o&&o.ready?o.steer:0;$('st').style.width=Math.abs(s)*50+'%';$('st').style.left=(s<0?50+s*50:50)+'%';
+ $('lC').classList.toggle('on',!!(o&&o.crouch));$('lJ').classList.toggle('on',flash.J>now);$('lH').classList.toggle('on',!!(o&&o.hand>=1));
+ if(now-ui>300){ui=now;const f=fps();$('nC').textContent=cntC+' 次';$('nJ').textContent=cntJ+' 次';
+  $('sF').textContent=f.toFixed(0)+' 次';$('sF').className=f>=25?'ok':'bad';$('sM').textContent=avg(infer).toFixed(1)+' 毫秒';$('sL').textContent=lat.length?avg(lat).toFixed(0)+' 毫秒':'這個瀏覽器量不到';$('sR').textContent=rfps().toFixed(0)+' FPS';$('sD').textContent=deleg==='CPU'?'CPU（較慢）':deleg||'–'}
+}
+function recal(){stop();mo.reset()}
+$('go').onclick=start;$('bC').onclick=recal;$('bT').onclick=()=>test?stop():begin();$('bA').onclick=again;$('bB').onclick=()=>{$('res').hidden=true};
+$('cL').onchange=e=>{const on=e.target.checked;document.body.classList.toggle('load',on);$('bg').hidden=!on;if(on)$('bg').src='index.html';else $('bg').removeAttribute('src');frames.length=times.length=infer.length=lat.length=0};
+$('bX').onclick=async()=>{const r=$('rep');try{await navigator.clipboard.writeText(r.value);$('bX').textContent='已複製'}catch(e){r.select();$('bX').textContent='請按 Ctrl+C 複製'}setTimeout(()=>$('bX').textContent='複製結果',2500)};
+</script>
+</body>
+</html>
