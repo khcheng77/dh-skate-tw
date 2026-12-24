@@ -75,6 +75,7 @@
 - `game.js`：單一傳統 script，包含路線產生、地形與 PBR 路面、InstancedMesh 東海岸植物、人物／車輛／重機模型、爛路與掉落物、重機車隊、威脅平衡、Web Audio 合成音效與限幅器、HalfFloat 後製管線與自動降畫質
 - `vehicles.js`：8 台車的模型資料（由使用者提供的 GLB 簡化轉檔）
 - `motion-test.html`：體感測試頁（獨立，不影響遊戲）
+- `motion-worker.js`：在背景執行緒跑人體辨識，供測試頁使用
 - `motion.js`：體感動作判定，輸入人體關節點，輸出轉向、蹲低、跳躍
 - `README.md`：專案說明與遊玩方式
 - `GEMINI.md`：實作規格與交接規則

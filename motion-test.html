@@ -77,7 +77,7 @@ body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #
   <div><div class="lab"><span>左</span><span>轉向</span><span>右</span></div><div class="bar"><i id="st"></i></div></div>
   <div class="lights"><div id="lC">蹲低<span id="nC">0 次</span></div><div id="lJ">跳躍<span id="nJ">0 次</span></div><div id="lH">舉手<span id="nH">&nbsp;</span></div></div>
   <dl id="stat">
-   <dt>每秒辨識</dt><dd id="sF">–</dd><dt>單次辨識時間</dt><dd id="sM">–</dd><dt>鏡頭到判定</dt><dd id="sL">–</dd><dt>畫面更新</dt><dd id="sR">–</dd><dt>運算方式</dt><dd id="sD">–</dd>
+   <dt>每秒辨識</dt><dd id="sF">–</dd><dt>單次辨識時間</dt><dd id="sM">–</dd><dt>鏡頭到判定</dt><dd id="sL">–</dd><dt>鏡頭影像</dt><dd id="sC">–</dd><dt>畫面更新</dt><dd id="sR">–</dd><dt>運算方式</dt><dd id="sD">–</dd>
   </dl>
   <div class="row"><button id="bT" type="button">開始檢測</button><button id="bC" type="button">重新校正</button><label><input type="checkbox" id="cL">背景同時跑遊戲</label></div>
  </div>
@@ -91,7 +91,7 @@ body.load #side{background:#10181dd9;border-radius:14px;padding:18px}body.load #
 </div></main>
 
 <video id="v" playsinline muted hidden></video>
-<script src="motion.js?v=2"></script>
+<script src="motion.js?v=3"></script>
 <script>
 'use strict';
 const VER='1.5.0',LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+VER,
@@ -107,6 +107,21 @@ function beep(f,d=.09,g=.12){if(!actx)return;const o=actx.createOscillator(),a=a
 /* ---------- 啟動 ---------- */
 function fail(m){$('err').textContent=m;$('err').hidden=false;$('go').disabled=false;$('go').textContent='再試一次';$('intro').hidden=false;$('stage').hidden=true}
 const camErr=e=>({NotAllowedError:'沒有鏡頭權限。請按網址列旁的鏡頭圖示，改成允許，再試一次。',NotFoundError:'找不到鏡頭。請確認筆電鏡頭沒有被關閉，或接上外接鏡頭。',NotReadableError:'鏡頭正被其他程式使用。請關掉視訊會議或相機程式，再試一次。'}[e.name]||'鏡頭開不起來（'+(e.message||e.name)+'）。');
+// 優先用背景執行緒；不支援或失敗才在主執行緒跑
+let wk=null,wkBusy=false,where='';
+function loadWorker(){
+ return new Promise((ok,no)=>{
+  if(!window.Worker||!window.OffscreenCanvas||!window.createImageBitmap)return no(Error('no worker'));
+  const w=new Worker('motion-worker.js?v=3',{type:'module'}),to=setTimeout(()=>{w.terminate();no(Error('timeout'))},60000);
+  w.onerror=e=>{clearTimeout(to);w.terminate();no(Error(e.message||'worker'))};
+  w.onmessage=e=>{const m=e.data;
+   if(m.type==='ready'){clearTimeout(to);deleg=m.deleg;where='背景';wk=w;ok({worker:true})}
+   else if(m.type==='fail'){clearTimeout(to);w.terminate();no(Error(m.msg))}
+   else if(m.type==='pose'){wkBusy=false;const b=performance.now();push(infer,m.ms,60);push(times,b,60);if(m.cap)push(lat,b-m.cap,60);if(running)handle(m.lm,m.t,b)}};
+  w.postMessage({type:'init',lib:LIB,model:MODEL});
+ });
+}
+async function loadAny(){try{return await loadWorker()}catch(e){console.warn('背景執行不可用，改用主執行緒',e);where='主執行緒';return loadPose()}}
 async function loadPose(){
  const m=await import(LIB+'/vision_bundle.mjs'),fs=await m.FilesetResolver.forVisionTasks(LIB+'/wasm');
  for(const d of['GPU','CPU'])try{
@@ -122,7 +137,7 @@ async function start(){
  try{s=v.srcObject&&v.srcObject.active?v.srcObject:await navigator.mediaDevices.getUserMedia({audio:false,video:{width:{ideal:640},height:{ideal:480},frameRate:{ideal:60},facingMode:'user'}});v.srcObject=s;await v.play()}catch(e){fail(camErr(e));return}
  s.getVideoTracks()[0].onended=()=>{running=false;fail('鏡頭中斷了。')};
  $('go').textContent='載入辨識模型中…';
- try{pose=pose||await(window.__mockPose?window.__mockPose():loadPose())}catch(e){console.warn(e);fail('辨識模型載入失敗，請確認網路後再試一次。');return}
+ try{pose=pose||await(window.__mockPose?window.__mockPose():loadAny())}catch(e){console.warn(e);fail('辨識模型載入失敗，請確認網路後再試一次。');return}
  cv.width=v.videoWidth||640;cv.height=v.videoHeight||480;
  $('go').disabled=false;$('intro').hidden=true;$('stage').hidden=false;mo.reset();
  if(!running){running=true;next();requestAnimationFrame(draw)}
@@ -130,10 +145,16 @@ async function start(){
 /* ---------- 辨識：每張新影像做一次 ---------- */
 function next(){if(!running)return;if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(onFrame);else requestAnimationFrame(t=>onFrame(t,null))}
 let lastVT=-1;
+const cams=[];
+async function sendFrame(meta){
+ if(wkBusy)return;wkBusy=true;const ts=performance.now(),cap=meta&&meta.captureTime||0;
+ try{const bmp=await createImageBitmap(v,{resizeWidth:384,resizeHeight:Math.round(384*(v.videoHeight||480)/(v.videoWidth||640))});wk.postMessage({type:'frame',bmp,ts,t:(cap||ts)/1000,cap},[bmp])}catch(e){wkBusy=false}
+}
 function onFrame(now,meta){
  if(!running)return;
  if(!meta&&v.currentTime===lastVT){next();return}
- lastVT=v.currentTime;
+ lastVT=v.currentTime;push(cams,performance.now(),60);
+ if(pose.worker){sendFrame(meta);next();return}
  const a=performance.now();let r=null;
  try{r=pose.detectForVideo(v,a)}catch(e){console.warn(e)}
  const b=performance.now();push(infer,b-a,60);push(times,b,60);
@@ -167,13 +188,14 @@ function judge(o,now){
  T.inf.push(infer[infer.length-1]);if(lat.length)T.late.push(lat[lat.length-1]);
  if(T.phase==='rest'){
   if(o.events.includes('jump'))T.extra.J++;if(o.events.includes('crouchOn'))T.extra.C++;
-  if(now>=T.until&&(neutral(o)||now>T.until+4000)){T.i++;if(T.i>=T.q.length){finish();return}T.phase='go';T.at=now;T.until=now+2500;beep(T.q[T.i]==='S'?240:1200,.07,.08)}
+  if(now>=T.until&&(neutral(o)||now>T.until+4000)){T.i++;if(T.i>=T.q.length){finish();return}T.phase='go';T.at=now;T.pk=0;T.until=now+2500;beep(T.q[T.i]==='S'?240:1200,.07,.08)}
   return;
  }
  const hit={L:o.steer<-.55,R:o.steer>.55,C:o.crouch,J:o.events.includes('jump'),S:false}[k];
+ if(k==='L'||k==='R')T.pk=Math.max(T.pk,k==='L'?-o.steer:o.steer);
  if(k!=='J'&&o.events.includes('jump'))T.extra.J++;
  if(k!=='C'&&k!=='J'&&o.events.includes('crouchOn'))T.extra.C++; // 起跳前本來就會蹲，不算誤判
- if(hit||now>T.until){T.log.push({k,ok:k==='S'?true:hit,ms:hit?now-T.at:null});T.phase='rest';T.until=now+900+Math.random()*700}
+ if(hit||now>T.until){T.log.push({k,ok:k==='S'?true:hit,ms:hit?now-T.at:null,pk:T.pk});T.phase='rest';T.until=now+900+Math.random()*700}
 }
 function finish(){
  const T=test,rows=['L','R','C','J'].map(k=>{const a=T.log.filter(x=>x.k===k),g=a.filter(x=>x.ok);return{k,n:a.length,g:g.length,ms:g.length?Math.round(avg(g.map(x=>x.ms))):null}});
@@ -181,7 +203,8 @@ function finish(){
  const verdict=f>=25&&okA&&bad<=1?'可以接進遊戲。':f<25?'辨識速度偏低，接進遊戲前要先省效能。':'速度夠，動作判定還要再調整。';
  $('rs').textContent=verdict+(load?'':' 建議勾選「背景同時跑遊戲」再測一次，才是接近實際的狀況。');
  $('rt').replaceChildren(...rows.map(r=>{const tr=document.createElement('tr');for(const x of[NAME[r.k],r.g+'／'+r.n,r.ms===null?'–':r.ms+' 毫秒']){const td=document.createElement('td');td.textContent=x;tr.append(td)}return tr}));
- $('rep').value=['體感測試結果，'+(mo.ref&&mo.ref.full?'全身模式':'上半身模式')+(load?'（背景同時跑遊戲）':'（只跑辨識）'),...rows.map(r=>`${NAME[r.k]}：${r.g}/${r.n}，平均反應 ${r.ms===null?'–':r.ms+'ms'}`),`誤判：跳躍 ${T.extra.J} 次、蹲低 ${T.extra.C} 次`,`每秒辨識 ${f.toFixed(0)} 次，單次 ${inf.toFixed(1)}ms，鏡頭到判定 ${l===null?'無法量測':l.toFixed(0)+'ms'}，畫面 ${rfps().toFixed(0)} FPS`,`運算 ${deleg}，鏡頭 ${v.videoWidth}×${v.videoHeight}，螢幕 ${innerWidth}×${innerHeight}`,navigator.userAgent].join('\n');
+ const pk=k=>T.log.filter(x=>x.k===k).map(x=>x.pk.toFixed(2)).join('／');
+ $('rep').value=['體感測試結果，'+(mo.ref&&mo.ref.full?'全身模式':'上半身模式')+(load?'（背景同時跑遊戲）':'（只跑辨識）'),...rows.map(r=>`${NAME[r.k]}：${r.g}/${r.n}，平均反應 ${r.ms===null?'–':r.ms+'ms'}`),`轉向幅度：左 ${pk('L')}、右 ${pk('R')}（0.55 以上算成功）`,`誤判：跳躍 ${T.extra.J} 次、蹲低 ${T.extra.C} 次`,`每秒辨識 ${f.toFixed(0)} 次，單次 ${inf.toFixed(1)}ms，鏡頭到判定 ${l===null?'無法量測':l.toFixed(0)+'ms'}，畫面 ${rfps().toFixed(0)} FPS`,`運算 ${deleg}（${where}），鏡頭 ${v.videoWidth}×${v.videoHeight}，每秒 ${rate(cams).toFixed(0)} 張，螢幕 ${innerWidth}×${innerHeight}`,navigator.userAgent].join('\n');
  stop();$('res').hidden=false;beep(990,.3);
 }
 function again(){$('res').hidden=true;begin()}
@@ -210,11 +233,11 @@ function draw(now){
  const s=o&&o.ready?o.steer:0;$('st').style.width=Math.abs(s)*50+'%';$('st').style.left=(s<0?50+s*50:50)+'%';
  $('lC').classList.toggle('on',!!(o&&o.crouch));$('lJ').classList.toggle('on',flash.J>now);$('lH').classList.toggle('on',!!(o&&o.hand>=1));
  if(now-ui>300){ui=now;const f=fps();$('nC').textContent=cntC+' 次';$('nJ').textContent=cntJ+' 次';
-  $('sF').textContent=f.toFixed(0)+' 次';$('sF').className=f>=25?'ok':'bad';$('sM').textContent=avg(infer).toFixed(1)+' 毫秒';$('sL').textContent=lat.length?avg(lat).toFixed(0)+' 毫秒':'這個瀏覽器量不到';$('sR').textContent=rfps().toFixed(0)+' FPS';$('sD').textContent=deleg==='CPU'?'CPU（較慢）':deleg||'–'}
+  $('sF').textContent=f.toFixed(0)+' 次';$('sF').className=f>=25?'ok':'bad';$('sM').textContent=avg(infer).toFixed(1)+' 毫秒';$('sL').textContent=lat.length?avg(lat).toFixed(0)+' 毫秒':'這個瀏覽器量不到';$('sC').textContent='每秒 '+rate(cams).toFixed(0)+' 張'+(rate(cams)>5&&rate(cams)<25?'，光線亮一點會更快':'');$('sR').textContent=rfps().toFixed(0)+' FPS';$('sD').textContent=deleg?deleg+(deleg==='CPU'?'，較慢':'')+'（'+where+'）':'–'}
 }
 function recal(){stop();mo.reset()}
 $('go').onclick=start;$('bC').onclick=recal;$('bT').onclick=()=>test?stop():begin();$('bA').onclick=again;$('bB').onclick=()=>{$('res').hidden=true};
-$('cL').onchange=e=>{const on=e.target.checked;document.body.classList.toggle('load',on);$('bg').hidden=!on;if(on)$('bg').src='index.html';else $('bg').removeAttribute('src');frames.length=times.length=infer.length=lat.length=0};
+$('cL').onchange=e=>{const on=e.target.checked;document.body.classList.toggle('load',on);$('bg').hidden=!on;if(on)$('bg').src='index.html';else $('bg').removeAttribute('src');cams.length=frames.length=times.length=infer.length=lat.length=0};
 $('bX').onclick=async()=>{const r=$('rep');try{await navigator.clipboard.writeText(r.value);$('bX').textContent='已複製'}catch(e){r.select();$('bX').textContent='請按 Ctrl+C 複製'}setTimeout(()=>$('bX').textContent='複製結果',2500)};
 </script>
 </body>
