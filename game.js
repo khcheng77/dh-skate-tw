@@ -191,6 +191,10 @@ const TUNE={
   rampCurve:0.36,             // 滑壁曲面的彎度（高度 = 彎度 × 距離²）
   rampPull:1.5,               // 滑壁時重力把板子拉回路面的倍率
   ditchEdge:4.85,             // 水溝邊緣的橫向位置（m），超過就摔進去
+  // 擦身計分（車身側面到玩家的距離，m）
+  nearOppGap:1.9,             // 對向車多近算驚險會車
+  nearSameGap:1.4,            // 同向車多近算貼身超車
+  nearCloseGap:0.55,          // 多近算極限（加成 1.6 倍）
   // 跳躍
   jumpV:5.4,                  // 起跳初速（m/s，最高約 0.91m、滯空約 0.68 秒）
   jumpClear:0.12,             // 判定跳過障礙時的高度寬容值（m）
@@ -4845,6 +4849,14 @@ function pilot(p){const wg=min(1.25,11/max(G.v,1));at(G.s+G.v*.55,P1);const need
   if(!G.auto||G.test){tx=0;for(const c of cars){const d=c.s-G.s;if(d>-4&&d<38){if(c.k==='rock')tx=min(tx,c.x-1.9);else tx=0}}}
   if([0,14,30,48].some(o=>postAt(G.s+o)))tx=max(tx,1.3); // 中央有立竿時靠右
   inp.t=clamp((tx-G.x)*.42-G.phi*3+need,-1,1);inp.slide=abs(P1.k)*G.v>.47&&G.v>15?1:0}
+// 擦身計分：依最近距離分級，甩尾飄過再加成
+function nearMiss(c){
+ const opp=c.v<0,rock=c.k==='rock',bike=c.k==='bike',gap=c.mg??9;
+ if(c.wreck||gap>(opp?TUNE.nearOppGap:rock||bike?1.15:TUNE.nearSameGap))return;
+ const close=!rock&&!bike&&gap<TUNE.nearCloseGap,drift=!rock&&!!c.mgS;
+ const base=opp?350:rock?120:bike?TUNE.bikeNearScore:220;
+ G.near++;gain(base*(close?1.6:1)*(drift?1.5:1),(drift?'甩尾':close?'極限':'')+(opp?(drift||close?'會車':'驚險會車'):rock?'閃過落石':drift||close?'超車':'貼身超車'));sfx.whoosh();
+}
 function step(dt){
  G.t+=dt;const p=at(G.s,P0);if(G.auto||G.test)pilot(p);
  updateHazards(dt);
@@ -4912,7 +4924,8 @@ function step(dt){
    if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
    if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
    if(!(G.test&&G.god)){crash(c.illegal&&c.passing?'被逆向超車的車撞上':{rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車'}[c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
-  if(!c.seen&&d<-c.hl*.4){c.seen=1;if(e<c.hw+1.15){G.near++;gain(c.v<0?350:c.k==='rock'?120:c.k==='bike'?TUNE.bikeNearScore:220,c.v<0?'驚險會車':c.k==='rock'?'閃過落石':'貼身超車');sfx.whoosh()}}}
+  if(!c.seen&&abs(d)<c.hl+1){c.mg=min(c.mg??9,e-c.hw);if(G.on||abs(G.sl)>.4)c.mgS=1} // 記錄整段錯車過程的最近距離
+  if(!c.seen&&d<-c.hl*.6){c.seen=1;nearMiss(c)}}
  stream(G.s);if(popT>0&&(popT-=dt)<=0)$('pop').style.opacity=0;
 }
 // 滑壁計分：回到路面時結算，途中繞過的車或障礙另外加分
