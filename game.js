@@ -1099,10 +1099,29 @@ function buildChunk(ci){
  const tMesh=new T.Mesh(tGeo,M.terrain);tMesh.castShadow=tMesh.receiveShadow=true;grp.add(tMesh);
  const inShed=s=>shed(s)||shed(s+4)||shed(s-4);
  // 護欄：鋼板或紐澤西護欄
- const nj=noise(ci*.7,5)>.62;
+ // 密集導引牌的急彎外側固定用斜紋紐澤西護欄
+ const signKind=s=>{const v=h2(floor(s/120)+seed,77);return v<.45?'led':v<.75?'row':'plain'};
+ const njAt=s=>{const c=floor(s/CL);return noise(c*.7,5)>.62||(signKind(s)==='row'&&[-6,0,6].some(o=>at(s+o).k>1/62))};
+ const cream=col('#ece2bd');
+ // 斜紋：每 3 公尺 3 道，黑色平行四邊形裁切在本段內，段與段之間花紋相連
+ const barStripes=(p,q,L)=>{
+  const PF=[[-4.75,0,0],[-4.93,.32,.4],[-5,.82,1]],W=1/3,SH=.42;
+  const pt=(u,t)=>{const j=t<=.4?0:1,a=PF[j],b=PF[j+1],w=(t-a[2])/(b[2]-a[2]),x=lerp(a[0],b[0],w)+.008,y=lerp(a[1],b[1],w)+.004,A=L(p,x,y),B=L(q,x,y);return[lerp(A[0],B[0],u),lerp(A[1],B[1],u),lerp(A[2],B[2],u)]};
+  for(let k=-2;k<3;k++)for(const[t0,t1]of[[0,.4],[.4,1]]){
+   let P=[[k*W+SH*t0,t0],[k*W+W/2+SH*t0,t0],[k*W+W/2+SH*t1,t1],[k*W+SH*t1,t1]];
+   for(const[lim,sg]of[[0,1],[1,-1]]){const O2=[];for(let i=0;i<P.length;i++){const a=P[i],b=P[(i+1)%P.length],da=(a[0]-lim)*sg,db=(b[0]-lim)*sg;if(da>=0)O2.push(a);if(da*db<0){const w=da/(da-db);O2.push([lim,lerp(a[1],b[1],w)])}}P=O2}
+   for(let i=2;i<P.length;i++)g.tri(pt(...P[0]),pt(...P[i-1]),pt(...P[i]),K.blk);
+  }
+  g.quad(pt(0,0),pt(.008,0),pt(.008,.4),pt(0,.4),K.blk);g.quad(pt(0,.4),pt(.008,.4),pt(.008,1),pt(0,1),K.blk); // 塊與塊的接縫
+ };
  for(let i=0;i<n;i++){const s=s0+i*DS,p=at(s),q=at(s+DS);if(shed(s))continue;
   const L=(P,x,y)=>[P.x+cos(P.h)*x-O.x,P.y+y-O.y,P.z+sin(P.h)*x-O.z];
-  if(nj){const k=(i%2)?K.yel:K.blk,kk=noise(ci,2)>.5?k:K.white;for(const[a,ya,b,yb]of[[-4.75,0,-4.93,.32],[-4.93,.32,-5,.82],[-5,.82,-5.16,.82],[-5.16,.82,-5.4,0]])g.quad(L(p,a,ya),L(q,a,ya),L(q,b,yb),L(p,b,yb),ya>=.3&&ya<.8?kk:K.white)}
+  if(njAt(s)){
+   const row=signKind(s)==='row'&&p.k>1/90,paint=row||noise(ci,2)>.5,base=paint?(h2(row?floor(s/120):ci,41)<.5?cream:K.yel):K.white,PR=[[-4.75,0],[-4.93,.32],[-5,.82],[-5.16,.82],[-5.4,0]];
+   for(let j=0;j<4;j++){const[a,ya]=PR[j],[b,yb]=PR[j+1];g.quad(L(p,a,ya),L(q,a,ya),L(q,b,yb),L(p,b,yb),j<2?base:K.white)}
+   if(paint)barStripes(p,q,L);
+   if(!njAt(s-DS)||shed(s-DS)){const c=PR.map(([x,y])=>L(p,x,y));for(let j=1;j<4;j++)g.tri(c[0],c[j],c[j+1],base)}
+  }
   else{for(const[a,ya,b,yb,m]of[[-4.98,.44,-4.92,.52,.8],[-4.92,.52,-4.98,.6,1],[-4.98,.6,-4.92,.68,.8],[-4.92,.68,-4.98,.78,1.05]])g.quad(L(p,a,ya),L(q,a,ya),L(q,b,yb),L(p,b,yb),mul(K.rail,m));g.box(F(p,-5.07),0,-.3,0,.12,1,.12,K.post);if(i%3===0)g.box(F(p,-4.93),0,.79,0,.06,.09,.06,mul(K.org,2.2))}}
  // 明隧道
  for(let i=0;i<n;i++){const s=s0+i*DS;if(!shed(s))continue;const p=at(s),q=at(s+DS),L=(P,x,y)=>[P.x+cos(P.h)*x-O.x,P.y+y-O.y,P.z+sin(P.h)*x-O.z],k=mul(K.conc,.95+.1*h2(i,ci));
@@ -1241,8 +1260,11 @@ function buildChunk(ci){
   g.quad(f(-.27,2.4,.14),f(.27,2.4,.14),f(.27,2.56,-.2),f(-.27,2.56,-.2),K.blk);
   g.box(f,0,1.06,0,.44,.17,.12,K.blk);
  };
- for(let i=0;i<n;i+=3){const s=s0+i*DS,p=at(s);if(abs(p.k)<1/62||inShed(s)||(p.k<0&&(ditchAt(s)||rampA(s-2)>0||rampA(s+2)>0)))continue;const o=p.k>0?-5.35:5.45,f=F(p,o,0,p.k>0?.5:-.5),d=p.k>0?1:-1;curveSign(f,d,h2(floor(s/120)+seed,77)<.55);
-  if(i%9===0&&h2(s,3)<.5){const m=F(p,p.k>0?-5.5:5.6,0,p.k>0?.7:-.7);g.cyl(m,0,0,-.15,.06,.06,2.9,6,K.org);const c=[];for(let u=0;u<14;u++)c.push([cos(u/14*2*PI),sin(u/14*2*PI)]);for(let u=0;u<14;u++){const a=c[u],b=c[(u+1)%14];g.tri(m(a[0]*.52,2.7+a[1]*.52,.02),m(b[0]*.52,2.7+b[1]*.52,.02),m(0,2.7,.02),K.org);g.tri(m(a[0]*.42,2.7+a[1]*.42,.06),m(b[0]*.42,2.7+b[1]*.42,.06),m(0,2.7,.14),col('#a9c4d8'))}}}
+ for(let i=0;i<n;i+=3){const s=s0+i*DS,p=at(s);if(abs(p.k)<1/62||inShed(s)||(p.k<0&&(ditchAt(s)||rampA(s-2)>0||rampA(s+2)>0)))continue;const o=p.k>0?-5.35:5.45,f=F(p,o,0,p.k>0?-.32:.32),d=p.k>0?1:-1;
+  if(signKind(s)==='row'){ // 6 面並排，正對來車
+   if(i%9===0)for(let j=0;j<6;j++){const u=s+j*1.6;if(!inShed(u)&&!(d<0&&(ditchAt(u)||rampA(u)>0)))curveSign(F(at(u),d>0?-5.5:5.5,0,-d*.42),d,false)}
+  }else curveSign(f,d,signKind(s)==='led');
+  if(i%9===0&&signKind(s)!=='row'&&h2(s,3)<.5){const m=F(p,p.k>0?-5.5:5.6,0,p.k>0?.7:-.7);g.cyl(m,0,0,-.15,.06,.06,2.9,6,K.org);const c=[];for(let u=0;u<14;u++)c.push([cos(u/14*2*PI),sin(u/14*2*PI)]);for(let u=0;u<14;u++){const a=c[u],b=c[(u+1)%14];g.tri(m(a[0]*.52,2.7+a[1]*.52,.02),m(b[0]*.52,2.7+b[1]*.52,.02),m(0,2.7,.02),K.org);g.tri(m(a[0]*.42,2.7+a[1]*.42,.06),m(b[0]*.42,2.7+b[1]*.42,.06),m(0,2.7,.14),col('#a9c4d8'))}}}
  // 路邊小物：土地公廟、小攤
  const extra=h2(ci,77),sx=s0+30,px=at(sx);
  if(ci>1&&!inShed(sx)&&!inShed(sx+8)&&!inShed(sx-8)&&![-9,-4,0,4,9].some(o=>rampA(sx+o)>0)){
