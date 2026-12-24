@@ -191,6 +191,12 @@ const TUNE={
   rampCurve:0.36,             // 滑壁曲面的彎度（高度 = 彎度 × 距離²）
   rampPull:1.5,               // 滑壁時重力把板子拉回路面的倍率
   ditchEdge:4.85,             // 水溝邊緣的橫向位置（m），超過就摔進去
+  // 中央槽化線與黃色立竿
+  postChance:0.28,            // 每 150m 路段出現中央立竿的機率
+  hatchChance:0.24,           // 每 150m 路段只畫斜紋槽化線的機率
+  postGap:3,                  // 立竿間距（m）
+  postWob:0.17,               // 撞到一支立竿增加的失控值
+  postSlow:0.94,              // 撞到一支立竿後剩下的速度比例
   // 天氣
   wxStartS:450,               // 第一段天氣最早出現的里程（m）
   wxClearMin:650,             // 兩段天氣之間放晴的最短距離（m）
@@ -239,6 +245,15 @@ function sect(s){
  }
  secCache.set(i,q);return q;
 }
+// 中央分隔：部分路段是斜紋槽化線，其中一些再插上連續的黃色立竿
+function centreSec(s){
+ const i=floor(s/150);if(i<2)return null;const v=h2(i*17+seed,311);
+ if(v>=TUNE.postChance+TUNE.hatchChance)return null;
+ const a=i*150+6+floor(h2(i+seed,312)*8)*3,b=a+75+floor(h2(i+seed,313)*12)*3;
+ return{post:v<TUNE.postChance,a,b:min(b,i*150+147)};
+}
+const centreA=s=>{const q=centreSec(s);return q&&s>q.a&&s<q.b?sm(q.a,q.a+15,s)*sm(q.b,q.b-15,s):0};
+const postAt=s=>{const q=centreSec(s);return!!q&&q.post&&s>=q.a+15&&s<=q.b-15};
 const SQ={};
 const ditchAt=s=>{const q=sect(s);return q.type==='ditch'&&s>=q.a&&s<=q.b};
 const rampA=s=>{const q=sect(s);return q.type==='ramp'&&s>q.a&&s<q.b?sm(q.a,q.a+14,s)*(1-sm(q.b-27,q.b,s)):0};
@@ -300,7 +315,7 @@ if(shHh<3.6){
  outgoingLight=mix(outgoingLight,fCol,clamp((crest*.8+splashBand)*${TUNE.surfFoamAmt.toFixed(2)},0.,.88));
 }`;
 function lit(o,shore){const m=new T.MeshLambertMaterial(o);m.onBeforeCompile=s=>{Object.assign(s.uniforms,fu);
-  s.vertexShader='varying vec3 vWp;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;');
+  s.vertexShader='varying vec3 vWp;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvec4 lp_=vec4(transformed,1.);\n#ifdef USE_INSTANCING\nlp_=instanceMatrix*lp_;\n#endif\nvWp=(modelMatrix*lp_).xyz;');
   s.fragmentShader=FOG+NOI+s.fragmentShader.replace('#include <opaque_fragment>',`vec3 dd=vWp-cameraPosition;float ll=length(dd);dd/=ll;
    float leaf=smoothstep(0.,.06,diffuseColor.g-max(diffuseColor.r*.92,diffuseColor.b));
    outgoingLight+=diffuseColor.rgb*uSunC*leaf*pow(max(dot(dd,uSun),0.),2.)*.9;
@@ -1028,10 +1043,10 @@ function buildChunk(ci){
  grp.position.set(O.x,O.y,O.z);
  const F=(p,x,y=0,yaw=0,sc=1,abs_)=>{const a=p.h+yaw,c=cos(a),q=sin(a),ox=(abs_?abs_[0]:p.x+cos(p.h)*x)-O.x,oz=(abs_?abs_[1]:p.z+sin(p.h)*x)-O.z,oy=p.y+y-O.y;return(X,Y,Z)=>[ox+(c*X-q*Z)*sc,oy+Y*sc,oz+(q*X+c*Z)*sc]};
  // 路面
- const rp=[],ru=[],rn=[],ix=[];
- for(let i=0;i<=n;i++){const s=s0+i*DS,p=at(s);for(const x of[-ROADW,0,ROADW]){rp.push(p.x+cos(p.h)*x-O.x,p.y-O.y+(x?0:.05),p.z+sin(p.h)*x-O.z);ru.push(x/ROADW/2+.5,s/16);rn.push(0,1,0)}
+ const rp=[],ru=[],rn=[],rc=[],ix=[];
+ for(let i=0;i<=n;i++){const s=s0+i*DS,p=at(s);for(const x of[-ROADW,0,ROADW]){rp.push(p.x+cos(p.h)*x-O.x,p.y-O.y+(x?0:.05),p.z+sin(p.h)*x-O.z);ru.push(x/ROADW/2+.5,s/16);rn.push(0,1,0);rc.push(centreA(s))}
   if(i<n)for(const a of[0,1]){const b=i*3+a;ix.push(b,b+1,b+4,b,b+4,b+3)}}
- const rg=new T.BufferGeometry();rg.setAttribute('position',new T.Float32BufferAttribute(rp,3));rg.setAttribute('normal',new T.Float32BufferAttribute(rn,3));rg.setAttribute('uv',new T.Float32BufferAttribute(ru,2));rg.setIndex(ix);
+ const rg=new T.BufferGeometry();rg.setAttribute('position',new T.Float32BufferAttribute(rp,3));rg.setAttribute('normal',new T.Float32BufferAttribute(rn,3));rg.setAttribute('uv',new T.Float32BufferAttribute(ru,2));rg.setAttribute('aC',new T.Float32BufferAttribute(rc,1));rg.setIndex(ix);
  const rm=new T.Mesh(rg,M.road);rm.receiveShadow=true;grp.add(rm);
  // 兩側地形（修正為向外法線繞序，徹底消除水泥牆 shadow acne 平行條紋，並附岩層／青苔／泥土屬性）
  const tPos=[],tNor=[],tCol=[],tKnd=[],tMet=[];
@@ -1122,7 +1137,7 @@ function buildChunk(ci){
    if(paint)barStripes(p,q,L);
    if(!njAt(s-DS)||shed(s-DS)){const c=PR.map(([x,y])=>L(p,x,y));for(let j=1;j<4;j++)g.tri(c[0],c[j],c[j+1],base)}
   }
-  else{for(const[a,ya,b,yb,m]of[[-4.98,.44,-4.92,.52,.8],[-4.92,.52,-4.98,.6,1],[-4.98,.6,-4.92,.68,.8],[-4.92,.68,-4.98,.78,1.05]])g.quad(L(p,a,ya),L(q,a,ya),L(q,b,yb),L(p,b,yb),mul(K.rail,m));g.box(F(p,-5.07),0,-.3,0,.12,1,.12,K.post);if(i%3===0)g.box(F(p,-4.93),0,.79,0,.06,.09,.06,mul(K.org,2.2))}}
+  else{for(const[a,ya,b,yb,m]of[[-4.98,.44,-4.92,.52,.8],[-4.92,.52,-4.98,.6,1],[-4.98,.6,-4.92,.68,.8],[-4.92,.68,-4.98,.78,1.05]])g.quad(L(p,a,ya),L(q,a,ya),L(q,b,yb),L(p,b,yb),mul(K.rail,m));g.box(F(p,-5.07),0,-.3,0,.12,1,.12,K.post);if(i%2===0){const f=F(p,-4.98),kr=mul(K.red,1.9);g.box(f,0,.76,0,.03,.09,.03,K.rail);for(let u=0;u<8;u++){const a=u/8*2*PI,b=(u+1)/8*2*PI;g.tri(f(0,.91,.02),f(cos(a)*.075,.91+sin(a)*.075,.02),f(cos(b)*.075,.91+sin(b)*.075,.02),kr)}}}}
  // 明隧道
  for(let i=0;i<n;i++){const s=s0+i*DS;if(!shed(s))continue;const p=at(s),q=at(s+DS),L=(P,x,y)=>[P.x+cos(P.h)*x-O.x,P.y+y-O.y,P.z+sin(P.h)*x-O.z],k=mul(K.conc,.95+.1*h2(i,ci));
   g.quad(L(p,-5.6,5.1),L(q,-5.6,5.1),L(q,6.2,5.6),L(p,6.2,5.6),mul(K.conc2,.9));g.quad(L(p,-5.9,5.9),L(q,-5.9,5.9),L(q,7.5,6.8),L(p,7.5,6.8),k);g.quad(L(p,-5.6,5.1),L(q,-5.6,5.1),L(q,-5.9,5.9),L(p,-5.9,5.9),K.conc);
@@ -1248,13 +1263,13 @@ function buildChunk(ci){
   for(const x of[-.85,.85,0]){let a=null;for(let u=0;u<=6;u++){const t=u/6,X=lerp(p.x+cos(p.h)*(xa+x),q.x+cos(q.h)*(xb+x),t)-O.x,Y=lerp(p.y+ya,q.y+yb,t)+(x?7.85:6.9)-sin(t*PI)*.7-O.y,Z=lerp(p.z+sin(p.h)*(xa+x),q.z+sin(q.h)*(xb+x),t)-O.z;const b=[X,Y,Z];if(a)g.quad(a,b,[X,Y+.035,Z],[a[0],a[1]+.035,a[2]],K.blk);a=b}}}
  // 急彎標誌與反光鏡
  // 台灣的彎道導引標誌：橘黃底、單一黑色粗箭頭，LED 款另有會閃的燈點、太陽能板與控制箱
+ const stripePost=(f,z,rr,h)=>{for(let u=0;u<h/.16;u++)g.cyl(f,0,u*.16,z,rr,rr,.16,8,u%2?K.blk:K.yel)};
  const curveSign=(f,d,led_)=>{
   const Y=1.78,z=.036,amb=col('#f59a0c'),led=[3.2,1,.1];
-  g.cyl(f,0,0,-.06,.045,.045,2.45,8,K.post);
+  g.cyl(f,0,0,-.06,.045,.045,2.45,8,K.post);stripePost(f,-.06,.05,1.12);
   g.box(f,0,Y-.5,0,.76,1,.05,K.post);
   g.quad(f(-.38,Y-.5,z-.006),f(.38,Y-.5,z-.006),f(.38,Y+.5,z-.006),f(-.38,Y+.5,z-.006),amb);
   for(const u of[-1,1])g.quad(f(-.31*d,Y+.45*u,z),f(.03*d,Y+.45*u,z),f(.33*d,Y,z),f(-.01*d,Y,z),K.blk);
-  g.box(f,0,.36,0,.13,.13,.03,mul(amb,1.3));
   if(!led_)return; // 只有部分彎道是 LED 款
   for(let k=-4;k<=4;k++){const y=Y+k*.09,x=(.16-abs(k)*.0745)*d,q=.026;g.quad(f(x-q,y-q,z+.006),f(x+q,y-q,z+.006),f(x+q,y+q,z+.006),f(x-q,y+q,z+.006),led)}
   g.quad(f(-.27,2.4,.14),f(.27,2.4,.14),f(.27,2.56,-.2),f(-.27,2.56,-.2),K.blk);
@@ -1275,6 +1290,19 @@ function buildChunk(ci){
  {const q=sect(s0+1);for(const z of[q,sect(s0+CL-1)]){if(z.type!=='ramp'||z.a<s0||z.a>=s0+CL)continue;
   const f=F(at(z.a),5.35),b=board('',256,160,(c,w,h)=>{c.fillStyle='#1c4fa0';c.fillRect(0,0,w,h);c.strokeStyle='#fff';c.lineWidth=7;c.strokeRect(8,8,w-16,h-16);c.lineWidth=13;c.beginPath();c.moveTo(28,118);c.quadraticCurveTo(82,118,92,46);c.stroke();c.fillStyle='#fff';c.beginPath();c.moveTo(70,58);c.lineTo(114,58);c.lineTo(94,22);c.fill();c.textAlign='center';c.font='900 56px '+FT;c.fillText('滑壁',178,100)}),t=f(0,1.75,.05);
   g.cyl(f,0,0,0,.05,.05,1.5,6,K.post);b.position.set(...t);b.scale.set(1.25,.78,1);b.rotation.y=-at(z.a).h;b.userData.own=1;grp.add(b);if(z===q&&q===sect(s0+CL-1))break}}
+ // 省道里程牌：盾形路線編號＋綠底里程，每 500 公尺一面
+ for(let i=Math.ceil((s0-230)/500);i*500+230<s0+CL;i++){
+  let s=i*500+230;if(i<0||s<s0)continue;
+  while(s<s0+CL-3&&(inShed(s)||ditchAt(s)||rampA(s)>0||s%30<4||s%30>26||abs(((s-60)%GAP+GAP)%GAP)<9))s+=3;
+  if(s>=s0+CL-3)continue;
+  const p=at(s),f=F(p,5.5),b=board('',200,310,(c,w,h)=>{
+   c.clearRect(0,0,w,h);const sh=(q,k)=>{c.fillStyle=k;c.beginPath();c.moveTo(38+q,14+q);c.quadraticCurveTo(100,4+q,162-q,14+q);c.quadraticCurveTo(184-q,96,100,150-q*1.3);c.quadraticCurveTo(16+q,96,38+q,14+q);c.fill()};
+   sh(0,'#1c4fa0');sh(6,'#fff');sh(12,'#1c4fa0');c.fillStyle='#fff';c.textAlign='center';c.font='800 74px '+FT;c.fillText('11',100,100);
+   c.fillStyle='#fff';c.fillRect(8,160,184,92);c.fillStyle='#0b7a4b';c.fillRect(13,165,174,82);c.fillStyle='#fff';c.font='800 74px '+FT;c.fillText(i+1,100,232);
+   c.fillStyle='#1c4fa0';c.fillRect(8,258,184,46);c.fillStyle='#fff';c.font='700 28px '+FT;c.fillText('道路維修專線',100,291)}),q=f(0,2.25,.05);
+  b.material.alphaTest=.5;g.cyl(f,0,0,-.03,.045,.045,2.7,8,K.post);stripePost(f,-.03,.05,.96);
+  b.position.set(...q);b.scale.set(.72,1.12,1);b.rotation.y=-p.h;b.userData.own=1;grp.add(b);
+ }
  for(let i=Math.ceil((s0-60)/GAP);i*GAP+60<s0+CL;i++){const s=i*GAP+60;if(s<s0||i<0)continue;const p=at(s),f=F(p,6.5),b=stopSign(i),q=f(0,3.7,.08);g.cyl(f,-1.1,0,0,.07,.07,4.6,6,K.post);g.cyl(f,1.1,0,0,.07,.07,4.6,6,K.post);b.position.set(...q);b.scale.set(3.4,2,1);b.rotation.y=-p.h;b.userData.own=1;grp.add(b)}
  if(sfP.length){
   const sfGeo=new T.BufferGeometry();
@@ -2491,6 +2519,7 @@ function trySpawnPass(){
  const tm=330/(G.v+9.5),meet=G.s+G.v*tm,lo=meet-75,hi=meet+85;
  if(cars.some(c=>c.v>0&&c.s+c.v*tm>meet-32&&c.s+c.v*(tm-3.5)<meet+75))return;
  if(shed(meet)||abs(at(meet,Q).k)>1/50)return;
+ for(let u=lo;u<hi+70;u+=9)if(postAt(u))return; // 有立竿的路段不能跨線超車
  if([...hazards.filter(h=>h.blocking),...cars.filter(c=>c.k==='rock')].some(o=>o.s>lo&&o.s<hi&&o.s-G.s<TUNE.staggerCullMinDs))return;
  for(let i=hazards.length-1;i>=0;i--)if(hazards[i].blocking&&hazards[i].s>lo&&hazards[i].s<hi)rmHazard(i);
  for(let i=cars.length-1;i>=0;i--)if(cars[i].k==='rock'&&cars[i].s>lo&&cars[i].s<hi)rmCar(i);
@@ -4483,10 +4512,10 @@ function makeRoadMat(){
  m.userData.textures=tx;
  m.onBeforeCompile=sh=>{
   Object.assign(sh.uniforms,fu,{uHor:U.hor,uTop:U.top,uWet:U.wet,uSheen:{value:TUNE.roadSheenAmt},uPatchCh:{value:TUNE.roadPatchChance},uCrackCh:{value:TUNE.roadCrackChance},uWear:{value:TUNE.roadWearAmt}});
-  sh.vertexShader='varying vec3 vWp;varying vec2 vRoadUv;\n'+sh.vertexShader
-   .replace('#include <uv_vertex>','#include <uv_vertex>\nvRoadUv=uv;')
+  sh.vertexShader='attribute float aC;varying float vC;varying vec3 vWp;varying vec2 vRoadUv;\n'+sh.vertexShader
+   .replace('#include <uv_vertex>','#include <uv_vertex>\nvRoadUv=uv;vC=aC;')
    .replace('#include <project_vertex>','#include <project_vertex>\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;');
-  const roadFn=`uniform vec3 uHor,uTop;uniform float uWet,uSheen,uPatchCh,uCrackCh,uWear;varying vec2 vRoadUv;
+  const roadFn=`varying float vC;uniform vec3 uHor,uTop;uniform float uWet,uSheen,uPatchCh,uCrackCh,uWear;varying vec2 vRoadUv;
    float rSegD(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-5),0.,1.);return length(pa-ba*h);}
    void evalPatch(float u,float s,float cellLen,float seedOff,inout float pAmt,inout float pTone,inout float pSeam){
     float cid=floor(s/cellLen);
@@ -4542,9 +4571,12 @@ function makeRoadMat(){
     float _macro=ns(vec2(_rU*2.7,_rS*.042))*.62+ns(vec2(_rU*6.4,_rS*.14+13.))*.38;
     float _aa=clamp(.0011+_rDist*.00013,.0011,.0065);
     // 雙黃線與兩側白線（與原本位置一致，隨里程自然磨損）
-    float _yL=(smoothstep(.4802-_aa,.4802+_aa,_rU)-smoothstep(.4944-_aa,.4944+_aa,_rU));
-    float _yR=(smoothstep(.5056-_aa,.5056+_aa,_rU)-smoothstep(.5198-_aa,.5198+_aa,_rU));
-    float _yMask=clamp(_yL+_yR,0.,1.);
+    // 槽化路段雙黃線往外張開，中間填斜紋，線上嵌貓眼
+    float _cx=abs(_rU-.5),_c0=mix(.0127,.037,vC);
+    float _yMask=smoothstep(_c0-.0071-_aa,_c0-.0071+_aa,_cx)-smoothstep(_c0+.0071-_aa,_c0+.0071+_aa,_cx);
+    float _hb=abs(fract(_rS/.75+(_rU-.5)*9.)-.5)*2.,_ha=clamp(fwidth(_rS)/.75*2.,.02,1.);
+    float _hat=smoothstep(.62-_ha,.62+_ha,_hb)*step(_cx,_c0)*smoothstep(.45,.75,vC);
+    _yMask=clamp(max(_yMask,_hat),0.,1.);
     float _wL=(smoothstep(.0455-_aa,.0455+_aa,_rU)-smoothstep(.0625-_aa,.0625+_aa,_rU));
     float _wR=(smoothstep(.9375-_aa,.9375+_aa,_rU)-smoothstep(.9545-_aa,.9545+_aa,_rU));
     float _wMask=clamp(_wL+_wR,0.,1.);
@@ -4564,6 +4596,8 @@ function makeRoadMat(){
     vec3 _yCol=vec3(.86,.46,.016);
     vec3 _wCol=vec3(.82,.80,.74);
     diffuseColor.rgb=mix(diffuseColor.rgb,_yCol,_yMask*_paintKeep*.96);
+    float _cat=(1.-smoothstep(.0045,.0065,abs(_cx-_c0)))*(1.-smoothstep(.045,.07,abs(fract(_rS/3.)-.5)*3.))*(1.-smoothstep(25.,45.,_rDist));
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.03,.03,.028),_cat*vC*.85);
     diffuseColor.rgb=mix(diffuseColor.rgb,_wCol,_wMask*_paintKeep*.94);
     // 粗糙度調製：保留柔和緞面反光，避免日出時段死白過曝
     roughnessFactor=clamp(roughnessFactor+(_macro-.5)*.10,0.62,0.96);
@@ -4595,7 +4629,7 @@ function makeRoadMat(){
     outgoingLight=haze(outgoingLight,dd,ll);
     #include <opaque_fragment>`);
  };
- m.customProgramCacheKey=()=>'road_pbr_v3';
+ m.customProgramCacheKey=()=>'road_pbr_v4';
  return m;
 }
 const SKY=`uniform vec3 uTop,uHor,uSun,uSunC;vec3 sky(vec3 d){float y=max(d.y,0.);float s=max(dot(d,uSun),0.);vec3 c=mix(uHor,uTop,pow(smoothstep(0.,.62,y),.62));c=mix(c,uSunC*1.15,pow(s,6.)*.42*(1.-y));c+=uSunC*(pow(s,48.)*.5);return c;}`;
@@ -4636,7 +4670,7 @@ function world(){
  {const p=[],ix=[],N=30;for(let i=0;i<=N;i++){const t=i/N,x=(t-.5)*620,y=sm(0,.25,t)*sm(1,.65,t)*(62+45*noise(t*5,3)+40*exp(-Math.pow((t-.42)*7,2)));p.push(x,-60,0,x,y,0);if(i<N){const b=i*2;ix.push(b,b+1,b+3,b,b+3,b+2)}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(ix);isle=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));isle.frustumCulled=false;scene.add(isle)}
  for(let i=0;i<4;i++){const g=new Geo();g.box(idf,0,-.6,0,3,2.2,12,K.white,1.25,1.12);g.box(idf,0,1.6,0,3.7,.3,13.2,K.blue);g.box(idf,0,1.8,2,2.6,2.6,3.4,K.white);g.box(idf,0,2.8,.28,2.3,.9,.1,K.glass);g.cyl(idf,0,4,3,.1,.06,4.5,5,K.post);for(let u=-3;u<4;u++)g.blob(idf,u%2?1.4:-1.4,2.6,-u*1.4-1,.32,.4,.32,[2.6,2.2,1.4],0,0);const m=new T.Mesh(g.make(),M.obj);m.userData={dx:-150-i*95,dz:i*260,v:2+i*.7,r:i};m.scale.setScalar(1.5);scene.add(m);boats.push(m)}
  const gc=document.createElement('canvas');gc.width=gc.height=128;const q=gc.getContext('2d'),gr=q.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(.18,'#fff8');gr.addColorStop(.5,'#fff2');gr.addColorStop(1,'#fff0');q.fillStyle=gr;q.fillRect(0,0,128,128);glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(gc),blending:T.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true}));glow.scale.setScalar(70);glow.renderOrder=9;scene.add(glow);
- vehicles();initHazards();plantSys.init();skater();fxInit();initRain()}
+ vehicles();initHazards();plantSys.init();skater();fxInit();initRain();initPosts()}
 const tc=new T.Color();
 /* ---------- 隨機天氣：每局重新安排下雨、起霧、雨霧路段 ---------- */
 const WX={rain:0,fog:0,segs:[],force:null,said:null,shed:0},WXC={rTop:new T.Color('#5d6b78'),rHor:new T.Color('#9ba7ae'),rFog:new T.Color('#8f9ca4'),fTop:new T.Color('#aab6bd'),fFog:new T.Color('#c3ccd0'),deep:new T.Color('#34515f'),turq:new T.Color('#55757c')};
@@ -4699,6 +4733,37 @@ function initRain(){
  lampP=new T.Points(lg,new T.PointsMaterial({map:glow.material.map,size:1.5,vertexColors:true,transparent:true,depthWrite:false,blending:T.AdditiveBlending,sizeAttenuation:true,fog:false}));
  lampP.frustumCulled=false;lampP.visible=false;lampP.renderOrder=5;scene.add(lampP);
 }
+/* ---------- 中央黃色立竿：可彎曲，被撞會倒再彈回 ---------- */
+let postM=null;const postBend=new Map(),PO=new T.Object3D();
+function initPosts(){
+ const g=new Geo(),yl=col('#f2a20f');
+ g.cyl(idf,0,0,0,.12,.1,.05,10,K.blk);g.cyl(idf,0,.05,0,.052,.052,.7,10,yl);g.cyl(idf,0,.75,0,.052,.03,.03,10,yl);
+ for(const y of[.42,.58])g.cyl(idf,0,y,0,.055,.055,.055,10,mul(yl,1.45));
+ g.cyl(idf,0,.24,0,.054,.054,.018,10,mul(yl,.55));
+ postM=new T.InstancedMesh(g.make(),M.obj,110);postM.count=0;postM.castShadow=postM.receiveShadow=true;postM.frustumCulled=false;scene.add(postM);
+}
+function bendPost(s,dir,amt=1){const o=postBend.get(s)||{a:0,v:0};o.dir=dir;o.hold=.12;o.amt=amt;postBend.set(s,o)}
+function hitPosts(s0){ // 玩家撞到立竿：減速並晃動，連撞會摔
+ const P=TUNE.postGap;
+ for(let s=Math.ceil(s0/P)*P;s<=G.s;s+=P){
+  if(!postAt(s)||abs(G.x)>.2)continue;
+  bendPost(s,1);sfx.hit(900,160,.12,.4);G.shake=max(G.shake,.35);
+  if(!(G.test&&G.god)){G.v=max(4,G.v*TUNE.postSlow);addWobble(TUNE.postWob,false)}
+  if(G.dead)return;
+ }
+}
+function viewPosts(dt){
+ const P=TUNE.postGap,a0=Math.ceil((G.s-9)/P)*P;let n=0;
+ for(const c of cars){if(c.v===0||c.s-G.s>120||c.s<G.s-9||abs(c.cx??c.x)>c.hw+.06)continue;for(let s=Math.ceil((c.s-c.hl)/P)*P;s<c.s+c.hl;s+=P)if(postAt(s))bendPost(s,Math.sign(c.v))}
+ for(let s=a0;s<G.s+230&&n<110;s+=P){
+  if(!postAt(s))continue;
+  const o=postBend.get(s);let t=0;
+  if(o){if(o.hold>0){o.hold-=dt;o.a+=(1.4-o.a)*min(1,dt*30);o.v=0}else{o.v+=(-o.a*95-o.v*7)*min(dt,.03);o.a+=o.v*min(dt,.03);if(abs(o.a)<.01&&abs(o.v)<.05)postBend.delete(s)}t=o.a*o.dir}
+  at(s,Q);PO.position.set(Q.x,Q.y+.04,Q.z);PO.rotation.set(-t,-Q.h,0,'YXZ');PO.updateMatrix();postM.setMatrixAt(n++,PO.matrix);
+ }
+ for(const k of postBend.keys())if(k<G.s-12)postBend.delete(k);
+ postM.count=n;postM.visible=n>0;postM.instanceMatrix.needsUpdate=true;
+}
 function viewWeather(dt,p){
  WX.shed+=((shed(G.s)?1:0)-WX.shed)*(dt?min(1,dt*7):1);
  const r=WX.rain*(1-WX.shed),g=max(WX.rain*.8,WX.fog);
@@ -4738,7 +4803,7 @@ function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor
 let G,mode='home',best=0;try{best=+localStorage.getItem('binhai.best')||0}catch(e){}
 const inp={t:0,key:0,slide:0},cp=new V3(),cl=new V3();
 function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
- bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();planWeather(auto);
+ bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();postBend.clear();planWeather(auto);
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
@@ -4752,6 +4817,7 @@ function gain(n,t,up=1){const p=Math.round(n*G.combo/10)*10;G.score+=p;pop(t,'+'
 const P0={},P1={},wp=new V3();
 function pilot(p){const wg=min(1.25,11/max(G.v,1));at(G.s+G.v*.55,P1);const need=P1.k*G.v*.62/wg;let tx=clamp(P1.k*70,-1.5,1.5);
   if(!G.auto||G.test){tx=0;for(const c of cars){const d=c.s-G.s;if(d>-4&&d<38){if(c.k==='rock')tx=min(tx,c.x-1.9);else tx=0}}}
+  if([0,14,30,48].some(o=>postAt(G.s+o)))tx=max(tx,1.3); // 中央有立竿時靠右
   inp.t=clamp((tx-G.x)*.42-G.phi*3+need,-1,1);inp.slide=abs(P1.k)*G.v>.47&&G.v>15?1:0}
 function step(dt){
  G.t+=dt;const p=at(G.s,P0);if(G.auto||G.test)pilot(p);
@@ -4803,6 +4869,7 @@ function step(dt){
   const rl=G.auto?LIM:rightLim(G.s),wy=rampH(G.s,G.x);
   G.v=max(4,G.v-9.8*(wy-wy0)/max(G.v,6)*.6);
   wallRide(dt,wy);
+  if(!G.auto)hitPosts(G.s-G.v*dt);
   if(G.x>LIM&&rl>LIM){
    if(ditchAt(G.s)&&G.x>TUNE.ditchEdge){if(G.test&&G.god)G.x=TUNE.ditchEdge;else{G.x=5.2;crash('摔進水溝',0)}}
    else if(G.x>rl){G.x=rl;G.phi=min(G.phi,-.03)}
@@ -4858,7 +4925,7 @@ function view(dt){
  G.shake*=exp(-dt*5);const sh=G.shake*.22+k*k*.006+wobVis*.055;cam.position.set(cp.x+(Math.random()-.5)*sh,cp.y+(Math.random()-.5)*sh,cp.z);cam.up.set(0,1,0);cam.lookAt(cl);G.roll+=((G.dead?0:-G.st*.05-G.sl*.045)-G.roll)*min(1,dt*6);cam.rotateZ(G.roll);
  const fv=(por?70:56)+k*k*(por?9:12)+(G.boost>0?4:0);G.fovv+=(fv-G.fovv)*(dt?min(1,dt*4):1);cam.fov=G.fovv;cam.updateProjectionMatrix();
  // 天空、海、光
- light(G.s-G.d0);viewWeather(dt,p);U.sea.value=at(G.s+45,{}).y-SEA;seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
+ light(G.s-G.d0);viewWeather(dt,p);viewPosts(dt);U.sea.value=at(G.s+45,{}).y-SEA;seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
  ridges.forEach(m=>m.position.set(cam.position.x,U.sea.value,cam.position.z));isle.position.set(cam.position.x-1900,U.sea.value,cam.position.z-2300);isle.rotation.y=.69;
  for(const b of boats){const u=b.userData;let dz=((u.dz-cam.position.z*-1*.8+G.t*u.v)%1300+1300)%1300;b.position.set(cam.position.x+u.dx-60*sin(u.r+cam.position.z*.002),U.sea.value+.3+sin(G.t+u.r)*.35,cam.position.z+180-dz);b.rotation.set(sin(G.t*.9+u.r)*.04,.3+u.r*.7,sin(G.t*1.1+u.r)*.06)}
  const f=va.set(X+sin(p.h)*17,Y,Z-cos(p.h)*17),tx=60/1536*2;f.x=Math.round(f.x/tx)*tx;f.z=Math.round(f.z/tx)*tx;sunL.target.position.copy(f);sunL.position.copy(f).addScaledVector(U.sun.value,95);
@@ -5134,5 +5201,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,sect,rampA,rampH,ditchAt,rightLim,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
