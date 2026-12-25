@@ -294,6 +294,8 @@ const TUNE={
   fieldCrashX:6.8,            // 衝進田裡摔車後橫向滑進田地的最遠距離（m）
   fieldCrashVx:3.2,           // 衝進田裡摔車瞬間的橫向推力（m/s）
   fieldCrashDrag:3.5,         // 摔進田裡後的減速阻力係數（泥土比柏油快停下）
+  hutChance:0.6,              // 每一側田地出現工寮的機率
+  scareGap:62,                // 水稻田裡稻草人的最小間距（m，另加 0~24 隨機）
   fieldShoulderPush:3.5       // 田地變回護欄或山壁時，把路肩上的玩家平順推回 LIM 的速度（m/s）
 };
 
@@ -307,10 +309,11 @@ let R,rr,seed=7;
 const shed=s=>s>300&&((s-420)%900+900)%900<90;
 // 階段 5：田地區段（依 seed 與里程決定、避開明隧道前後 20m 與急彎 |k|>1/40，不呼叫 sect）
 const fieldCache=new Map();
+const propCache=new Map(); // 路邊小物與田間物件的位置，換局清除
 const FIELD={
  _force:null,
  get force(){return this._force},
- set force(v){this._force=v;secCache.clear()}
+ set force(v){this._force=v;secCache.clear();propCache.clear()}
 };
 function normFieldSide(spec,isLeft,a){
  if(!spec)return null;
@@ -471,7 +474,7 @@ function rightLim(s){if(EZ.on&&(ditchAt(s)||fieldOutR(s)))return LIM; // 體感�
  const A=rampA(s);return A>0?LIM+TUNE.rampReach*A*A:ditchAt(s)||fieldOutR(s)?5.2:LIM}
 const poleX=s=>rampA(s)>0||rampA(s-3)>0||rampA(s+3)>0?8.6:6.1;
 const hasPole=s=>s>=30&&s%30===0&&![s,s+4,s-4,s+30,s+34,s+26].some(shed);
-function newRoad(seed){secCache.clear();fieldCache.clear();rr=rng(seed);R={x:[0],y:[0],z:[0],h:[0],k:[0],kt:0,left:70,last:1}}
+function newRoad(seed){secCache.clear();fieldCache.clear();propCache.clear();rr=rng(seed);R={x:[0],y:[0],z:[0],h:[0],k:[0],kt:0,left:70,last:1}}
 function grow(n){
   while(R.x.length<=n){
     const i=R.x.length-1,s=i*DS,d=min(s/5000,1);
@@ -1489,15 +1492,51 @@ function tetra(g,f,r,s){const k=mul(K.conc,.8+r()*.3),q=new T.Quaternion(r()-.5,
 
 /* ---------- 地形剖面 ---------- */
 const RO=[4.7,5.7,6.3,9,12.8,13.8,20.3,21.3,27.8,28.8,35.3,36.3,42.8,43.8,50.3,51.3,57.8,58.8,65.3,66.3,84,130],LO=[4.7,5.7,6.8,9.5,13,18,25,34,46,60,76,94,114,142];
+// 每個區塊最多一處路邊小物（土地公廟或小攤），放在兩支電線桿中間；避開站牌、里程牌、急彎標誌、滑壁、明隧道
+function extraAt(ci){
+ if(ci<2)return null;
+ let q=propCache.get(ci);if(q!==undefined)return q;
+ q=null;const e=h2(ci,77);
+ if(e<.29){
+  const s=ci*60+45,m=((s-60)%GAP+GAP)%GAP,n=((s-230)%500+500)%500;
+  if(m>9&&m<GAP-9&&n>8&&n<492&&![-8,-4,0,4,8].some(o=>shed(s+o))&&![-9,-4,0,4,9].some(o=>rampA(s+o)>0)&&at(s,{}).k>-1/62)q={k:e<.14?'shrine':'stall',s};
+ }
+ propCache.set(ci,q);return q;
+}
+const extraNear=(s,r)=>{const e=extraAt(floor(s/60));return!!e&&abs(e.s-s)<r};
+// 小物所在的山坡整平成一塊平地，才不會陷進坡裡
+function padAt(s){
+ const ci=floor(s/60),u=abs(s-(ci*60+45));
+ return u<9&&extraAt(ci)?1-sm(4,9,u):0;
+}
+// 一段田地裡的工寮與稻草人
+function fieldProps(sec){
+ let L=propCache.get('f'+sec.a);if(L)return L;
+ L=[];propCache.set('f'+sec.a,L);
+ for(const sg of[-1,1]){
+  const o=sg<0?sec.left:sec.right;if(!o)continue;
+  const R_=n=>h2(sec.a*3+seed+n*17,sg<0?631:647);let hs=-99;
+  if(R_(1)<TUNE.hutChance){
+   const s=Math.round((lerp(sec.a+66,sec.b-66,R_(2))-15)/30)*30+15,m=((s-60)%GAP+GAP)%GAP;
+   if(s>sec.a+52&&s<sec.b-52&&(sg<0||(!extraNear(s,16)&&m>12&&m<GAP-12)))L.push({k:'hut',s:hs=s,sg,d:sg<0?12.5:9.95,yaw:sg*(PI/2-.2)});
+  }
+  if(o.crop==='rice')for(let i=0,s=sec.a+50+R_(3)*24;s<sec.b-48;i++,s+=TUNE.scareGap+R_(20+i)*24){
+   if(abs(s-hs)<8||(sg>0&&extraNear(s,8)))continue;
+   L.push({k:'scare',s,sg,d:o.type==='slope'&&sg>0?9.4+R_(40+i)*1.8:9.2+R_(40+i)*5.5,yaw:sg*(.35+R_(60+i)*.9),sc:.92+R_(80+i)*.16});
+  }
+ }
+ return L;
+}
 const rawWallH=s=>noise(s/55,3)<.5?lerp(1.6,3.4,noise(s/18,9)):.35;
-const wallH=s=>{const f=fieldR(s);return f>0?rawWallH(s)*(1-sm(0,.45,f)):rawWallH(s)};
+const wallH=s=>{const f=fieldR(s),w=rawWallH(s)*(1-padAt(s));return f>0?w*(1-sm(0,.45,f)):w};
 function side(p,d,sg){ // 靠路用法線方向，遠處改用固定東西向，彎道內側才不會打結
   const a=min(d,11),b=d-a;return[p.x+sg*(cos(p.h)*a+b),p.z+sg*sin(p.h)*a]}
 function rightH(p,s,d,q){
  if(d<6)return .02;
  const w=wallH(s),sl=.55+.75*noise(s/140,1);
  const mtn=e=>Math.pow(e,.96)*sl+(noise(q[0]/9,q[1]/9)-.4)*min(e*.42,5)+(noise(q[0]/34,q[1]/34)-.5)*min(e*.55,26);
- const base=d<6.5?w:w+mtn(d-6.3);
+ const pad=padAt(s);
+ const base=lerp(d<6.5?w:w+mtn(d-6.3),.05,pad*(1-sm(9.2,12.8,d)));
  const f=fieldR(s);if(f<=0)return base;
  const sec=fieldSec(s),rs=sec&&sec.right,fw=rs?rs.w:48,wEnd=6.3+fw;
  let fldY;
@@ -1764,7 +1803,9 @@ function buildChunk(ci){
   }
   return true;
  };
+ const fSecs=[...new Map([0,15,30,45,CL-.1].map(o=>fieldSec(s0+o)).filter(Boolean).map(q=>[q.a,q])).values()],fProps=fSecs.flatMap(fieldProps),exP=extraAt(ci);
  const putInst=(s,d0,sg,name,sc,tintHex,sink=.18)=>{
+  if(sg>0&&exP&&abs(s-exP.s)<5&&d0<11.5)return false; // 廟與小攤周圍淨空
   const b=plantSys.calcBounds(name,sc);
   const radChk=b.r+.04;
   let d=max(d0,TUNE.plantClearX+radChk+TUNE.plantMargin);
@@ -1855,8 +1896,7 @@ function buildChunk(ci){
    [0xd6b047,0xcca43d,0xdeb952,0xd1aa42]  // 成熟金黃
   ];
   const PINE_TINTS=[0xffffff,0xf5f8ef,0xebf2e4,0xfbf6ea,0xe6eee0];
-  const extraChk=h2(ci,77),sxChk=s0+30;
-  const hasExtraChk=ci>1&&extraChk<.27&&!inShed(sxChk)&&!inShed(sxChk+8)&&!inShed(sxChk-8)&&![-9,-4,0,4,9].some(o=>rampA(sxChk+o)>0);
+  const exC=extraAt(ci);
   const cScan=8,bndClear=TUNE.fieldBundWidth*.5+1.15;
   const cropClear=(wx,wz,yMin,yMax,rad,sHint)=>{
    const iA=max(0,floor((sHint-cScan-rsA)/1.5)),iB=min(rCount-1,Math.ceil((sHint+cScan-rsA)/1.5));
@@ -1922,10 +1962,11 @@ function buildChunk(ci){
       if(nearPole>=30&&d<8.1&&abs(ss-nearPole)<1.9&&!inShed(nearPole))continue;
       const nearStop=Math.round((ss-60)/GAP)*GAP+60;
       if(nearStop>=60&&d<8.6&&abs(ss-nearStop)<3.0)continue;
-      if(hasExtraChk&&d<10.6&&abs(ss-sxChk)<3.4)continue;
+      if(exC&&d<10.6&&abs(ss-exC.s)<3.6)continue;
       const mOff=((ss-230)%500+500)%500;
       if(d<7.1&&(mOff<1.6||mOff>498.4))continue;
      }
+     if(fProps.some(o=>(o.sg<0)===isLeft&&(o.k==='hut'?abs(ss-o.s)<4.9&&abs(d-o.d)<3.3:abs(ss-o.s)<1.9&&abs(d-o.d)<.95)))continue;
      const p=at(ss,P_CHK);
      if(abs(p.k)>=1/62&&d<7.25)continue;
      const scBase=isLeft
@@ -1985,20 +2026,25 @@ function buildChunk(ci){
    if(i%9===0)for(let j=0;j<6;j++){const u=s+j*1.6;if(!inShed(u)&&!(d<0&&(ditchAt(u)||rampA(u)>0)))curveSign(F(at(u),d>0?-5.5:5.5,0,-d*.42),d,false)}
   }else curveSign(f,d,signKind(s)==='led');
   if(i%9===0&&signKind(s)!=='row'&&h2(s,3)<.5){const m=F(p,p.k>0?-5.5:5.6,0,p.k>0?.7:-.7);g.cyl(m,0,-.16,-.15,.06,.06,3.06,6,K.org);const c=[];for(let u=0;u<14;u++)c.push([cos(u/14*2*PI),sin(u/14*2*PI)]);for(let u=0;u<14;u++){const a=c[u],b=c[(u+1)%14];g.tri(m(a[0]*.52,2.7+a[1]*.52,.02),m(b[0]*.52,2.7+b[1]*.52,.02),m(0,2.7,.02),K.org);g.tri(m(a[0]*.42,2.7+a[1]*.42,.06),m(b[0]*.42,2.7+b[1]*.42,.06),m(0,2.7,.14),col('#a9c4d8'))}}}
- // 路邊小物：土地公廟、小攤（右側有田時依地形墊高基座並向下延伸混凝土基礎，避免懸空或埋進土裡）
- const extra=h2(ci,77),sx=s0+30,px=at(sx);
- if(ci>1&&!inShed(sx)&&!inShed(sx+8)&&!inShed(sx-8)&&![-9,-4,0,4,9].some(o=>rampA(sx+o)>0)){
-  const inRF=fieldR(sx)>0;
-  let pySh=.1,pySt=.05,botSh=-.2,botSt=-.2;
-  if(inRF){
-   const y58=groundRightY(px,sx,5.8),y73=groundRightY(px,sx,7.3),y88=groundRightY(px,sx,8.8);
-   const yLo=min(y58,y73,y88),yHi=max(y58,y73,y88);
-   pySh=yHi+.02;botSh=min(-.2,yLo-pySh-.35);
-   pySt=yHi+.02;botSt=min(-.2,yLo-pySt-.35);
-  }
-  if(extra<.13){const f=F(px,7.3,pySh,-PI/2+.25);g.box(f,0,botSh,0,3.4,.15-botSh,2.8,K.conc);g.box(f,0,.15,-.3,2,1.5,1.5,K.red);g.box(f,0,.35,.46,.8,1,.05,K.blk);g.box(f,-.82,.15,.75,.16,1.5,.16,K.tile);g.box(f,.82,.15,.75,.16,1.5,.16,K.tile);g.box(f,0,1.65,0,3,.6,2.5,K.org,.72,.2);for(const e of[-1,1]){g.tri(f(e*1.05,2.2,0),f(e*1.75,2.75,0),f(e*1.05,2.4,.12),K.yel);g.blob(f,e*1.25,1.35,1.1,.2,.26,.2,mul(K.red,2.4),1,0)}g.box(f,0,2.24,0,2.1,.14,.18,K.yel)}
-  else if(extra<.27){const f=F(px,7.2,pySt,-PI/2+.35);g.box(f,0,botSt,0,4,.1-botSt,3,K.conc);g.box(f,0,.1,.7,2.8,.95,.7,K.white);g.box(f,0,1.05,.7,3,.08,.9,K.blue);for(const a of[-1.6,1.6])for(const b of[-1,1.2])g.cyl(f,a,0,b,.05,.05,2.5,5,K.post);for(let u=0;u<8;u++)g.quad(f(-1.9+u*.475,2.75,-1.2),f(-1.425+u*.475,2.75,-1.2),f(-1.425+u*.475,2.35,1.6),f(-1.9+u*.475,2.35,1.6),u%2?K.white:K.blue);for(let u=0;u<7;u++)g.blob(f,-1.1+u*.36,1.25,.7,.17,.17,.17,mul(K.g3,1.1),1,0);
-   const b=board('',256,96,(c,w,h)=>{c.fillStyle='#d3222a';c.fillRect(0,0,w,h);c.fillStyle='#fff6d0';c.textAlign='center';c.font='900 68px '+FT;c.fillText(STALL[ci%3],w/2,72)}),q=f(0,3.05,1.3);b.position.set(...q);b.scale.set(2.6,.95,1);b.rotation.y=-(px.h-PI/2+.35);b.userData.own=1;grp.add(b)}}
+ // 路邊小物：土地公廟、小攤（基座依地形墊高並向下延伸，避免懸空或埋進土裡）
+ const setProp=(k,s,x,y,yaw,sc=1)=>{const p=at(s,P_CHK),a=min(abs(x),11),b=abs(x)-a,q=x<0?-1:1;propSys.add(ci,k,p.x+q*(cos(p.h)*a+b),p.y+y,p.z+q*sin(p.h)*a,-(p.h+yaw),sc)};
+ if(exP){
+  const sx=exP.s,px=at(sx),ys=[5.8,7.3,8.8].map(d=>groundRightY(px,sx,d)),pySh=max(...ys)+.02,pySt=pySh,botSh=min(-.2,min(...ys)-pySh-.35),botSt=botSh;
+  if(exP.k==='shrine'&&propSys.on){g.box(F(px,7.5,pySh,PI/2-.3),.3,botSh,0,4.1,.02-botSh,2.7,K.conc);setProp('shrine',sx,7.5,pySh,PI/2-.3)}
+  else if(exP.k==='shrine'){const f=F(px,7.3,pySh,PI/2-.25);g.box(f,0,botSh,0,3.4,.15-botSh,2.8,K.conc);g.box(f,0,.15,-.3,2,1.5,1.5,K.red);g.box(f,0,.35,.46,.8,1,.05,K.blk);g.box(f,-.82,.15,.75,.16,1.5,.16,K.tile);g.box(f,.82,.15,.75,.16,1.5,.16,K.tile);g.box(f,0,1.65,0,3,.6,2.5,K.org,.72,.2);for(const e of[-1,1]){g.tri(f(e*1.05,2.2,0),f(e*1.75,2.75,0),f(e*1.05,2.4,.12),K.yel);g.blob(f,e*1.25,1.35,1.1,.2,.26,.2,mul(K.red,2.4),1,0)}g.box(f,0,2.24,0,2.1,.14,.18,K.yel)}
+  else{const f=F(px,7.2,pySt,PI/2-.35);g.box(f,0,botSt,0,4,.1-botSt,3,K.conc);g.box(f,0,.1,.7,2.8,.95,.7,K.white);g.box(f,0,1.05,.7,3,.08,.9,K.blue);for(const a of[-1.6,1.6])for(const b of[-1,1.2])g.cyl(f,a,0,b,.05,.05,2.5,5,K.post);for(let u=0;u<8;u++)g.quad(f(-1.9+u*.475,2.75,-1.2),f(-1.425+u*.475,2.75,-1.2),f(-1.425+u*.475,2.35,1.6),f(-1.9+u*.475,2.35,1.6),u%2?K.white:K.blue);for(let u=0;u<7;u++)g.blob(f,-1.1+u*.36,1.25,.7,.17,.17,.17,mul(K.g3,1.1),1,0);
+   const b=board('',256,96,(c,w,h)=>{c.fillStyle='#d3222a';c.fillRect(0,0,w,h);c.fillStyle='#fff6d0';c.textAlign='center';c.font='900 68px '+FT;c.fillText(STALL[ci%3],w/2,72)}),q=f(0,3.05,1.3);b.position.set(...q);b.scale.set(2.6,.95,1);b.rotation.y=-(px.h+PI/2-.35);b.userData.own=1;grp.add(b)}}
+ // 田間的工寮與稻草人
+ for(const o of fProps){
+  if(o.s<s0||o.s>=s0+CL)continue;
+  const p=at(o.s),gy=(s,d)=>{const P=at(s,{});return P.y-p.y+(o.sg<0?groundLeftY(P,s,d):groundRightY(P,s,d))};
+  if(o.k==='hut'){
+   const ys=[-2.6,0,2.6].flatMap(a=>[-2,0,2].map(b=>gy(o.s+a,o.d+b))),y=max(...ys)+.03,bot=min(...ys)-y-.3;
+   const a=min(o.d,11),b=o.d-a;g.box(F(p,0,y,o.yaw,1,[p.x+o.sg*(cos(p.h)*a+b),p.z+o.sg*sin(p.h)*a]),0,bot,0,5,.03-bot,4,K.conc2);
+   setProp('hut',o.s,o.sg*o.d,y,o.yaw);
+  }else setProp('scare',o.s,o.sg*o.d,gy(o.s,o.d)-.03,o.yaw,o.sc);
+ }
+ propSys.flush();
  // 滑壁入口牌
  {const q=sect(s0+1);for(const z of[q,sect(s0+CL-1)]){if(z.type!=='ramp'||z.a<s0||z.a>=s0+CL)continue;
   const f=F(at(z.a),5.35),b=board('',256,160,(c,w,h)=>{c.fillStyle='#1c4fa0';c.fillRect(0,0,w,h);c.strokeStyle='#fff';c.lineWidth=7;c.strokeRect(8,8,w-16,h-16);c.lineWidth=13;c.beginPath();c.moveTo(28,118);c.quadraticCurveTo(82,118,92,46);c.stroke();c.fillStyle='#fff';c.beginPath();c.moveTo(70,58);c.lineTo(114,58);c.lineTo(94,22);c.fill();c.textAlign='center';c.font='900 56px '+FT;c.fillText('滑壁',178,100)}),t=f(0,1.75,.05);
@@ -2031,7 +2077,7 @@ function buildChunk(ci){
  const m=new T.Mesh(g.make(),M.world);m.castShadow=m.receiveShadow=true;grp.add(m);scene.add(grp);chunks.set(ci,grp);
  grp.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false});
 }
-function drop(ci){const g=chunks.get(ci);if(g){scene.remove(g);g.traverse(o=>{if(o.isMesh){o.geometry.dispose();if(o.userData.own){o.material.map.dispose();o.material.dispose()}}})}chunks.delete(ci);plantSys.dropChunk(ci)}
+function drop(ci){const g=chunks.get(ci);if(g){scene.remove(g);g.traverse(o=>{if(o.isMesh){o.geometry.dispose();if(o.userData.own){o.material.map.dispose();o.material.dispose()}}})}chunks.delete(ci);plantSys.dropChunk(ci);propSys.drop(ci)}
 function stream(s,all){const c=floor(s/CL),a=max(0,c-1),b=c+10;for(const k of[...chunks.keys()])if(k<a||k>b)drop(k);for(let k=a;k<=b;k++)if(!chunks.has(k)){buildChunk(k);if(!all)return}}
 
 /* ---------- 車輛 ---------- */
@@ -2314,6 +2360,21 @@ function packGeo(d,q,pal,extra){
  g.setAttribute('position',new T.BufferAttribute(p,3));g.setAttribute('normal',new T.BufferAttribute(nn,3));g.setAttribute('color',new T.BufferAttribute(c,3));
  g.setIndex(new T.BufferAttribute(ix,1));return g;
 }
+/* ---------- 路邊與田間物件（props.js，由使用者提供的 GLB 減面而來） ---------- */
+const propSys={
+ on:false,pools:{},m4:new T.Matrix4(),q4:new T.Quaternion(),up:new V3(0,1,0),
+ init(){
+  const D=window.PROPDATA;if(!D)return;this.on=true;
+  for(const[k,cap]of[['shrine',6],['hut',10],['scare',40]]){
+   const v=D.v[k],m=new T.InstancedMesh(packGeo(v.g,v.q,D.pal),M.obj,cap);
+   m.count=0;m.visible=false;m.castShadow=m.receiveShadow=true;m.frustumCulled=false;scene.add(m);this.pools[k]={m,cap,it:[],dirty:false}}
+ },
+ add(ci,k,x,y,z,ry,sc){const p=this.pools[k];if(p&&p.it.length<p.cap){p.it.push({ci,x,y,z,ry,sc});p.dirty=true}},
+ drop(ci){for(const p of Object.values(this.pools)){const n=p.it.length;p.it=p.it.filter(o=>o.ci!==ci);if(p.it.length!==n)p.dirty=true}this.flush()},
+ flush(){for(const p of Object.values(this.pools)){if(!p.dirty)continue;p.dirty=false;
+  p.it.forEach((o,i)=>p.m.setMatrixAt(i,this.m4.compose(new V3(o.x,o.y,o.z),this.q4.setFromAxisAngle(this.up,o.ry),new V3(o.sc,o.sc,o.sc))));
+  p.m.count=p.it.length;p.m.visible=p.it.length>0;p.m.instanceMatrix.needsUpdate=true}}
+};
 // 機車騎士：坐在 (sy, sz) 的座墊上，雙手握住 (hx, hy, hz) 的把手
 function scooterRider(g,gl,{sy,sz,hx,hy,hz,fy,fz,jacket,pants,helmet}){
  const f=idf,limb=(a,b,w,h,k)=>{const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],L=Math.hypot(...d),F=d.map(v=>v/L);
@@ -5513,7 +5574,7 @@ function world(){
  {const p=[],ix=[],N=30;for(let i=0;i<=N;i++){const t=i/N,x=(t-.5)*620,y=sm(0,.25,t)*sm(1,.65,t)*(62+45*noise(t*5,3)+40*exp(-Math.pow((t-.42)*7,2)));p.push(x,-60,0,x,y,0);if(i<N){const b=i*2;ix.push(b,b+1,b+3,b,b+3,b+2)}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(ix);isle=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));isle.frustumCulled=false;scene.add(isle)}
  for(let i=0;i<4;i++){const g=new Geo();g.box(idf,0,-.6,0,3,2.2,12,K.white,1.25,1.12);g.box(idf,0,1.6,0,3.7,.3,13.2,K.blue);g.box(idf,0,1.8,2,2.6,2.6,3.4,K.white);g.box(idf,0,2.8,.28,2.3,.9,.1,K.glass);g.cyl(idf,0,4,3,.1,.06,4.5,5,K.post);for(let u=-3;u<4;u++)g.blob(idf,u%2?1.4:-1.4,2.6,-u*1.4-1,.32,.4,.32,[2.6,2.2,1.4],0,0);const m=new T.Mesh(g.make(),M.obj);m.userData={dx:-150-i*95,dz:i*260,v:2+i*.7,r:i};m.scale.setScalar(1.5);scene.add(m);boats.push(m)}
  const gc=document.createElement('canvas');gc.width=gc.height=128;const q=gc.getContext('2d'),gr=q.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(.18,'#fff8');gr.addColorStop(.5,'#fff2');gr.addColorStop(1,'#fff0');q.fillStyle=gr;q.fillRect(0,0,128,128);glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(gc),blending:T.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true}));glow.scale.setScalar(70);glow.renderOrder=9;scene.add(glow);
- vehicles();initHazards();plantSys.init();skater();fxInit();initRain();initPosts()}
+ vehicles();initHazards();plantSys.init();propSys.init();skater();fxInit();initRain();initPosts()}
 const tc=new T.Color();
 /* ---------- 隨機天氣：每局重新安排下雨、起霧、雨霧路段 ---------- */
 const WX={rain:0,fog:0,segs:[],force:null,said:null,shed:0},WXC={rTop:new T.Color('#5d6b78'),rHor:new T.Color('#9ba7ae'),rFog:new T.Color('#8f9ca4'),fTop:new T.Color('#aab6bd'),fFog:new T.Color('#c3ccd0'),deep:new T.Color('#34515f'),turq:new T.Color('#55757c')};
@@ -5677,10 +5738,10 @@ function step(dt){
   G.dead+=dt;G.v*=exp(-dt*(G.inField?TUNE.fieldCrashDrag:1.7));
   const nextS=G.s+G.v*dt;
   const hitEndL=G.x<-LIM&&!fieldOutL(nextS);
-  const hitEndR=G.x>LIM&&(G.inField>0?!fieldOutR(nextS):rampA(G.s)<=0&&rightLim(nextS)<G.x-.05);
+  const hitEndR=G.x>LIM&&(G.inField>0?!fieldOutR(nextS):rampA(G.s)<=0&&rightLim(nextS)<G.x-.05)||(G.inField>0&&G.x>5.6&&extraNear(nextS,3.6)); // 不穿過廟與小攤
   if(hitEndL||hitEndR){G.v=0}else{G.s=nextS}
   const loX=G.inField<0?-max(TUNE.fieldCrashX,abs(G.x)):G.inField>0?5.2:-max(LIM,leftLim(G.s));
-  const hiX=G.inField>0?max(TUNE.fieldCrashX,abs(G.x)):G.inField<0?-5.2:max(LIM,rightLim(G.s));
+  const hiX=G.inField>0?max(extraNear(G.s,3.8)?5.4:TUNE.fieldCrashX,abs(G.x)):G.inField<0?-5.2:max(LIM,rightLim(G.s));
   G.x=clamp(G.x+G.vx*dt,loX,hiX);G.vx*=exp(-dt*2);G.spin+=dt*G.v*.55;
  }
  else{
@@ -6114,5 +6175,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }

@@ -217,7 +217,10 @@
 | 對向車流、逆向超車、三寶、急煞 | `spawnOncoming` `updateActs` | |
 | 體感模式 | `EZ` `window.__GAME` | `EZ.on` 時難度較低 |
 
-不要修改 `vehicles.js`、`motion.js`、`motion-game.js`、`motion-worker.js`、`motion-test.html`。
+| 土地公廟、小攤 | `extraAt` `padAt` | 山坡會在該處整平，在兩支電線桿中間 |
+| 工寮、稻草人 | `fieldProps` `propSys` | 作物會避開，模型在 `props.js` |
+
+不要修改 `vehicles.js`、`props.js`、`motion.js`、`motion-game.js`、`motion-worker.js`、`motion-test.html`。
 
 ## 9. 階段 5：田地
 
