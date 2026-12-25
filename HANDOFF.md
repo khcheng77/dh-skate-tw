@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：5B（水稻與鳳梨）
 - 本階段退回次數：0
 
@@ -57,6 +57,43 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-25　Gemini　階段 5B　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：實作階段 5B「水稻與鳳梨」，沿用 5A 的 `fieldSec`／`fieldL`／`fieldR`／`CROP_TABLE`，未做 5C 衝進田裡摔車判定；地形僅將右側 `slope` 的水稻田改成階梯狀梯田，未修改 `vehicles.js`、`motion*.js`、`index.html`、`README.md`，亦未動手感參數；新增數值集中於 `TUNE` 並附註解：
+  1. **梯田高度與 `RO` 對齊（`TUNE`、`RO`、`rightH`）**：
+     - `RO` 擴充至 22 欄（保留 `RO[0..3]` 相容滑壁與水溝），對齊單階寬度 `riceTerraceW = 7.5m`、坡壁水平寬度 `riceTerraceRise = 1.0m` 的每一階平坦階面與坡壁邊界。
+     - `rightH` 僅在右側 `slope` 且 `crop === 'rice'` 時生成階梯狀梯田，每階高 `clamp(gr * 7.5, 0.6, 1.0)` 公尺，第一階下降 `0.25m`；`groundRightY` 依新 `RO` 內插，電線桿、站牌、土地公廟與小攤自動貼合新高度。非梯田山坡著色門檻改依實際距離 `RO[j]` 判斷，維持 5A 外觀。
+  2. **共享田區生育期與作物著色（`glslHs`、`fieldPlotInfo`、`fieldCropCode`、`makeTerrainMat`、`buildChunk`）**：
+     - 新增與 GLSL 一致的 `glslHs`／`fieldPlotInfo` 計算田埂與地塊生育期（0 翠綠、1 抽穗黃綠、2 成熟金黃），確保 3D 稻叢與遠處地面顏色在田埂處精準對齊、無交界線。
+     - 地形網格新增 `aCrop` 頂點屬性（`0` 非田、`1` 水稻平地、`2` 水稻梯田、`3` 鳳梨）；`makeTerrainMat`（`terrain_pbr_v3`）新增 `uTop`／`uHor` uniform，實作水稻三期底色與風浪、翠綠期薄水面反射天空、梯田坡壁隨機草坡或乾砌溪石護坡、鳳梨暖調紅褐色土與遠距葉列延續，並收緊 `fMaskAt` 外緣與陡坡遮罩避免田地紋理爬上山壁。
+  3. **作物貼圖、幾何與 `plantSys`（`createFoliageTextures`、`buildSpeciesGeos`、`plantSys`）**：
+     - 新增 512×512 程式產生 `cropTex` 圖集（含 `bleedAlpha`）：左半淡色拱葉水稻叢＋垂墜稻穗（供 `instanceColor` 切換三期色調，避免葉尖撞頂齊平）、右上鳳梨放射狀尖葉叢、右下金黃菱格鳳梨果實＋冠芽。
+     - 於 `buildSpeciesGeos` 新增 `rice`（沿路 3 叢一組、18 三角形、高約 0.76m、`castShadow: false`）與 `pineapple`（沿路 3 株一組、34 三角形、高約 0.92m、中間 1 株帶果實、`castShadow: false`），兩者各僅增加 **1 次繪製呼叫**（合計 +2，含陰影上限為每種 2 次）。
+  4. **作物排置與淨空（`buildChunk`）**：
+     - 離路 6.95–20m 前排密植、20–35m 漸疏並微縮銜接地面著色器；梯田水稻嚴格種於平坦階面不插在坡壁；左側作物略微壓低高度不擋海平線；依 `fieldL`／`fieldR` 在頭尾 45m 漸變區逐步稀疏並縮放；避開橫向田埂、電線桿、站牌、土地公廟、小攤、里程牌、急彎標誌，並透過 `cropClear` 嚴格保持 `|x| < 5.2` 淨空。
+- `HANDOFF.md`：狀態改為 `待驗收`、輪到 `Claude`，新增本則交件紀錄。
+
+逐條對照規格（完成／未完成／未測試）：
+- 語法檢查 `node --check game.js`：完成（通過）。
+- 作物分配表（Playwright 查核全部 12 站）：完成（花蓮至長濱皆為 `rice`，三仙台至台東皆為 `pineapple`）。
+- 梯田階高（Playwright 實測 `slope` + `rice` 渲染網格）：完成（`0.88–0.985m`，皆落在 `0.6–1.0m` 範圍內）。
+- 100 公里地形完整性（Playwright）：完成（`nanCnt = 0`、`flipCnt = 0`）。
+- 作物與植物淨空 `|x| < 5.2`（Playwright）：完成（自然路段 `plantViolNatural = 0`；強制雙側水稻 `violRice = 0`、`minRice = 5.487m`；強制雙側鳳梨 `violPine = 0`、`minPine = 5.443m`）。
+- 左側作物不擋海平線（Playwright）：完成（左側水稻頂端最高離路面 `+0.167m`、鳳梨 `+0.227m`，低於鏡頭視平線 2 公尺以上；截圖確認海平線完全敞開）。
+- 繪製呼叫、三角形、建段耗時與記憶體（390×844 dpr=2，SwiftShader）：完成。
+  - 下雨實測：自然 `calls = 109`／`tris = 258,239`、強制雙側水稻 `calls = 116`／`tris = 212,478`、強制雙側鳳梨 `calls = 114`／`tris = 253,534`（皆遠低於 300／80 萬上限）。
+  - 單段 `buildChunk` 耗時（強制雙側梯田水稻 60 段）：中位數 `4.2ms`（≤ 8ms）、P95 `7.3ms`（≤ 18ms）；強制雙側鳳梨：中位數 `3.3ms`、P95 `5.1ms`。
+  - 8 公里滑行記憶體：`geos = 95–123`、`texs = 16–21`（無持續增長）。
+- 5C 未實作檢查（Playwright）：完成（強制雙側水稻田下清空車輛／障礙往左推底停於 `x = -4.3`、`dead = false`；往右推底停於 `x = 4.3`）。
+- 視覺截圖檢查（Playwright，console 錯誤 `0`）：完成（已檢視水稻左平地／右梯田／雙側破曉與早晨／頭尾漸變／鳳梨雙側早晨與緩坡日出／雨／霧與近距離稻叢特寫；確認無破圖、山壁不沾染鳳梨條紋、溪石與草坡護坡自然、稻葉拱垂錯落不齊平、鳳梨紅土與果實清晰、電線桿與標誌接地）。
+- 未測試：實機手機觸控流暢度與 `cdn.jsdelivr.net` 線上載入（以 scratch 暫存官方 r158 `three.min.js` 攔截測試，未入 repo）、本批未重跑完整 175 公里車流／重機／跳台／滑壁／水溝／明隧道長程回歸腳本（未動相關邏輯）、自然產生之「下雨＋重機車隊＋田地」最極端峰值 `calls`（目前測試為 109–116，理論僅比 5A 尖峰 272 多 +2 至 274 ≤ 300）。
+
+偏離規格的地方和原因：
+- 為控制繪製呼叫與手機效能，`rice` 與 `pineapple` 採 `castShadow: false, receiveShadow: true`（每種作物僅 +1 draw call，符合每種最多 +2 上限），並以貼圖底部暗部 AO 維持接地層次。
+
+已知問題：
+- 無新增已知錯誤。
 
 ### 2026-12-25　Claude　階段 5A　通過
 驗收對象：commit `40ca1ed`。已合併到 `main`。
