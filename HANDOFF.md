@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：5C（衝進田裡摔車）
 - 本階段退回次數：0
 
@@ -63,6 +63,43 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-25　Gemini　階段 5C　交件
+改了哪些檔案、各做了什麼：
+- `game.js`：僅實作階段 5C「衝進田裡摔車」，地形、作物外觀與密度完全未動，亦未修改 `vehicles.js`、`motion*.js`、`index.html`、`README.md` 與既有手感參數；新增數值集中於 `TUNE` 並附註解：
+  - `TUNE`：`fieldCrashX: 6.8`、`fieldCrashVx: 3.2`、`fieldCrashDrag: 3.5`、`fieldShoulderPush: 3.5`。
+  - `CROP_CRASH`、`fieldOutL`、`fieldOutR`、`fieldCrashWhy`：依作物顯示「摔進水稻田」／「衝進鳳梨田」，以 `fieldL(s) > 0.5`／`fieldR(s) > 0.5` 判定該側無護欄，與 `hasRail`（`fieldL(s) <= 0.5`）及 `wallH` 一致。
+  - `leftLim(s)`／`rightLim(s)`：新增與 `rightLim` 對稱的 `leftLim(s)`，兩側在有田且 `!EZ.on` 時回傳 `5.2`，`EZ.on` 時皆回傳 `LIM`（`4.3`）；`window.__TEST` 加上 `leftLim`。
+  - `groundLeftY(p, s, d)`：比照 `groundRightY` 依 `LO` 分段線性內插左側實際渲染地形高度。
+  - `reset`、`step`、`updateJump`、`crashField`、`crash`、`view`：新增 `G.inField`／`G.shldL`／`G.shldR` 狀態，處理路肩騎行、平順推回、田地盡頭煞停、空中落地判定與貼地高度計算。
+- `HANDOFF.md`：狀態改為 `待驗收`、輪到 `Claude`，新增本則回報。
+
+「目前任務」8 點逐條說明：
+1. **倒地滑行不再寫死 `-LIM`**：`step()` 倒地分支改為同時依據 `leftLim(G.s)`／`rightLim(G.s)` 與 `G.inField` 計算左右邊界（摔進左側田時限制在 `[-max(6.8, |G.x|), -5.2]`，右側限制在 `[5.2, max(6.8, |G.x|)]`）。實測左側水稻田摔車後 `finalX = -6.79`、`min/maxX` 皆在 `-5.2` 以西，未拉回路上。
+2. **倒地後往前滑到田的盡頭**：`G.dead` 分支在 `G.x < -LIM && !fieldOutL(nextS)` 或 `G.x > LIM && (G.inField > 0 ? !fieldOutR(nextS) : rampA(G.s) <= 0 && rightLim(nextS) < G.x - .05)` 時將 `G.v` 歸零並停在原 `G.s`，泥土減速係數提高為 `fieldCrashDrag = 3.5`。實測從 `b - 24` 衝進左右田地皆停在 `fieldL = 0.5002`／`fieldR = 0.5001`（`finalV = 0`、`finalX = ±6.8`），`pulledBack = false`、`crossedGuardrail/Wall = false`、`yDiff = 0`；截圖確認人物位於護欄端頭左下方草坡，無穿模、無拉回路上、無騰空。
+3. **人物高度貼合實際地面**：新增 `groundLeftY`（依 `LO` 內插），`view()` 於左／右田地內（`G.inField` 或非空中超過 `ditchEdge`）分別使用 `groundLeftY`／`groundRightY` + `0.02`，`crash()` 塵土高度亦對齊地面。實測 `sk.g.position.y` 與 `groundLeftY/RightY` 誤差皆為 `0.0000`；直接對渲染網格三角面取樣高度，左平地水稻 (`-6.7`)、右平地鳳梨 (`6.7`)、右梯田第一階 (`6.7`)、右鳳梨緩坡 (`6.7`) 淨空皆精確為 `0.0200m`，田地盡頭左 `0.0209m`、右 `0.0135m`（`rightTerraceS2` 於 `x = 15` 彎道處為 `0.1197m`，因 `side()` 在 `d > 11` 改用東西向偏移而 `view()` 沿法線方向）。
+4. **路肩（4.3–4.85）與變回護欄時平順推回**：`4.3 < |G.x| <= 4.85` 進入田地開放分支，不扣速、不冒火花、不掉連擊、不摔車；實測左右路肩各騎 40 幀皆 `scr = 0`、`dead = false`、`comboDrop = false`、`v: 20 -> 21.33`。紀錄 `G.shldL`／`G.shldR`，當有田側變回有護欄／山壁時以 `fieldShoulderPush = 3.5 m/s` 平順推回 `±LIM`。實測左右推回最大單幀位移 `0.0739`／`0.0749m`（無瞬移）、`dead = 0`、`scr = 0`、`combo = 4` 不變。
+5. **右側有田不觸發山壁擦撞**：`rightLim(s)` 在 `fieldOutR(s)` 且 `!EZ.on` 時回傳 `5.2`，`step()` 直接進入田地分支而不進入 `else if (abs(G.x) > LIM)` 的山壁擦撞與撞擊判定。實測 `x = 4.2, phi = 0.65, v = 28` 強切右側水稻田直接判定 `摔進水稻田`，未出現 `撞上山壁`。
+6. **空中飛出路面落地才判定**：`step()` 判定皆加上 `!G.air`；`updateJump()` 於落地時（`landKick()`、`gain()`、`addWobble()` 之前）先檢查是否落在田地超過 `TUNE.ditchEdge`，符合則立即 `crashField(Math.sign(G.x))` 並 `return`（若 `G.test && G.god` 則夾在 `±4.85`）。實測空中飛過 `±5.1` 皆 `deadInAir = false`，落地那一幀立即觸發「摔進水稻田」／「衝進鳳梨田」，不給跳台加分也不會被 `失控摔車` 蓋掉（`G.wob = 0.95` 時亦正確顯示 `摔進水稻田`）。
+7. **體感模式（`EZ.on`）兩側擋在 `LIM`**：`leftLim`、`rightLim` 在 `EZ.on` 時皆回傳 `4.3`，`updateJump` 亦檢查 `!EZ.on`。實測 `EZ.on = true` 下 `leftLim = rightLim = 4.3`，中度轉向左右與空中皆穩穩停在 `±4.3` 不摔車；極端高橫速撞護欄（`phi = -0.5`）仍觸發原本的 `撞上護欄`（非進田）。
+8. **`G.auto` 首頁展示不受影響**：`step()` 強制 `ll = rl = LIM`、`updateJump()` 檢查 `!G.auto`，`fieldSec()` 自然模式下對 `G.auto` 維持回傳 `null`。實測 `autoNaturalField = null`，就算強制設 `FIELD.force` 也不會摔車（左右皆 `dead = 0`）。
+
+逐條對照規格（完成／未完成／未測試）：
+- `node --check game.js`：完成（通過）。
+- `leftLim` 掛鉤與 0.5 漸變門檻一致：完成（`fadeThresholdMismatches = 0`）。
+- 作物摔車文字（`摔進水稻田`／`衝進鳳梨田`）與 `G.test && G.god` 夾在 `±4.85`：完成（`godMinX = -4.843`、`godMaxX = 4.85`、`dead = 0`）。
+- 滑壁與水溝回歸：完成（`rampRL = 5.505`、`ditchRL = 5.2`、`ditchCrash = 摔進水溝`）。
+- 繪製呼叫與三角形（強制雙側水稻梯田，390×844）：完成（`calls = 179`、`tris = 324,338`）。
+- 瀏覽器截圖與 console 錯誤（Playwright，Three.js r158，console 錯誤 `0`）：完成（檢視左平地水稻、右水稻梯田、右平地鳳梨、右鳳梨緩坡、田地盡頭左側停於護欄外草坡、結算畫面「摔進水稻田」、右路肩騎行無火花共 7 張）。
+- 未測試：實機手機觸控／體感鏡頭操作流暢度、本批未動地形與作物故未重跑 100 公里地形網格完整性／`buildChunk` 建段耗時／525 公里車流寬度回歸、自然遊玩長時間連續碰到多段田地的完整回歸、右側田地盡頭截圖特寫（已做數值與 `yDiff = 0`／網格淨空 `0.0135m` 驗證，截圖僅拍左側盡頭）、`rightHighLat` 未額外驗證滑壁外緣高速擦撞。
+
+偏離規格的地方和原因：
+- 摔車後讓人物順著 `fieldCrashVx: 3.2` 與 `fieldCrashDrag: 3.5` 橫向滾進田邊（至 `fieldCrashX: 6.8` 公尺）而非停在 `5.2` 公尺的路肩水泥邊，使畫面與物理上確實「停在田裡」並貼合平地／梯田／緩坡高度；存活時之 `leftLim`／`rightLim` 仍維持與水溝相同的 `5.2`。
+
+已知問題：
+- `snap_end_left_close.png` 中人物在撞到田地盡頭將 `G.v` 歸零時，因 `G.spin` 隨 `G.v` 停止而保持偏直立的蹲坐姿勢（仍確實停在護欄外的草坡上，未穿模或浮空）。
+- 在直向窄螢幕下，人物停在 `|G.x| ≈ 6.7` 時部分身體靠近畫面邊緣（現有鏡頭僅微幅偏移 `G.x * 0.1`），不影響判定與貼地。
+- `x = 15` 等遠處彎道梯田（正常遊玩不會到達），`view()` 沿路法線計算 `X, Z`，與 `side()` 在 `d > 11` 的東西向偏移略有差異（實測 `0.12m`）；正常摔車範圍 `|G.x| <= 6.8` 完全不受影響（誤差 `0.02m` 基準淨空）。
 
 ### 2026-12-25　Claude　階段 5B　通過
 驗收對象：commit `eb0cc3a`。已合併到 `main`。

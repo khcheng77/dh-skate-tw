@@ -289,13 +289,19 @@ const TUNE={
   cropFlutterRice:0.035,      // 水稻葉梢抖動位移（m）
   cropFlutterPineapple:0.02,  // 鳳梨葉梢抖動位移（m）
   cropRiceTrans:0.45,         // 水稻逆光透光加成（讓抽穗與金黃稻穗逆光發亮）
-  cropPineTrans:0.12          // 鳳梨逆光透光加成
+  cropPineTrans:0.12,         // 鳳梨逆光透光加成
+  // 階段 5C：衝進田裡摔車
+  fieldCrashX:6.8,            // 衝進田裡摔車後橫向滑進田地的最遠距離（m）
+  fieldCrashVx:3.2,           // 衝進田裡摔車瞬間的橫向推力（m/s）
+  fieldCrashDrag:3.5,         // 摔進田裡後的減速阻力係數（泥土比柏油快停下）
+  fieldShoulderPush:3.5       // 田地變回護欄或山壁時，把路肩上的玩家平順推回 LIM 的速度（m/s）
 };
 
 // 台 11 線由北往南的地名，距離為遊戲縮短過
 const STOPS=['花蓮','鹽寮','水璉','磯崎','豐濱','石梯坪','長濱','三仙台','成功','東河','都蘭','台東'],GAP=700;
 // 依站名分配作物（花蓮到長濱為水稻、三仙台到台東為鳳梨，後續可擴充）
 const CROP_TABLE=['rice','rice','rice','rice','rice','rice','rice','pineapple','pineapple','pineapple','pineapple','pineapple'];
+const CROP_CRASH={rice:'摔進水稻田',pineapple:'衝進鳳梨田'};
 const cropAt=s=>CROP_TABLE[clamp(floor((s-60)/GAP),0,CROP_TABLE.length-1)]||'pineapple';
 let R,rr,seed=7;
 const shed=s=>s>300&&((s-420)%900+900)%900<90;
@@ -383,6 +389,9 @@ function fieldSec(s){
 const fieldFade=(q,s)=>sm(q.a,q.a+TUNE.fieldFade,s)*sm(q.b,q.b-TUNE.fieldFade,s);
 function fieldL(s){const q=fieldSec(s);return q&&q.left?fieldFade(q,s):0}
 function fieldR(s){const q=fieldSec(s);return q&&q.right?fieldFade(q,s):0}
+const fieldOutL=s=>fieldL(s)>.5;
+const fieldOutR=s=>fieldR(s)>.5;
+const fieldCrashWhy=(s,isLeft)=>{const q=fieldSec(s),side=q&&(isLeft?q.left:q.right);return CROP_CRASH[side&&side.crop||cropAt(s)]||'衝進田裡'};
 function fieldRightSlope(q){
  if(!q||!q.right)return TUNE.fieldSlopeMin;
  return q.right.slope!=null?q.right.slope:lerp(TUNE.fieldSlopeMin,TUNE.fieldSlopeMax,h2(q.a*7+seed,615));
@@ -456,8 +465,10 @@ const rampSlope=(s,x)=>(rampH(s,x+.05)-rampH(s,x-.05))/.1;
 // 體感模式的難度調整；一般模式維持原值
 const EZ={on:false,v:1,gap:1,curve:.62,wob:1,jumpV:0,clear:0};
 function setMotion(on){Object.assign(EZ,on?{on:true,v:.74,gap:1.7,curve:.36,wob:.6,jumpV:.6,clear:.16}:{on:false,v:1,gap:1,curve:.62,wob:1,jumpV:0,clear:0})}
-function rightLim(s){if(EZ.on&&ditchAt(s))return LIM; // 體感模式不會摔進水溝
- const A=rampA(s);return A>0?LIM+TUNE.rampReach*A*A:ditchAt(s)?5.2:LIM}
+function leftLim(s){if(EZ.on&&fieldOutL(s))return LIM; // 體感模式不會衝進田裡
+ return fieldOutL(s)?5.2:LIM}
+function rightLim(s){if(EZ.on&&(ditchAt(s)||fieldOutR(s)))return LIM; // 體感模式不會摔進水溝或田裡
+ const A=rampA(s);return A>0?LIM+TUNE.rampReach*A*A:ditchAt(s)||fieldOutR(s)?5.2:LIM}
 const poleX=s=>rampA(s)>0||rampA(s-3)>0||rampA(s+3)>0?8.6:6.1;
 const hasPole=s=>s>=30&&s%30===0&&![s,s+4,s-4,s+30,s+34,s+26].some(shed);
 function newRoad(seed){secCache.clear();fieldCache.clear();rr=rng(seed);R={x:[0],y:[0],z:[0],h:[0],k:[0],kt:0,left:70,last:1}}
@@ -1532,6 +1543,17 @@ function groundRightY(p,s,d){
   }
  }
  return rightH(p,s,d,side(p,d,1));
+}
+// 依 LO 分段線性內插取得左側實際渲染地面高度（與 groundRightY 對稱）
+function groundLeftY(p,s,d){
+ if(d<=LO[0])return 0;
+ for(let j=0;j<LO.length-1;j++){
+  if(d<=LO[j+1]){
+   const t=(d-LO[j])/(LO[j+1]-LO[j]);
+   return lerp(leftH(p,s,LO[j],side(p,LO[j],-1)),leftH(p,s,LO[j+1],side(p,LO[j+1],-1)),t);
+  }
+ }
+ return leftH(p,s,d,side(p,d,-1));
 }
 const CL=60;let chunks=new Map();
 const STALL=['冰椰子','海產粥','檳榔'];
@@ -4552,6 +4574,10 @@ function updateJump(dt){
  if(G.air&&G.hopY<=0&&G.hopV<=0){ // 落地：板子會晃，轉向越大越不穩
   G.air=false;G.land=TUNE.jumpCool;G.sq=1;G.shake=max(G.shake,.3);sfx.thud(.6);
   const p=at(G.s,P1);for(let i=0;i<6;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.08,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*3+sin(p.h)*G.v*.4,.5+Math.random(),(Math.random()-.5)*3-cos(p.h)*G.v*.4],[.8,.76,.7,.35],.25,.45);
+  if(!G.auto&&!EZ.on&&((G.x<-TUNE.ditchEdge&&fieldOutL(G.s))||(G.x>TUNE.ditchEdge&&fieldOutR(G.s)))){
+   if(G.test&&G.god)G.x=Math.sign(G.x)*TUNE.ditchEdge;
+   else{crashField(Math.sign(G.x));return}
+  }
   if(G.fl){landKick();return}
   if(G.jc>0){gain(G.jp,G.jc>1?'連續飛越 ×'+G.jc:G.jn);sfx.score()}
   addWobble(TUNE.jumpLandWob*(1+WX.rain*.25)+TUNE.jumpLandSteerWob*max(0,abs(G.st)-TUNE.wobSteerThresh),false);
@@ -5624,7 +5650,7 @@ function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
- G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null,air:false,jq:0,jc:0,jp:0,jn:'',land:0,kick:null,fl:null};
+ G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null,air:false,jq:0,jc:0,jp:0,jn:'',land:0,kick:null,fl:null,inField:0,shldL:false,shldR:false};
  nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;nextBikeS=auto?1e9:TUNE.bikeStartS*EZ.gap+Math.random()*200;nextKickS=auto?1e9:TUNE.kickStartS+Math.random()*150;nextOpp=auto?1e9:190;oppHoldT=0;
  sfx.setBike?.(0,200,0,0);
  mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
@@ -5647,7 +5673,16 @@ function nearMiss(c){
 function step(dt){
  G.t+=dt;const p=at(G.s,P0);if(G.auto||G.test)pilot(p);
  updateHazards(dt);
- if(G.dead){G.dead+=dt;G.v*=exp(-dt*1.7);G.s+=G.v*dt;G.x=clamp(G.x+G.vx*dt,-LIM,max(LIM,rightLim(G.s)));G.vx*=exp(-dt*2);G.spin+=dt*G.v*.55}
+ if(G.dead){
+  G.dead+=dt;G.v*=exp(-dt*(G.inField?TUNE.fieldCrashDrag:1.7));
+  const nextS=G.s+G.v*dt;
+  const hitEndL=G.x<-LIM&&!fieldOutL(nextS);
+  const hitEndR=G.x>LIM&&(G.inField>0?!fieldOutR(nextS):rampA(G.s)<=0&&rightLim(nextS)<G.x-.05);
+  if(hitEndL||hitEndR){G.v=0}else{G.s=nextS}
+  const loX=G.inField<0?-max(TUNE.fieldCrashX,abs(G.x)):G.inField>0?5.2:-max(LIM,leftLim(G.s));
+  const hiX=G.inField>0?max(TUNE.fieldCrashX,abs(G.x)):G.inField<0?-5.2:max(LIM,rightLim(G.s));
+  G.x=clamp(G.x+G.vx*dt,loX,hiX);G.vx*=exp(-dt*2);G.spin+=dt*G.v*.55;
+ }
  else{
   const tg=clamp(inp.key||inp.t,-1,1);G.st+=(tg-G.st)*min(1,dt*10);
   const want=inp.slide&&G.v>6&&!G.air&&!G.kick; // 空中不能甩尾
@@ -5691,17 +5726,33 @@ function step(dt){
   if(G.on){G.slT+=dt;G.slP+=v*dt*9}
   if(!G.kick&&(G.hopY>0||G.hopV>0)){G.hopV-=TUNE.hopGravity*dt;G.hopY+=G.hopV*dt;if(G.hopY<=0){G.hopY=0;G.hopV=0}}
   updateJump(dt);if(G.dead){traffic(dt);return}
-  const lat=v*sin(G.phi);G.x+=lat*dt;G.s+=v*cos(G.phi)*dt/max(.6,1-p.k*G.x);
-  const rl=G.auto?LIM:rightLim(G.s),wy=rampH(G.s,G.x);
+  const prevX=G.x,lat=v*sin(G.phi);G.x+=lat*dt;G.s+=v*cos(G.phi)*dt/max(.6,1-p.k*G.x);
+  const ll=G.auto?LIM:leftLim(G.s),rl=G.auto?LIM:rightLim(G.s),wy=rampH(G.s,G.x);
   G.v=max(4,G.v-9.8*(wy-wy0)/max(G.v,6)*.6);
   wallRide(dt,wy);
   if(!G.auto)hitPosts(G.s-G.v*dt);
-  if(G.x>LIM&&rl>LIM){
-   if(ditchAt(G.s)&&G.x>TUNE.ditchEdge&&!G.air){if(G.test&&G.god)G.x=TUNE.ditchEdge;else{G.x=5.2;crash('摔進水溝',0)}}
-   else if(G.x>rl){G.x=rl;G.phi=min(G.phi,-.03)}
+  if(G.x<-LIM&&ll>LIM){
+   G.shldL=true;
+   if(fieldOutL(G.s)&&G.x<-TUNE.ditchEdge&&!G.air){if(G.test&&G.god)G.x=-TUNE.ditchEdge;else crashField(-1)}
+   else if(G.x<-ll){G.x=-ll;G.phi=max(G.phi,.03)}
+  }else if(G.x>LIM&&rl>LIM){
+   if(rampA(G.s)<=0)G.shldR=true;
+   if((ditchAt(G.s)||fieldOutR(G.s))&&G.x>TUNE.ditchEdge&&!G.air){
+    if(G.test&&G.god)G.x=TUNE.ditchEdge;
+    else if(fieldOutR(G.s))crashField(1);
+    else{G.x=5.2;crash('摔進水溝',0)}
+   }else if(G.x>rl){G.x=rl;G.phi=min(G.phi,-.03)}
+  }else if(G.x<-LIM&&G.shldL){
+   G.x=min(-LIM,max(G.x,prevX)+TUNE.fieldShoulderPush*dt);
+   if(G.phi<0)G.phi=max(G.phi,.04);
+  }else if(G.x>LIM&&G.shldR){
+   G.x=max(LIM,min(G.x,prevX)-TUNE.fieldShoulderPush*dt);
+   if(G.phi>0)G.phi=min(G.phi,-.04);
   }else if(abs(G.x)>LIM){const q=Math.sign(G.x),im=max(0,lat*q);G.x=q*LIM;
    if(im>8.5&&!G.auto){crash('撞上'+(q<0?'護欄':'山壁'),-q*3)}
    else{if(im>1.2){G.shake=max(G.shake,.25+im*.06);if(!G.auto)G.combo=1;sfx.thud(.3+im*.08)}G.v*=1-min(.5,im*.05);G.phi=-q*.05*min(1,im);G.v=max(4,G.v-7*dt);G.scr=.15}}
+  if(G.x>=-LIM)G.shldL=false;
+  if(G.x<=LIM)G.shldR=false;
   G.scr=max(0,(G.scr||0)-dt);G.top=max(G.top,G.v);
   if(!G.auto){G.score+=v*dt;if(G.ct>0){G.ct-=dt;if(G.ct<=0)G.combo=1}
    const si=floor((G.s-60)/GAP);if(si>G.stop&&si>0){G.stop=si;if(si===STOPS.length-1){gain(5000,'抵達台東！');sfx.bell()}else{gain(300,STOPS[si]||'繼續往南',0);sfx.bell()}}
@@ -5727,7 +5778,8 @@ function wallRide(dt,y){
   G.wr=0;G.wrN=0;
  }
 }
-function crash(why,vx){G.dead=.001;G.why=why;G.wr=0;G.wrN=0;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.air=false;G.kick=G.fl=null;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);sfx.setBike(0,200,0,0);const p=at(G.s,P1);for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
+function crashField(q){const isLeft=q<0,why=fieldCrashWhy(G.s,isLeft);G.x=q*max(abs(G.x),5.2);G.inField=q;G.shldL=G.shldR=false;crash(why,q*TUNE.fieldCrashVx)}
+function crash(why,vx){G.dead=.001;G.why=why;G.wr=0;G.wrN=0;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.air=false;G.kick=G.fl=null;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);sfx.setBike(0,200,0,0);const p=at(G.s,P1),gy=G.inField<0?groundLeftY(p,G.s,abs(G.x)):G.inField>0?groundRightY(p,G.s,G.x):0;for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+gy+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
 let bestM=0;try{bestM=+localStorage.getItem('binhai.best.motion')||0}catch(e){}
 function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=sc>(EZ.on?bestM:best);if(nb){if(EZ.on)bestM=sc;else best=sc;try{localStorage.setItem(EZ.on?'binhai.best.motion':'binhai.best',sc)}catch(e){}}
  $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=nb?'新紀錄！':`${EZ.on?'體感':''}最佳紀錄 ${(EZ.on?bestM:best).toLocaleString()}`;
@@ -5741,7 +5793,10 @@ function viewFlip(){
  sk.lean.rotation.x=u>=1?0:a;sk.lean.position.set(0,P-P*cos(a),-P*sin(a));
 }
 function view(dt){
- const p=at(G.s,P0),rx=cos(p.h),rz=sin(p.h),X=p.x+rx*G.x,Y=p.y+.05*(1-abs(G.x)/ROADW)+.02+(G.hopY||0)+(ditchAt(G.s)&&G.x>TUNE.ditchEdge?-.5:rampH(G.s,G.x)),Z=p.z+rz*G.x,a=abs(G.sl),hd=p.h+G.phi;
+ const p=at(G.s,P0),rx=cos(p.h),rz=sin(p.h),X=p.x+rx*G.x,Z=p.z+rz*G.x;
+ const inFL=G.x<-TUNE.ditchEdge&&(G.inField<0||(!G.air&&fieldOutL(G.s)));
+ const inFR=G.x>TUNE.ditchEdge&&(G.inField>0||(!G.air&&fieldOutR(G.s)));
+ const Y=inFL?p.y+groundLeftY(p,G.s,abs(G.x))+.02+(G.hopY||0):inFR?p.y+groundRightY(p,G.s,G.x)+.02+(G.hopY||0):p.y+.05*(1-abs(G.x)/ROADW)+.02+(G.hopY||0)+(ditchAt(G.s)&&G.x>TUNE.ditchEdge?-.5:rampH(G.s,G.x)),a=abs(G.sl),hd=p.h+G.phi;
  sk.g.position.set(X,Y,Z);sk.g.rotation.y=-hd;sk.tilt.rotation.x=Math.atan(p.g);
  G.sq=max(0,(G.sq||0)-dt*4.5);G.airP=(G.airP||0)+((G.air?.85:0)-(G.airP||0))*min(1,dt*13); // 空中收腿、落地屈膝
  sk.lean.rotation.x=G.dead?0:(sk.lean.rotation.x||0)+((G.air?clamp(G.hopV*.045,-.13,.24):0)-(sk.lean.rotation.x||0))*min(1,dt*16);
@@ -6056,5 +6111,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,fieldSec,fieldL,fieldR,FIELD,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
