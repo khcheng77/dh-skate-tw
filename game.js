@@ -5748,6 +5748,8 @@ function step(dt){
   }else if(G.x>LIM&&G.shldR){
    G.x=max(LIM,min(G.x,prevX)-TUNE.fieldShoulderPush*dt);
    if(G.phi>0)G.phi=min(G.phi,-.04);
+  }else if(EZ.on&&!G.auto&&(G.x<-LIM?fieldOutL(G.s):G.x>LIM&&fieldOutR(G.s))){ // 體感模式的田邊沒有護欄：輕輕擋住，不摔車
+   const q=Math.sign(G.x);G.x=q*LIM;if(G.phi*q>0)G.phi=-q*.04;
   }else if(abs(G.x)>LIM){const q=Math.sign(G.x),im=max(0,lat*q);G.x=q*LIM;
    if(im>8.5&&!G.auto){crash('撞上'+(q<0?'護欄':'山壁'),-q*3)}
    else{if(im>1.2){G.shake=max(G.shake,.25+im*.06);if(!G.auto)G.combo=1;sfx.thud(.3+im*.08)}G.v*=1-min(.5,im*.05);G.phi=-q*.05*min(1,im);G.v=max(4,G.v-7*dt);G.scr=.15}}
@@ -5815,7 +5817,8 @@ function view(dt){
  // 鏡頭
  const por=cam.aspect<1,hc=p.h+G.phi*.45,D=(por?4.3:3.7)+k*.5+(G.kz=(G.kz||0)+((G.fl?1.1:0)-(G.kz||0))*min(1,dt*4)),H=(por?1.95:1.65)+(1-k)*.15;at(G.s+9,P1);
  const q=at(max(0,G.s-D),{}),cy=max(Y+H,q.y+1.2);wp.set(X-sin(hc)*D-rx*G.x*.1,cy,Z+cos(hc)*D-rz*G.x*.1);
- const lx=lerp(X+sin(hc)*8,P1.x+cos(P1.h)*G.x*.5,.65),lz=lerp(Z-cos(hc)*8,P1.z+sin(P1.h)*G.x*.5,.65);va.set(lx,Y+.95+(P1.y-p.y)*.8,lz);
+ const fk=G.fk=(G.fk||0)+((G.inField?1:0)-(G.fk||0))*min(1,dt*3.5);if(fk>.001){wp.x-=rx*G.x*.15*fk;wp.z-=rz*G.x*.15*fk} // 摔進田裡時鏡頭靠路側、轉向人物
+ const lx=lerp(X+sin(hc)*8,P1.x+cos(P1.h)*G.x*.5,.65),lz=lerp(Z-cos(hc)*8,P1.z+sin(P1.h)*G.x*.5,.65);va.set(lx,Y+.95+(P1.y-p.y)*.8,lz);if(fk>.001){va.x=lerp(va.x,X+sin(hc)*2,fk);va.z=lerp(va.z,Z-cos(hc)*2,fk)}
  if(G.snap||!dt){cp.copy(wp);cl.copy(va);G.snap=false}else{const f=1-exp(-dt*14);cp.lerp(wp,f);cl.lerp(va,1-exp(-dt*11));/* 補上前進位移，鏡頭才不會被甩遠 */const lag=wp.distanceTo(cp);if(lag>1.2)cp.lerp(wp,(lag-1.2)/lag);const l2=va.distanceTo(cl);if(l2>1.2)cl.lerp(va,(l2-1.2)/l2)}
  G.shake*=exp(-dt*5);const sh=G.shake*.22+k*k*.006+wobVis*.055;cam.position.set(cp.x+(Math.random()-.5)*sh,cp.y+(Math.random()-.5)*sh,cp.z);cam.up.set(0,1,0);cam.lookAt(cl);G.roll+=((G.dead?0:-G.st*.05-G.sl*.045)-G.roll)*min(1,dt*6);cam.rotateZ(G.roll);
  const fv=(por?70:56)+k*k*(por?9:12)+(G.boost>0?4:0);G.fovv+=(fv-G.fovv)*(dt?min(1,dt*4):1);cam.fov=G.fovv;cam.updateProjectionMatrix();
