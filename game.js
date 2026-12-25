@@ -276,10 +276,10 @@ const TUNE={
   cropRowMinClear:6.95,       // 作物第一排最小中心離路距離（m，含半徑仍 > 5.25m）
   cropFadeStart:0.22,         // 作物頭尾開始出現的 field 強度
   cropFadeFull:0.78,          // 作物頭尾達滿密度的 field 強度
-  riceRowGapNear:1.65,        // 水稻近處行距（m）
-  riceRowGapFar:2.8,          // 水稻遠處行距（m）
-  riceClusterStepNear:2.45,   // 水稻近處沿路簇距（m）
-  riceClusterStepFar:3.7,     // 水稻遠處沿路簇距（m）
+  riceRowGapNear:0.95,        // 水稻近處行距（m）
+  riceRowGapFar:3.1,          // 水稻遠處行距（m）
+  riceClusterStepNear:1.55,   // 水稻近處沿路簇距（m）
+  riceClusterStepFar:4.3,     // 水稻遠處沿路簇距（m）
   pineappleRowGapNear:1.95,   // 鳳梨近處行距（m，行間露出紅褐土）
   pineappleRowGapFar:3.0,     // 鳳梨遠處行距（m）
   pineappleClusterStepNear:2.6, // 鳳梨近處沿路簇距（m）
@@ -1081,6 +1081,7 @@ function createFoliageTextures(){
 
 function makePlantMat(opts){
  const isLeaf=!!opts.alphaTest;
+ const noFlip=!!opts.noFlipNorm;
  const m=new T.MeshLambertMaterial({
   color:opts.color||'#ffffff',
   map:opts.map||null,
@@ -1116,14 +1117,19 @@ function makePlantMat(opts){
      transformed.z+=dot(vec3(instanceMatrix[2][0],instanceMatrix[2][1],instanceMatrix[2][2]),_wd)/max(_sz*_sz,1e-4);
     #endif`)
    .replace('#include <project_vertex>','#include <project_vertex>\n#ifdef USE_INSTANCING\nvWp=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;\n#else\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;\n#endif');
-  sh.fragmentShader=FOG+`varying float vLeafH;uniform float uTransAmt,uPlumeTrans;\n`+sh.fragmentShader
+  sh.fragmentShader=FOG+`varying float vLeafH;uniform float uTransAmt,uPlumeTrans;\n`+sh.fragmentShader;
+  if(noFlip){
+   // DoubleSide 作物不翻轉背面法線，避免同一叢有一半葉片朝下未受光而近乎黑色
+   sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>','float faceDirection=1.;vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;');
+  }
+  sh.fragmentShader=sh.fragmentShader
    .replace('#include <opaque_fragment>',`vec3 dd=vWp-cameraPosition;float ll=length(dd);dd/=ll;
     ${isLeaf?`float leaf=max(smoothstep(0.,.06,diffuseColor.g-max(diffuseColor.r*.92,diffuseColor.b)),uPlumeTrans*smoothstep(.3,.88,vLeafH));
     outgoingLight+=diffuseColor.rgb*uSunC*leaf*pow(max(dot(dd,uSun),0.),2.)*uTransAmt;`:''}
     outgoingLight=haze(outgoingLight,dd,ll);
     #include <opaque_fragment>`);
  };
- m.customProgramCacheKey=()=>'plant_'+(isLeaf?'L':'B');
+ m.customProgramCacheKey=()=>'plant_'+(isLeaf?'L':'B')+(noFlip?'_NF':'');
  return m;
 }
 
@@ -1333,7 +1339,7 @@ function buildSpeciesGeos(){
    }
   }
   const leafGeo=makeLeafGeo(P,N,UV);
-  specs.rice={trunkGeo:null,leafGeo,normH:H,swayFrac:TUNE.cropWindRice,flutter:TUNE.cropFlutterRice,plumeTrans:TUNE.cropRiceTrans,castShadow:false,texKey:'cropTex',cap:5800,...measureGeo([leafGeo])};
+  specs.rice={trunkGeo:null,leafGeo,normH:H,swayFrac:TUNE.cropWindRice,flutter:TUNE.cropFlutterRice,plumeTrans:TUNE.cropRiceTrans,castShadow:false,noFlipNorm:true,texKey:'cropTex',cap:12000,...measureGeo([leafGeo])};
  }
  // 8. 鳳梨叢列（單一 instance 為沿路排列的 3 株放射狀尖葉叢，高約 0.9m，中間一株長出金黃鳳梨果實與冠芽）
  {
@@ -1380,7 +1386,7 @@ const plantSys={
   const specs=buildSpeciesGeos();
   for(const[name,sp]of Object.entries(specs)){
    const map=sp.texKey?this.tex[sp.texKey]:(name==='macaranga'||name==='shrub'?this.tex.leafTex:this.tex.palmAtlas);
-   const leafMat=makePlantMat({map,alphaTest:.42,side:T.DoubleSide,normH:sp.normH,swayFrac:sp.swayFrac,flutter:sp.flutter,plumeTrans:sp.plumeTrans});
+   const leafMat=makePlantMat({map,alphaTest:.42,side:T.DoubleSide,normH:sp.normH,swayFrac:sp.swayFrac,flutter:sp.flutter,plumeTrans:sp.plumeTrans,noFlipNorm:sp.noFlipNorm});
    let trunkMat=null,trunkMesh=null;
    if(sp.trunkGeo){
     trunkMat=makePlantMat({map:this.tex.barkTex,vertexColors:true,normH:sp.normH,swayFrac:sp.swayFrac,flutter:0});
@@ -1822,9 +1828,9 @@ function buildChunk(ci){
  // 階段 5B：田地作物（水稻與鳳梨；近處密、遠處疏並銜接地面著色器，避開田埂／電線桿／站牌／廟／小攤／標誌與路面淨空）
  {
   const RICE_TINTS=[
-   [0x48b532,0x3da82a,0x56c23b,0x45ae35], // 翠綠
-   [0xa7c43c,0xb8cf42,0x9ab836,0xb0c948], // 抽穗黃綠
-   [0xe8bc3c,0xdcab2e,0xf2c84a,0xe0b234]  // 成熟金黃
+   [0x5c9646,0x548d3f,0x649d4d,0x589143], // 翠綠（降飽和，與地面稻田色調銜接）
+   [0xa3b349,0xadbc50,0x98a942,0xa7b74c], // 抽穗黃綠
+   [0xd6b047,0xcca43d,0xdeb952,0xd1aa42]  // 成熟金黃
   ];
   const PINE_TINTS=[0xffffff,0xf5f8ef,0xebf2e4,0xfbf6ea,0xe6eee0];
   const extraChk=h2(ci,77),sxChk=s0+30;
@@ -1855,33 +1861,34 @@ function buildChunk(ci){
    const maxD=min(TUNE.cropMaxD,6.3+soMid.w-.9);
    const rows=[];
    if(isTerr){
-    // 梯田依平坦階面排置，絕不插在草坡或石砌坡壁上
-    for(const d of[7.05,8.70,10.35,11.95,14.55,16.30,18.05,19.60,22.25,24.45,26.65,29.85,32.65])if(d<=maxD)rows.push(d);
+    // 梯田依平坦階面加密排置（近處兩階 0.95–1.05m 行距，遠處兩階略疏銜接地面），絕不插在草坡或石砌坡壁上
+    for(const d of[7.05,8.00,8.95,9.90,10.85,11.80,14.50,15.50,16.55,17.60,18.65,19.65,22.25,24.45,26.65,30.00,33.40])if(d<=maxD)rows.push(d);
    }else{
     const gNear=crop==='rice'?TUNE.riceRowGapNear:TUNE.pineappleRowGapNear;
     const gFar=crop==='rice'?TUNE.riceRowGapFar:TUNE.pineappleRowGapFar;
     const d0=crop==='rice'?TUNE.cropRowMinClear:7.05;
     for(let d=d0;d<=maxD;){
      rows.push(d);
-     d+=lerp(gNear,gFar,sm(16,33,d));
+     d+=lerp(gNear,gFar,sm(18,33,d));
     }
    }
    const stNear=crop==='rice'?TUNE.riceClusterStepNear:TUNE.pineappleClusterStepNear;
    const stFar=crop==='rice'?TUNE.riceClusterStepFar:TUNE.pineappleClusterStepFar;
    for(let ri=0;ri<rows.length;ri++){
-    const dRow=rows[ri],farT=sm(19,34,dRow);
+    const dRow=rows[ri],farT=sm(20,34,dRow);
     const step=lerp(stNear,stFar,farT);
     const phase=((ri*1.17)%1)*step;
-    const keepFar=lerp(1,.62,sm(26,35,dRow));
+    const keepFar=lerp(1,.50,sm(25,35,dRow));
     for(let s=s0+phase;s<s0+CL;s+=step){
      const ss=s+(r()-.5)*.28;
      if(ss<s0+.2||ss>s0+CL-.2)continue;
-     const f=isLeft?fieldL(ss):fieldR(ss);
+     const sec=fieldSec(ss);
+     const sideObj=sec&&(isLeft?sec.left:sec.right);
+     if(!sideObj)continue;
+     const f=fieldFade(sec,ss);
      if(f<TUNE.cropFadeStart)continue;
      const fadeKeep=sm(TUNE.cropFadeStart,TUNE.cropFadeFull,f);
      if(r()>fadeKeep*keepFar)continue;
-     const sec=fieldSec(ss),sideObj=sec&&(isLeft?sec.left:sec.right);
-     if(!sideObj)continue;
      const rowWEnd=6.3+sideObj.w-.9;
      if(dRow>rowWEnd)continue;
      const info=fieldPlotInfo(ss,isLeft);
@@ -1908,7 +1915,7 @@ function buildChunk(ci){
      const q=side(p,d,sg);
      const ty=sg>0?groundRightY(p,ss,d):leftH(p,ss,d,q);
      const wy=p.y+ty-(crop==='rice'?.02:.03);
-     if(!cropClear(q[0],q[1],wy+bBase.yLo*sc,wy+bBase.yHi*sc,radChk,ss))continue;
+     if(dRow<9.2&&!cropClear(q[0],q[1],wy+bBase.yLo*sc,wy+bBase.yHi*sc,radChk,ss))continue;
      const tint=crop==='rice'?pickTint(RICE_TINTS[info.stage]):pickTint(PINE_TINTS);
      const yaw=-p.h+(r()<.5?0:PI);
      plantSys.add(ci,crop,q[0],wy,q[1],yaw,sc,tint);

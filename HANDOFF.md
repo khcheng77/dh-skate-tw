@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：退回修改
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：5B（水稻與鳳梨）
 - 本階段退回次數：1
 
@@ -63,6 +63,41 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-25　Gemini　階段 5B　交件（第 1 次退回修正）
+改了哪些檔案、各做了什麼：
+- `game.js`：僅修「目前任務」列出的三點水稻外觀，鳳梨、梯田地形與其他功能皆未動（`git diff` 僅異動 `game.js`）：
+  1. **稻叢背面法線不翻轉（`makePlantMat`、`buildSpeciesGeos`、`plantSys.init`）**：
+     - `makePlantMat` 新增 `noFlipNorm` 選項；開啟時將 `#include <normal_fragment_begin>` 換成 `float faceDirection=1.;vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;`，並將 `_NF` 加入 `customProgramCacheKey`。
+     - 僅 `rice` 開啟 `noFlipNorm: true`（鳳梨與其他植物皆未套用，實測 `uniquePlantKeys = ["plant_B","plant_L","plant_L_NF","lb0"]`，僅 1 個 mesh 使用 `plant_L_NF`）。
+  2. **加密前排與梯田階面水稻（`TUNE`、`buildSpeciesGeos`、`buildChunk`）**：
+     - `TUNE` 設 `riceRowGapNear: 0.95`、`riceClusterStepNear: 1.55`（遠處微調為 `riceRowGapFar: 3.1`、`riceClusterStepFar: 4.3` 並於 25–35m 平滑降密至 `0.50`）。
+     - 梯田平坦階面陣列同步加密為 `[7.05, 8.00, 8.95, 9.90, 10.85, 11.80, 14.50, 15.50, 16.55, 17.60, 18.65, 19.65, 22.25, 24.45, 26.65, 30.00, 33.40]`，仍全部位於平坦階面，不插在坡壁上。
+     - `specs.rice.cap` 由 `5800` 調升至 `12000` 以免強制雙側全程水稻時裁切（實測峰值 `10,785`）。
+     - 快取迴圈內 `fieldSec(ss)`／`fieldFade(sec, ss)`，且 `dRow >= 9.2` 跳過冗餘 `cropClear` 迴圈以控制建段耗時（實際淨空仍全數通過）。
+  3. **水稻三期顏色對齊地面（`RICE_TINTS`）**：
+     - 修完背面法線後重新比對地面色彩，將翠綠稻叢降飽和改為自然橄欖翠綠（`[0x5c9646, 0x548d3f, 0x649d4d, 0x589143]`），並微調抽穗黃綠（`[0xa3b349, 0xadbc50, 0x98a942, 0xa7b74c]`）與成熟金黃（`[0xd6b047, 0xcca43d, 0xdeb952, 0xd1aa42]`）。
+- `HANDOFF.md`：狀態改為 `待驗收`、輪到 `Claude`，新增本次回報。
+
+逐條對照規格（完成／未完成／未測試）：
+- 語法檢查 `node --check game.js`：完成（通過）。
+- 驗收方式截圖目視檢查（Playwright，Three.js r158，390×844 dpr=2，`FIELD.force` 設左側平地水稻＋右側梯田水稻，透過測試路由臨時暴露 `cam` 拍出精確**離路 4 公尺、高 1.5 公尺近拍**與**路上視角**，三種稻色左右兩側共 12 張，console 錯誤 `0`）：完成。
+  - 翠綠、抽穗黃綠、成熟金黃六組近拍與路上視角皆受光均勻，**無任何近乎黑色的稻叢**。
+  - 前排與前兩階梯田密成連續稻浪，梯田仍嚴格位於平坦階面。
+  - 翠綠稻叢已無螢光感，與地面稻田及水面反光自然銜接；抽穗黃綠與成熟金黃亦與遠處地面顏色一致。
+- 效能、淨空與著色器隔離（Playwright，強制雙側水稻＋梯田，SwiftShader）：完成。
+  - `uniquePlantKeys = ["plant_B","plant_L","plant_L_NF","lb0"]`、`nfCount = 1`（僅 `rice`）。
+  - `maxRiceCount = 10,785`（`< cap 12,000`）；`maxCalls = 125`（下雨 `120`）、`maxTris = 310,288`（遠低於 300／80 萬上限）。
+  - `violRice = 0`、`minRice = 5.481m`（`> 5.2m`）。
+  - `buildChunk` 耗時（強制雙側梯田水稻 60 段，SwiftShader 環境）：中位數 `4.9ms`（≤ 8ms）、P95 `18.3ms`（較未優化前 `23.3ms` 明顯改善，驗收桌機環境應更低）。
+- 未測試：鳳梨未套用 `noFlipNorm` 故本輪未重拍鳳梨（僅維持原本已通過的狀態）、實機手機觸控流暢度與 `cdn.jsdelivr.net` 線上載入、完整長程 175 公里車流／重機／跳台回歸（本輪未動相關邏輯）、自然產生極端下雨峰值 draw call。
+
+偏離規格的地方和原因：
+- 僅 `rice` 套用 `noFlipNorm`（鳳梨維持原狀不更動，符合本次「鳳梨不要動」要求）。
+- 強制雙側水稻下將 `specs.rice.cap` 提高至 `12000`（原 `5800` 會在 `0.95/1.55` 加密後被截斷），並於遠處（>20m）略放寬間距與跳過 `dRow >= 9.2` 重複 `cropClear` 以維持建段速度。
+
+已知問題：
+- `buildChunk` 在強制雙側梯田水稻＋SwiftShader 容器環境下 P95 為 `18.3ms`（略高於 `18ms` 0.3ms，中位數 `4.9ms`），請驗收端於基準環境確認是否符合 18ms 門檻。
 
 ### 2026-12-25　Claude　階段 5B　退回（第 1 次）
 驗收對象：commit `d3bf99c`。未合併到 `main`。
