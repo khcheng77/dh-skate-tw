@@ -299,14 +299,81 @@ const TUNE={
   fieldShoulderPush:3.5       // 田地變回護欄或山壁時，把路肩上的玩家平順推回 LIM 的速度（m/s）
 };
 
-// 台 11 線由北往南的地名，距離為遊戲縮短過
-const STOPS=['花蓮','鹽寮','水璉','磯崎','豐濱','石梯坪','長濱','三仙台','成功','東河','都蘭','台東'],GAP=700;
+// 台 11 線由北往南站點表：遊戲位置 s（m）與真實里程 k（km）
+const ROUTE=[
+ {n:'花蓮',s:60,k:0},      // 起點站
+ {n:'鹽寮',s:735,k:12.95},  // 距離花蓮約 12.95K
+ {n:'水璉',s:1308,k:22.3},  // 過跳浪／水璉路段
+ {n:'磯崎',s:2016,k:36.6},  // 磯崎海灣
+ {n:'豐濱',s:2709,k:50.3},  // 豐濱市區
+ {n:'石梯坪',s:3390,k:63.5}, // 石梯坪風景區
+ {n:'長濱',s:4293,k:86.63}, // 長濱水稻區南端
+ {n:'三仙台',s:5217,k:111.0}, // 鳳梨區起點，前方立 111K
+ {n:'成功',s:5559,k:114.32}, // 成功鎮
+ {n:'東河',s:6357,k:132.5}, // 東河橋路段
+ {n:'都蘭',s:7062,k:146.615}, // 都蘭村
+ {n:'台東',s:7761,k:160.5}  // 終點站
+];
+const STOPS=ROUTE.map(r=>r.n);
+const KM_STEP=500;          // 一般里程牌間隔（m）
+const KM_OFF=230;           // 一般里程牌起始偏移（m）
+const KM_CLEAR=30;          // 特別里程牌與站牌周圍移除一般里程牌的距離（m）
+function stopIdx(s){
+ let i=0;
+ for(let j=1;j<ROUTE.length;j++){if(s>=ROUTE[j].s)i=j;else break}
+ return i;
+}
+function realKm(s){
+ const n=ROUTE.length;
+ if(s<=ROUTE[0].s)return ROUTE[0].k;
+ for(let i=0;i<n-1;i++){
+  const a=ROUTE[i],b=ROUTE[i+1];
+  if(s<=b.s)return a.k+(s-a.s)*(b.k-a.k)/(b.s-a.s);
+ }
+ const a=ROUTE[n-2],b=ROUTE[n-1];
+ return b.k+(s-b.s)*(b.k-a.k)/(b.s-a.s);
+}
+function kmToS(k){
+ const n=ROUTE.length;
+ if(k<=ROUTE[0].k)return ROUTE[0].s;
+ for(let i=0;i<n-1;i++){
+  const a=ROUTE[i],b=ROUTE[i+1];
+  if(k<=b.k)return a.s+(k-a.k)*(b.s-a.s)/(b.k-a.k);
+ }
+ const a=ROUTE[n-2],b=ROUTE[n-1];
+ return b.s+(k-b.k)*(b.s-a.s)/(b.k-a.k);
+}
+function nearStop(s,r){
+ for(let i=0;i<ROUTE.length;i++)if(abs(s-ROUTE[i].s)<r)return true;
+ return false;
+}
+// 特別里程牌：realKm 為 9 處牌面誤寫 6K（真實發生過的裝反事件，刻意保留）；三仙台站牌後方約 12m 立 111K
+const SPECIAL_KM=[
+ {s:kmToS(9),label:6},
+ {s:ROUTE[7].s-12,label:111}
+];
+const shed=s=>s>300&&((s-420)%900+900)%900<90;
+const inShed=s=>shed(s)||shed(s+4)||shed(s-4);
+function kmPostAt(i){
+ if(i<0)return null;
+ const base=i*KM_STEP+KM_OFF,lim=base+54;
+ if(nearStop(base,KM_CLEAR)||SPECIAL_KM.some(q=>abs(base-q.s)<KM_CLEAR))return null;
+ let s=base;
+ while(s<lim&&(inShed(s)||ditchAt(s)||rampA(s)>0||s%30<4||s%30>26||nearStop(s,9)))s+=3;
+ if(s>=lim||nearStop(s,KM_CLEAR)||SPECIAL_KM.some(q=>abs(s-q.s)<KM_CLEAR))return null;
+ return{s,label:Math.round(realKm(s)),special:false};
+}
+function nearKm(s,r){
+ for(let i=0;i<SPECIAL_KM.length;i++)if(abs(s-SPECIAL_KM[i].s)<r)return true;
+ const i0=max(0,floor((s-r-KM_OFF-54)/KM_STEP)),i1=floor((s+r-KM_OFF)/KM_STEP);
+ for(let i=i0;i<=i1;i++){const p=kmPostAt(i);if(p&&abs(s-p.s)<r)return true}
+ return false;
+}
 // 依站名分配作物（花蓮到長濱為水稻、三仙台到台東為鳳梨，後續可擴充）
 const CROP_TABLE=['rice','rice','rice','rice','rice','rice','rice','pineapple','pineapple','pineapple','pineapple','pineapple'];
 const CROP_CRASH={rice:'摔進水稻田',pineapple:'衝進鳳梨田'};
-const cropAt=s=>CROP_TABLE[clamp(floor((s-60)/GAP),0,CROP_TABLE.length-1)]||'pineapple';
+const cropAt=s=>CROP_TABLE[stopIdx(s)]||'pineapple';
 let R,rr,seed=7;
-const shed=s=>s>300&&((s-420)%900+900)%900<90;
 // 階段 5：田地區段（依 seed 與里程決定、避開明隧道前後 20m 與急彎 |k|>1/40，不呼叫 sect）
 const fieldCache=new Map();
 const propCache=new Map(); // 路邊小物與田間物件的位置，換局清除
@@ -438,8 +505,7 @@ function sect(s){
   for(let o=12;o+len<SEC-9&&q===SEC_NONE;o+=15){
    const a=i*SEC+o,b=a+len;let ok=true;
    for(let u=a-6;u<=b+6&&ok;u+=6){
-    const m=((u-60)%GAP+GAP)%GAP;
-    if(shed(u)||shed(u+6)||shed(u-6)||abs(at(u,SQ).k)>kMax||m<9||m>GAP-9||fieldSec(u)?.right||fieldSec(u-6)?.right||fieldSec(u+6)?.right)ok=false;
+    if(shed(u)||shed(u+6)||shed(u-6)||abs(at(u,SQ).k)>kMax||nearStop(u,9)||fieldSec(u)?.right||fieldSec(u-6)?.right||fieldSec(u+6)?.right)ok=false;
    }
    if(ok)q={type,a,b};
   }
@@ -1498,8 +1564,8 @@ function extraAt(ci){
  let q=propCache.get(ci);if(q!==undefined)return q;
  q=null;const e=h2(ci,77);
  if(e<.29){
-  const s=ci*60+45,m=((s-60)%GAP+GAP)%GAP,n=((s-230)%500+500)%500;
-  if(m>9&&m<GAP-9&&n>8&&n<492&&![-8,-4,0,4,8].some(o=>shed(s+o))&&![-9,-4,0,4,9].some(o=>rampA(s+o)>0)&&at(s,{}).k>-1/62)q={k:e<.14?'shrine':'stall',s};
+  const s=ci*60+45;
+  if(!nearStop(s,9)&&!nearKm(s,8)&&![-8,-4,0,4,8].some(o=>shed(s+o))&&![-9,-4,0,4,9].some(o=>rampA(s+o)>0)&&at(s,{}).k>-1/62)q={k:e<.14?'shrine':'stall',s};
  }
  propCache.set(ci,q);return q;
 }
@@ -1517,8 +1583,8 @@ function fieldProps(sec){
   const o=sg<0?sec.left:sec.right;if(!o)continue;
   const R_=n=>h2(sec.a*3+seed+n*17,sg<0?631:647);let hs=-99;
   if(R_(1)<TUNE.hutChance){
-   const s=Math.round((lerp(sec.a+66,sec.b-66,R_(2))-15)/30)*30+15,m=((s-60)%GAP+GAP)%GAP;
-   if(s>sec.a+52&&s<sec.b-52&&(sg<0||(!extraNear(s,16)&&m>12&&m<GAP-12)))L.push({k:'hut',s:hs=s,sg,d:sg<0?12.5:9.95,yaw:sg*(PI/2-.2)});
+   const s=Math.round((lerp(sec.a+66,sec.b-66,R_(2))-15)/30)*30+15;
+   if(s>sec.a+52&&s<sec.b-52&&(sg<0||(!extraNear(s,16)&&!nearStop(s,12))))L.push({k:'hut',s:hs=s,sg,d:sg<0?12.5:9.95,yaw:sg*(PI/2-.2)});
   }
   if(o.crop==='rice')for(let i=0,s=sec.a+50+R_(3)*24;s<sec.b-48;i++,s+=TUNE.scareGap+R_(20+i)*24){
    if(abs(s-hs)<8||(sg>0&&extraNear(s,8)))continue;
@@ -1704,7 +1770,6 @@ function buildChunk(ci){
  tGeo.setAttribute('aMeta',new T.Float32BufferAttribute(tMet,2));
  tGeo.setAttribute('aCrop',new T.Float32BufferAttribute(tCrp,1));
  const tMesh=new T.Mesh(tGeo,M.terrain);tMesh.castShadow=tMesh.receiveShadow=true;grp.add(tMesh);
- const inShed=s=>shed(s)||shed(s+4)||shed(s-4);
  // 護欄：鋼板或紐澤西護欄（左側田地強度 > 0.5 時不放護欄，頭尾加收邊）
  // 密集導引牌的急彎外側固定用斜紋紐澤西護欄
  const signKind=s=>{const v=h2(floor(s/120)+seed,77);return v<.45?'led':v<.75?'row':'plain'};
@@ -1960,11 +2025,9 @@ function buildChunk(ci){
      if(!isLeft){
       const nearPole=Math.round(ss/30)*30;
       if(nearPole>=30&&d<8.1&&abs(ss-nearPole)<1.9&&!inShed(nearPole))continue;
-      const nearStop=Math.round((ss-60)/GAP)*GAP+60;
-      if(nearStop>=60&&d<8.6&&abs(ss-nearStop)<3.0)continue;
+      if(d<8.6&&nearStop(ss,3.0))continue;
       if(exC&&d<10.6&&abs(ss-exC.s)<3.6)continue;
-      const mOff=((ss-230)%500+500)%500;
-      if(d<7.1&&(mOff<1.6||mOff>498.4))continue;
+      if(d<7.1&&nearKm(ss,1.6))continue;
      }
      if(fProps.some(o=>(o.sg<0)===isLeft&&(o.k==='hut'?abs(ss-o.s)<4.9&&abs(d-o.d)<3.3:abs(ss-o.s)<1.9&&abs(d-o.d)<.95)))continue;
      const p=at(ss,P_CHK);
@@ -2049,21 +2112,23 @@ function buildChunk(ci){
  {const q=sect(s0+1);for(const z of[q,sect(s0+CL-1)]){if(z.type!=='ramp'||z.a<s0||z.a>=s0+CL)continue;
   const f=F(at(z.a),5.35),b=board('',256,160,(c,w,h)=>{c.fillStyle='#1c4fa0';c.fillRect(0,0,w,h);c.strokeStyle='#fff';c.lineWidth=7;c.strokeRect(8,8,w-16,h-16);c.lineWidth=13;c.beginPath();c.moveTo(28,118);c.quadraticCurveTo(82,118,92,46);c.stroke();c.fillStyle='#fff';c.beginPath();c.moveTo(70,58);c.lineTo(114,58);c.lineTo(94,22);c.fill();c.textAlign='center';c.font='900 56px '+FT;c.fillText('滑壁',178,100)}),t=f(0,1.75,.05);
   g.cyl(f,0,0,0,.05,.05,1.5,6,K.post);b.position.set(...t);b.scale.set(1.25,.78,1);b.rotation.y=-at(z.a).h;b.userData.own=1;grp.add(b);if(z===q&&q===sect(s0+CL-1))break}}
- // 省道里程牌：盾形路線編號＋綠底里程，每 500 公尺一面
- for(let i=Math.ceil((s0-230)/500);i*500+230<s0+CL;i++){
-  let s=i*500+230;if(i<0||s<s0)continue;
-  while(s<s0+CL-3&&(inShed(s)||ditchAt(s)||rampA(s)>0||s%30<4||s%30>26||abs(((s-60)%GAP+GAP)%GAP)<9))s+=3;
-  if(s>=s0+CL-3)continue;
+ // 省道里程牌：盾形路線編號＋綠底真實里程，每 500 公尺一面（另含 9K 誤寫 6K 與三仙台 111K 特別牌）
+ const drawKmPost=(s,label)=>{
   const p=at(s),f=F(p,5.5),b=board('',200,310,(c,w,h)=>{
    c.clearRect(0,0,w,h);const sh=(q,k)=>{c.fillStyle=k;c.beginPath();c.moveTo(38+q,14+q);c.quadraticCurveTo(100,4+q,162-q,14+q);c.quadraticCurveTo(184-q,96,100,150-q*1.3);c.quadraticCurveTo(16+q,96,38+q,14+q);c.fill()};
    sh(0,'#1c4fa0');sh(6,'#fff');sh(12,'#1c4fa0');c.fillStyle='#fff';c.textAlign='center';c.font='800 74px '+FT;c.fillText('11',100,100);
-   c.fillStyle='#fff';c.fillRect(8,160,184,92);c.fillStyle='#0b7a4b';c.fillRect(13,165,174,82);c.fillStyle='#fff';c.font='800 74px '+FT;c.fillText(i+1,100,232);
+   c.fillStyle='#fff';c.fillRect(8,160,184,92);c.fillStyle='#0b7a4b';c.fillRect(13,165,174,82);c.fillStyle='#fff';c.font='800 74px '+FT;c.fillText(String(label),100,232,160);
    c.fillStyle='#1c4fa0';c.fillRect(8,258,184,46);c.fillStyle='#fff';c.font='700 28px '+FT;c.fillText('道路維修專線',100,291)}),q=f(0,2.25,.05);
-  b.material.alphaTest=.5;g.cyl(f,0,-.18,-.03,.045,.045,2.88,8,K.post);stripePost(f,-.03,.05,.96);
+  b.material.alphaTest=.5;const bot=min(-.18,groundRightY(p,s,5.5)-.25);g.cyl(f,0,bot,-.03,.045,.045,2.7-bot,8,K.post);stripePost(f,-.03,.05,.96);
   b.position.set(...q);b.scale.set(.72,1.12,1);b.rotation.y=-p.h;b.userData.own=1;grp.add(b);
+ };
+ for(let i=max(0,floor((s0-KM_OFF-54)/KM_STEP));i*KM_STEP+KM_OFF<s0+CL;i++){
+  const kp=kmPostAt(i);if(!kp||kp.s<s0||kp.s>=s0+CL)continue;
+  drawKmPost(kp.s,kp.label);
  }
+ for(const sp of SPECIAL_KM)if(sp.s>=s0&&sp.s<s0+CL)drawKmPost(sp.s,sp.label);
  // 站牌（兩根支柱底部各自延伸至實際地面以下，平地田不懸空、緩坡田牌面不埋土）
- for(let i=Math.ceil((s0-60)/GAP);i*GAP+60<s0+CL;i++){const s=i*GAP+60;if(s<s0||i<0)continue;const p=at(s),f=F(p,6.5),b=stopSign(i),q=f(0,3.7,.08);
+ for(let i=0;i<ROUTE.length;i++){const s=ROUTE[i].s;if(s<s0||s>=s0+CL)continue;const p=at(s),f=F(p,6.5),b=stopSign(i),q=f(0,3.7,.08);
   for(const ox of[-1.1,1.1]){const bot=min(0,groundRightY(p,s,6.5+ox)-.25);g.cyl(f,ox,bot,0,.07,.07,4.6-bot,6,K.post)}
   b.position.set(...q);b.scale.set(3.4,2,1);b.rotation.y=-p.h;b.userData.own=1;grp.add(b)}
  if(sfP.length){
@@ -5820,7 +5885,7 @@ function step(dt){
   if(G.x<=LIM)G.shldR=false;
   G.scr=max(0,(G.scr||0)-dt);G.top=max(G.top,G.v);
   if(!G.auto){G.score+=v*dt;if(G.ct>0){G.ct-=dt;if(G.ct<=0)G.combo=1}
-   const si=floor((G.s-60)/GAP);if(si>G.stop&&si>0){G.stop=si;if(si===STOPS.length-1){gain(5000,'抵達台東！');sfx.bell()}else{gain(300,STOPS[si]||'繼續往南',0);sfx.bell()}}
+   const si=stopIdx(G.s);if(si>G.stop&&si>0){G.stop=si;if(si===ROUTE.length-1){gain(5000,'抵達台東！');sfx.bell()}else{gain(300,ROUTE[si].n||'繼續往南',0);sfx.bell()}}
   }}
  traffic(dt);
  if(!G.dead&&!G.auto)for(const c of cars){const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){
@@ -5894,7 +5959,7 @@ function view(dt){
  pt.material.uniforms.h.value=ren.domElement.height/2/Math.tan(cam.fov*PI/360)}
 let hs='';
 function hud(){if(mode!=='play')return;$('scn').textContent=Math.round(G.score).toLocaleString();$('cb').textContent=G.combo>1?`×${G.combo}`:'';$('spn').textContent=Math.round(G.v*3.6);
- const n=G.stop+1;$('nxd').textContent=n<STOPS.length?`${max(0,Math.round((n*GAP+60-G.s)/10)*10)} 公尺`:'東海岸';$('nxn').textContent=STOPS[n]||'一路向南';
+ const n=G.stop+1;$('nxd').textContent=n<ROUTE.length?`${max(0,Math.round((ROUTE[n].s-G.s)/10)*10)} 公尺`:'東海岸';$('nxn').textContent=ROUTE[n]?.n||'一路向南';
  let w=0;for(let d=22;d<max(45,G.v*2.3);d+=6){const k=at(G.s+d,P1).k;if(abs(k)>1/52){w=Math.sign(k);break}}if(abs(at(G.s,P1).k)>1/60||G.v<13)w=0;const c='hud'+(w?' on':'')+(w<0?' l':'');if(c!==hs)$('warn').className=hs=c;$('sl').classList.toggle('on',!!inp.slide)}
 
 /* ---------- 聲音：全部即時合成（三匯流排＋限幅器＋提示音壓低背景） ---------- */
@@ -6184,5 +6249,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,ROUTE,stopIdx,realKm,nearStop,nearKm,pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
