@@ -8,7 +8,7 @@ const noise=(x,y)=>{const i=floor(x),j=floor(y),u=x-i,v=y-j,a=u*u*(3-2*u),b=v*v*
 const col=h=>{const c=new T.Color(h);return[c.r,c.g,c.b]},mul=(c,k)=>[c[0]*k,c[1]*k,c[2]*k],mix=(a,b,t)=>[lerp(a[0],b[0],t),lerp(a[1],b[1],t),lerp(a[2],b[2],t)];
 
 /* ---------- 路線：每 3 公尺一個取樣點 ---------- */
-const DS=3,ROADW=4.8,LIM=4.3,SEA=24;
+const DS=3,ROADW=4.8,LIM=4.3;
 
 /* ---------- 階段 1 調整數值（集中管理） ---------- */
 const TUNE={
@@ -302,7 +302,30 @@ const TUNE={
   tunnelMaxK:1/70,            // 隧道附近最大曲率（半徑 70m）
   tunnelBermFade:12,          // 隧道靠海側土坡頭尾漸變長度（m）
   tunnelHemiBoost:0.72,       // 隧道內環境光倍率，確保進洞明顯變暗且最暗處路面亮度不低於洞外 35%
-  tunnelSunDim:0.25           // 隧道內直射光衰減倍率
+  tunnelSunDim:0.25,          // 隧道內直射光衰減倍率
+  // 階段 6D：路段性格
+  segFade:90,                 // 相鄰路段彎道與坡度性格漸變距離（m）
+  seaFadeMin:240,             // 海平面高度（seaD）最小漸變距離（m）
+  seaFadeStd:270,             // 一般相鄰路段海平面高度漸變距離（m）
+  seaFadeLarge:320,           // 大幅落差（如高處遠海→貼海）海平面漸變距離（m）
+  seaNear:12,                 // 「貼海」海面低於路面的高度（m）
+  seaMid:24,                  // 「中」海面低於路面的高度（m）
+  seaHigh:40,                 // 「高處遠海」海面低於路面的高度（m）
+  seaVeryHigh:55,             // 「很高」海面低於路面的高度（m）
+  seaFloorMargin:28,          // 左側海底地形比 seaD 多延伸的深度（m，防高處看到底部）
+  seaFloorMin:84,             // 左側海底地形最低深度下限（m，防長漸變前瞻時懸空）
+  seaLookAhead:45,            // 基準海面高度取用的玩家前方距離（m）
+  maxCurvK:1/40,              // 全線彎道最大曲率上限（半徑不小於 40m）
+  gradeGentle:0.018,          // 平緩路段平均下坡坡度（1.8%）
+  gradeMid:0.028,             // 中等路段平均下坡坡度（2.8%）
+  gradeSteep:0.042,           // 陡坡路段平均下坡坡度（4.2%）
+  gradeWaveAmt:0.58,          // 坡度起伏振幅比例（保留起伏且絕不變成上坡）
+  minDownGrade:0.004,         // 全線最小下坡坡度下限（確保全程無上坡）
+  seg0FieldStartS:150,        // 花蓮→鹽寮第一段田地最早開始里程（m，避開出發點與站牌）
+  fieldSegMinLen:96,          // 路段排程允許的單塊田最短長度（m，「少」路段可維持 10~20%）
+  leftTerraceStepH:0.82,      // 左側靠海梯田每階下降高度（m）
+  tetraMinD:18,               // 貼海時消波塊離路中心最小水平距離（m）
+  reefMinD:24                 // 貼海時礁石離路中心最小水平距離（m）
 };
 
 // 台 11 線由北往南站點表：遊戲位置 s（m）與真實里程 k（km）
@@ -432,8 +455,86 @@ function nearKm(s,r){
 const CROP_TABLE=['rice','rice','rice','rice','rice','rice','rice','pineapple','pineapple','pineapple','pineapple','pineapple'];
 const CROP_CRASH={rice:'摔進水稻田',pineapple:'衝進鳳梨田'};
 const cropAt=s=>CROP_TABLE[stopIdx(s)]||'pineapple';
+// 階段 6D：彎道性格預設表（弱、弱且有長直路、中、強）
+const CURVE_PRESET={
+ weak:{strP:.55,strMin:45,strMax:105,rMin:110,rMid:150,rMax:200,flipP:.72,lenMin:35,lenMax:85},      // 弱彎（半徑 110–200m、直路較長）
+ weakLong:{strP:.70,strMin:90,strMax:185,rMin:125,rMid:165,rMax:200,flipP:.70,lenMin:35,lenMax:80},  // 弱彎＋長直路（石梯坪→長濱）
+ mid:{strP:.35,strMin:22,strMax:65,rMin:44,rMid:76,rMax:145,flipP:.75,lenMin:30,lenMax:90},          // 中彎（接近原本平均，半徑 >= 44m）
+ strong:{strP:.10,strMin:12,strMax:26,rMin:45,rMid:60,rMax:80,flipP:.88,lenMin:28,lenMax:72}         // 強彎（半徑 45–80m、連續左右彎）
+};
+const CURVE_KEYS=['strP','strMin','strMax','rMin','rMid','rMax','flipP','lenMin','lenMax'];
+// 台 11 線 11 路段性格表（對應 ROUTE[i] → ROUTE[i+1]）
+const SEGMENTS=[
+ {name:'花蓮→鹽寮',a:ROUTE[0].s,b:ROUTE[1].s,curve:'weak',slope:TUNE.gradeGentle,sea:TUNE.seaMid,field:'many',fieldSide:'mix',crop:'rice'},                                                         // 0 新手段：弱彎、平緩、中海、多水稻田
+ {name:'鹽寮→水璉',a:ROUTE[1].s,b:ROUTE[2].s,curve:'strong',slope:TUNE.gradeGentle,sea:TUNE.seaHigh,field:'none',fieldSide:'none',crop:null},                                                       // 1 強彎、平緩、高處遠海、無田（含跳浪／水璉隧道）
+ {name:'水璉→磯崎',a:ROUTE[2].s,b:ROUTE[3].s,curve:'mid',slope:TUNE.gradeGentle,slope2:TUNE.gradeSteep,slopeAt:TUNNELS[2].b,sea:TUNE.seaVeryHigh,sea2:TUNE.seaMid,seaAt:1840,seaFade:360,field:'few',fieldSide:'mix',crop:'rice'}, // 2 芭崎隧道前平緩很高、後段陡降回中、少水稻田
+ {name:'磯崎→豐濱',a:ROUTE[3].s,b:ROUTE[4].s,curve:'mid',slope:TUNE.gradeMid,sea:TUNE.seaMid,field:'many',fieldSide:'leftTerrace',crop:'rice'},                                                     // 3 中彎中坡中海、多田且以左側靠海梯田為主
+ {name:'豐濱→石梯坪',a:ROUTE[4].s,b:ROUTE[5].s,curve:'strong',slope:TUNE.gradeMid,sea:TUNE.seaNear,field:'few',fieldSide:'mix',crop:'rice'},                                                        // 4 強彎、中坡、貼海、少水稻田
+ {name:'石梯坪→長濱',a:ROUTE[5].s,b:ROUTE[6].s,curve:'weakLong',slope:TUNE.gradeGentle,sea:TUNE.seaMid,field:'many',fieldSide:'both',crop:'rice'},                                                  // 5 弱彎長直路、平緩、中海、兩側多水稻田
+ {name:'長濱→三仙台',a:ROUTE[6].s,b:ROUTE[7].s,curve:'mid',slope:TUNE.gradeMid,sea:TUNE.seaNear,field:'mid',fieldSide:'mix',crop:'rice'},                                                           // 6 中彎、中坡、貼海、中量水稻田
+ {name:'三仙台→成功',a:ROUTE[7].s,b:ROUTE[8].s,curve:'weak',slope:TUNE.gradeGentle,sea:TUNE.seaMid,field:'none',fieldSide:'none',crop:null},                                                        // 7 弱彎、平緩、中海、無田（含三仙隧道）
+ {name:'成功→東河',a:ROUTE[8].s,b:ROUTE[9].s,curve:'mid',slope:TUNE.gradeMid,sea:TUNE.seaMid,field:'mid',fieldSide:'mix',crop:'pineapple'},                                                         // 8 中彎、中坡、中海、中量鳳梨田
+ {name:'東河→都蘭',a:ROUTE[9].s,b:ROUTE[10].s,curve:'mid',slope:TUNE.gradeSteep,sea:TUNE.seaHigh,field:'many',fieldSide:'mix',crop:'pineapple'},                                                    // 9 中彎、陡坡、高處遠海、多鳳梨田
+ {name:'都蘭→台東',a:ROUTE[10].s,b:ROUTE[11].s,curve:'weak',slope:TUNE.gradeGentle,sea:TUNE.seaNear,field:'few',fieldSide:'mix',crop:'pineapple'}                                                   // 10 弱彎、平緩、貼海、少鳳梨田
+];
+// 由 SEGMENTS 自動建立 C1 連續漸變階梯（彎道／坡度 90m，海平面 >=240m）
+const SEG_SLOPE_STEPS=[],SEG_SEA_STEPS=[],SEG_CURVE_STEPS=[];
+{
+ let curSl=SEGMENTS[0].slope,curSe=SEGMENTS[0].sea,curCv=CURVE_PRESET[SEGMENTS[0].curve];
+ for(let i=0;i<SEGMENTS.length;i++){
+  const sg=SEGMENTS[i],cv=CURVE_PRESET[sg.curve];
+  if(i>0){
+   if(sg.slope!==curSl){SEG_SLOPE_STEPS.push({at:sg.a,d:sg.slope-curSl,w:TUNE.segFade});curSl=sg.slope}
+   if(sg.sea!==curSe){
+    const diff=abs(sg.sea-curSe);
+    const w=sg.a===ROUTE[2].s?TUNE.seaFadeMin:diff>=25?TUNE.seaFadeLarge:TUNE.seaFadeStd;
+    SEG_SEA_STEPS.push({at:sg.a,d:sg.sea-curSe,w});curSe=sg.sea;
+   }
+   if(cv!==curCv){SEG_CURVE_STEPS.push({at:sg.a,from:curCv,to:cv,w:TUNE.segFade});curCv=cv}
+  }
+  if(sg.slope2!=null&&sg.slope2!==curSl){SEG_SLOPE_STEPS.push({at:sg.slopeAt,d:sg.slope2-curSl,w:TUNE.segFade});curSl=sg.slope2}
+  if(sg.sea2!=null&&sg.sea2!==curSe){SEG_SEA_STEPS.push({at:sg.seaAt,d:sg.sea2-curSe,w:sg.seaFade||TUNE.seaFadeLarge});curSe=sg.sea2}
+ }
+}
+function segCurveAt(s){
+ const base=CURVE_PRESET[SEGMENTS[0].curve],out={};
+ for(const k of CURVE_KEYS)out[k]=base[k];
+ for(let i=0;i<SEG_CURVE_STEPS.length;i++){
+  const st=SEG_CURVE_STEPS[i],hw=st.w*.5;
+  if(s<=st.at-hw)break;
+  const t=s>=st.at+hw?1:sm(st.at-hw,st.at+hw,s);
+  for(const k of CURVE_KEYS)out[k]+=(st.to[k]-st.from[k])*t;
+ }
+ return out;
+}
+function segSlopeAt(s){
+ let v=SEGMENTS[0].slope;
+ for(let i=0;i<SEG_SLOPE_STEPS.length;i++){
+  const st=SEG_SLOPE_STEPS[i],hw=st.w*.5;
+  if(s<=st.at-hw)break;
+  v+=st.d*(s>=st.at+hw?1:sm(st.at-hw,st.at+hw,s));
+ }
+ return v;
+}
+function seaD(s){
+ let v=SEGMENTS[0].sea;
+ for(let i=0;i<SEG_SEA_STEPS.length;i++){
+  const st=SEG_SEA_STEPS[i],hw=st.w*.5;
+  if(s<=st.at-hw)break;
+  v+=st.d*(s>=st.at+hw?1:sm(st.at-hw,st.at+hw,s));
+ }
+ return v;
+}
+function segIdxAt(s){
+ for(let i=SEGMENTS.length-1;i>=0;i--)if(s>=SEGMENTS[i].a)return i;
+ return 0;
+}
+function seg(s){
+ const idx=segIdxAt(s),g=SEGMENTS[idx];
+ return{idx,name:g.name,a:g.a,b:g.b,curve:g.curve,slope:segSlopeAt(s),sea:seaD(s),field:g.field,fieldSide:g.fieldSide,crop:g.crop};
+}
 let R,rr,seed=7;
-// 階段 5：田地區段（依 seed 與里程決定、避開明隧道前後 20m 與急彎 |k|>1/40，不呼叫 sect）
+// 階段 5／6D：田地區段（依路段表、seed 與里程決定；避開隧道前後 20m 與急彎 |k|>1/40，不呼叫 sect）
 const fieldCache=new Map();
 const propCache=new Map(); // 路邊小物與田間物件的位置，換局清除
 const FIELD={
@@ -441,6 +542,7 @@ const FIELD={
  get force(){return this._force},
  set force(v){this._force=v;secCache.clear();propCache.clear()}
 };
+const FIELD_RATIO={none:[0,0],few:[.13,.19],mid:[.37,.43],many:[.57,.63]};
 function normFieldSide(spec,isLeft,a){
  if(!spec)return null;
  const w=spec.w!=null?spec.w:(isLeft?lerp(TUNE.fieldLeftWMin,TUNE.fieldLeftWMax,.5):lerp(TUNE.fieldRightWMin,TUNE.fieldRightWMax,.5));
@@ -458,70 +560,102 @@ function openSpanAt(s,mrg){
  }
  return b>=a?[a,b]:null;
 }
-function fieldWindow(k){
- let segs=fieldCache.get(k);if(segs)return segs;
+function fieldSegIdx(s){
+ if(s<TUNE.seg0FieldStartS)return -1;
+ if(s<ROUTE[ROUTE.length-1].s){
+  for(let i=SEGMENTS.length-1;i>=0;i--)if(s>=SEGMENTS[i].a)return i;
+  return 0;
+ }
+ return SEGMENTS.length+floor((s-ROUTE[ROUTE.length-1].s)/700);
+}
+function fieldSegPlan(si){
+ let segs=fieldCache.get(si);if(segs)return segs;
  segs=[];
- const mrg=TUNE.fieldShedMargin+1;
- const wA=TUNE.fieldStartS+900*k,wB=wA+900;
- if(wB-wA<TUNE.fieldLenMin){fieldCache.set(k,segs);return segs}
+ if(si<0){fieldCache.set(si,segs);return segs}
+ const sg=si<SEGMENTS.length?SEGMENTS[si]:SEGMENTS[SEGMENTS.length-1];
+ const [rLo,rHi]=FIELD_RATIO[sg.field]||[0,0];
+ if(rHi<=0){fieldCache.set(si,segs);return segs}
+ const segA=si<SEGMENTS.length?sg.a:ROUTE[ROUTE.length-1].s+(si-SEGMENTS.length)*700;
+ const segB=si<SEGMENTS.length?sg.b:segA+700;
+ const segLen=segB-segA;
+ const wA=si===0?max(segA,TUNE.seg0FieldStartS):segA+6;
+ const wB=segB-6;
+ const mrg=TUNE.fieldShedMargin+1,minL=TUNE.fieldSegMinLen;
  const sStart=Math.ceil(wA/DS)*DS,sEnd=floor(wB/DS)*DS;
+ if(sEnd-sStart<minL){fieldCache.set(si,segs);return segs}
  grow(Math.ceil(sEnd/DS)+2);
  const runs=[];let rs=-1;
  for(let s=sStart;s<=sEnd;s+=DS){
   const idx=s/DS,ok=!nearTunnel(s,mrg)&&abs(R.k[idx])<=TUNE.fieldMaxK&&abs(R.k[idx+1])<=TUNE.fieldMaxK;
   if(ok){if(rs<0)rs=s}
-  else{if(rs>=0&&s-DS-rs>=TUNE.fieldLenMin)runs.push([rs,s-DS]);rs=-1}
+  else{if(rs>=0&&s-DS-rs>=minL)runs.push([rs,s-DS]);rs=-1}
  }
- if(rs>=0&&sEnd-rs>=TUNE.fieldLenMin)runs.push([rs,sEnd]);
+ if(rs>=0&&sEnd-rs>=minL)runs.push([rs,sEnd]);
  const mkSeg=(a,b,idx)=>{
-  const v=h2(k*37+idx*13+seed,601);
-  const hasL=v<.40||v>=.75,hasR=v>=.40;
-  const crop=cropAt((a+b)*.5);
-  const left=hasL?{type:'flat',w:Math.round(lerp(TUNE.fieldLeftWMin,TUNE.fieldLeftWMax,h2(k*53+idx*7+seed,612))),crop}:null;
-  const right=hasR?{type:h2(k*61+idx*11+seed,613)<.5?'flat':'slope',w:Math.round(lerp(TUNE.fieldRightWMin,TUNE.fieldRightWMax,h2(k*67+idx*17+seed,614))),crop}:null;
+  const v=h2(si*37+idx*13+seed,601);
+  const crop=sg.crop||cropAt((a+b)*.5);
+  let hasL=false,hasR=false,lType='flat',rType=h2(si*61+idx*11+seed,613)<.5?'flat':'slope';
+  if(sg.fieldSide==='leftTerrace'){
+   hasL=true;lType='slope';hasR=v<.25;
+  }else if(sg.fieldSide==='both'){
+   hasL=true;hasR=true;
+  }else{
+   hasL=v<.40||v>=.75;hasR=v>=.40;
+  }
+  const lw=lType==='slope'
+   ?(h2(si*53+idx*7+seed,612)<.5?45:52.5) // 靠海梯田寬度對齊 7.5m 階距與 LO 網格
+   :Math.round(lerp(TUNE.fieldLeftWMin,TUNE.fieldLeftWMax,h2(si*53+idx*7+seed,612)));
+  const left=hasL?{type:lType,w:lw,crop}:null;
+  const right=hasR?{type:rType,w:Math.round(lerp(TUNE.fieldRightWMin,TUNE.fieldRightWMax,h2(si*67+idx*17+seed,614))),crop}:null;
   segs.push({a,b,left,right});
  };
  if(runs.length){
-  const r0=runs[0],len0=r0[1]-r0[0],minL=TUNE.fieldLenMin,maxL=TUNE.fieldLenMax;
-  const gap=60+floor(h2(k*31+seed,606)*12)*DS;
-  if(runs.length>=2&&h2(k*19+seed,602)<.22){
-   for(let j=0;j<2;j++){
-    const rl=runs[j][1]-runs[j][0],hi=min(rl,315);
-    const len=minL+floor(h2(k*23+j+seed,603)*((hi-minL)/DS+1))*DS;
-    const off=floor(h2(k*29+j+seed,604)*((rl-len)/DS+1))*DS;
-    mkSeg(runs[j][0]+off,runs[j][0]+off+len,j);
-   }
-  }else if(len0>=minL*2+gap&&h2(k*19+seed,605)<.18){
-   const avail=len0-gap,hi1=min(315,avail-minL);
-   const l1=minL+floor(h2(k*41+seed,607)*((hi1-minL)/DS+1))*DS;
-   const hi2=min(315,avail-l1);
-   const l2=minL+floor(h2(k*43+seed,608)*((hi2-minL)/DS+1))*DS;
-   const o1=floor(h2(k*47+seed,609)*((avail-l1-l2)/DS+1))*DS;
-   mkSeg(r0[0]+o1,r0[0]+o1+l1,0);
-   mkSeg(r0[0]+o1+l1+gap,r0[0]+o1+l1+gap+l2,1);
+  const target=Math.round(lerp(rLo,rHi,h2(si*19+seed,602))*segLen/DS)*DS;
+  const gap=54+floor(h2(si*31+seed,606)*10)*DS;
+  if(runs.length>=2&&target>minL*2){
+   const sorted=[...runs].sort((x,y)=>(y[1]-y[0])-(x[1]-x[0])).slice(0,2).sort((x,y)=>x[0]-y[0]);
+   const l0=sorted[0][1]-sorted[0][0],l1=sorted[1][1]-sorted[1][0],tot=l0+l1;
+   let a0=clamp(Math.round(target*(l0/tot)/DS)*DS,minL,l0);
+   let a1=clamp(Math.round((target-a0)/DS)*DS,minL,l1);
+   if(a0+a1<target&&a0<l0)a0=min(l0,Math.round((target-a1)/DS)*DS);
+   const o0=floor(h2(si*29+seed,604)*((l0-a0)/DS+1))*DS;
+   const o1=floor(h2(si*29+1+seed,604)*((l1-a1)/DS+1))*DS;
+   mkSeg(sorted[0][0]+o0,sorted[0][0]+o0+a0,0);
+   mkSeg(sorted[1][0]+o1,sorted[1][0]+o1+a1,1);
   }else{
    const best=runs.reduce((x,y)=>(y[1]-y[0]>x[1]-x[0]?y:x));
-   const bl=best[1]-best[0],hi=min(bl,maxL),lo=min(hi,max(minL,bl>=320?294:minL));
-   const len=lo+floor(h2(k*53+seed,610)*((hi-lo)/DS+1))*DS;
-   const off=floor(h2(k*59+seed,611)*((bl-len)/DS+1))*DS;
-   mkSeg(best[0]+off,best[0]+off+len,0);
+   const bl=best[1]-best[0];
+   const wantSplit=(target>TUNE.fieldLenMax||(target>=280&&h2(si*19+seed,605)<.35))&&bl>=minL*2+gap;
+   if(wantSplit){
+    const tot=min(target,bl-gap);
+    const l1=clamp(Math.round(tot*lerp(.42,.58,h2(si*41+seed,607))/DS)*DS,minL,min(TUNE.fieldLenMax,tot-minL));
+    const l2=clamp(tot-l1,minL,min(TUNE.fieldLenMax,bl-gap-l1));
+    const rem=bl-l1-l2-gap;
+    const o1=rem>0?floor(h2(si*47+seed,609)*(rem/DS+1))*DS:0;
+    mkSeg(best[0]+o1,best[0]+o1+l1,0);
+    mkSeg(best[0]+o1+l1+gap,best[0]+o1+l1+gap+l2,1);
+   }else{
+    const len=clamp(target,minL,min(bl,TUNE.fieldLenMax));
+    const off=floor(h2(si*59+seed,611)*((bl-len)/DS+1))*DS;
+    mkSeg(best[0]+off,best[0]+off+len,0);
+   }
   }
  }
- fieldCache.set(k,segs);return segs;
+ fieldCache.set(si,segs);return segs;
 }
 function fieldSec(s){
- if(s<TUNE.fieldStartS)return null;
  const f=FIELD._force;
  if(!f&&G&&G.auto)return null;
  const mrg=TUNE.fieldShedMargin+1;
  if(f){
+  if(s<TUNE.fieldStartS)return null;
   const sp=openSpanAt(s,mrg);if(!sp)return null;
   const [wA,wB]=sp;
   const left=normFieldSide(f.left,true,wA),right=normFieldSide(f.right,false,wA);
   return left||right?{a:wA,b:wB,left,right}:null;
  }
- const k=floor((s-TUNE.fieldStartS)/900);if(k<0)return null;
- const segs=fieldWindow(k);
+ const si=fieldSegIdx(s);if(si<0)return null;
+ const segs=fieldSegPlan(si);
  for(let i=0;i<segs.length;i++){const q=segs[i];if(s>=q.a&&s<=q.b)return q}
  return null;
 }
@@ -560,7 +694,7 @@ function fieldCropCode(sec,isLeft){
  const sideObj=sec&&(isLeft?sec.left:sec.right);
  if(!sideObj)return 0;
  if(sideObj.crop==='pineapple')return 3;
- return !isLeft&&sideObj.type==='slope'?2:1;
+ return sideObj.type==='slope'?2:1;
 }
 // 山側特殊路段：每 240m 決定是可滑山壁、水溝或一般山壁；避開急彎、明隧道、站牌、右側田地（含漸變）
 const SEC=240,secCache=new Map(),SEC_NONE={type:null,a:0,b:0};
@@ -612,20 +746,24 @@ const hasPole=s=>s>=30&&s%30===0&&![s,s+4,s-4,s+30,s+34,s+26].some(shed);
 function newRoad(seed){secCache.clear();fieldCache.clear();propCache.clear();rr=rng(seed);R={x:[0],y:[0],z:[0],h:[0],k:[0],kt:0,left:70,last:1}}
 function grow(n){
   while(R.x.length<=n){
-    const i=R.x.length-1,s=i*DS,d=min(s/5000,1);
+    const i=R.x.length-1,s=i*DS;
     if(R.left<=0){
-      if(abs(R.kt)>1/300&&rr()<.35){R.kt=0;R.left=20+rr()*50*(1.2-d)}
+      const cp=segCurveAt(s);
+      if(abs(R.kt)>1/300&&rr()<cp.strP){R.kt=0;R.left=lerp(cp.strMin,cp.strMax,rr())}
       else{
-        const r=rr(),rad=r<.3?lerp(150,90,rr()):r<.72-.17*d?lerp(85,56,rr()):lerp(50,lerp(42,33,d),rr());
-        let sg=rr()<.75?-R.last:R.last,L=min(lerp(30,95,rr()),rad*1.35);
+        const r=rr(),rad=max(1/TUNE.maxCurvK,r<.35?lerp(cp.rMax,cp.rMid,rr()):lerp(cp.rMid,cp.rMin,rr()));
+        let sg=rr()<cp.flipP?-R.last:R.last,L=min(lerp(cp.lenMin,cp.lenMax,rr()),rad*1.35);
         if(abs(R.h[i]+sg*L/rad)>.92)sg=-sg;
         const room=.95-sg*R.h[i];L=min(L,max(12,room*rad));
         R.kt=sg/rad;R.left=L;R.last=sg}
     }
     R.left-=DS;
-    const kLim=nearTunnel(s)?TUNE.tunnelMaxK:1;
-    const kt=clamp(R.kt,-kLim,kLim);
-    const k=clamp(R.k[i]+(kt-R.k[i])*.2,-kLim,kLim),h=clamp(R.h[i]+k*DS,-1.1,1.1),g=-.026-.02*sin(s/61)-.012*sin(s/23+1);
+    const inTun=nearTunnel(s)||nearTunnel(s+DS);
+    const kLim=inTun?TUNE.tunnelMaxK:TUNE.maxCurvK;
+    const ktLim=nearTunnel(s,TUNE.tunnelCurvMargin+18)?TUNE.tunnelMaxK:TUNE.maxCurvK;
+    const kt=clamp(R.kt,-ktLim,ktLim);
+    const k=clamp(R.k[i]+(kt-R.k[i])*.2,-kLim,kLim),h=clamp(R.h[i]+k*DS,-1.1,1.1);
+    const sl=segSlopeAt(s),wv=.625*sin(s/61)+.375*sin(s/23+1),g=min(-TUNE.minDownGrade,-sl*(1+TUNE.gradeWaveAmt*wv));
     R.k.push(k);R.h.push(h);R.x.push(R.x[i]+sin(h)*DS);R.z.push(R.z[i]-cos(h)*DS);R.y.push(R.y[i]+g*DS)}
 }
 function at(s,o={}){s=max(0,s);const i=floor(s/DS),t=s/DS-i;grow(i+2);
@@ -633,21 +771,22 @@ function at(s,o={}){s=max(0,s);const i=floor(s/DS),t=s/DS-i;grow(i+2);
   o.g=(R.y[i+1]-R.y[i])/DS;return o}
 
 /* ---------- 光線、霧、天空（三個時段隨里程推進） ---------- */
-const U={sun:{value:new T.Vector3()},sunC:{value:new T.Color()},fogA:{value:new T.Color()},fogB:{value:new T.Color()},top:{value:new T.Color()},hor:{value:new T.Color()},deep:{value:new T.Color()},turq:{value:new T.Color()},t:{value:0},sea:{value:-SEA},den:{value:1/330},wet:{value:0},gray:{value:0}};
+const U={sun:{value:new T.Vector3()},sunC:{value:new T.Color()},fogA:{value:new T.Color()},fogB:{value:new T.Color()},top:{value:new T.Color()},hor:{value:new T.Color()},deep:{value:new T.Color()},turq:{value:new T.Color()},t:{value:0},sea:{value:-TUNE.seaMid},seaZ:{value:0},seaSlope:{value:0},den:{value:1/330},wet:{value:0},gray:{value:0}};
 const KEY=[
  {top:'#2f4f94',hor:'#ff9d78',fogA:'#a88fae',fogB:'#ff9a62',sunC:'#ff9550',deep:'#23406e',turq:'#5f7ea0',gs:'#b3a6d8',gg:'#8a6a66',si:3.6,hi:2.9,el:8},
  {top:'#3f86cf',hor:'#ffd9a0',fogA:'#b9c3cf',fogB:'#ffd08a',sunC:'#ffc27a',deep:'#17568c',turq:'#3b9db0',gs:'#c3d4f0',gg:'#94866a',si:3.8,hi:2.6,el:15},
  {top:'#1f74cf',hor:'#cfeaf4',fogA:'#b4d5e6',fogB:'#f3efd9',sunC:'#fff0d4',deep:'#0d5a9c',turq:'#25b0b8',gs:'#cfe4ff',gg:'#a49c80',si:3.8,hi:2.2,el:32}];
 const KC=KEY.map(k=>Object.fromEntries(Object.entries(k).map(([a,b])=>[a,typeof b==='string'?new T.Color(b):b])));
-const FOG=`uniform vec3 uSun,uSunC,uFogA,uFogB;uniform float uDen,uSea,uT;varying vec3 vWp;
+const FOG=`uniform vec3 uSun,uSunC,uFogA,uFogB;uniform float uDen,uSea,uSeaZ,uSeaSlope,uT;varying vec3 vWp;
 vec3 haze(vec3 c,vec3 d,float l){float f=1.-exp(-pow(l*uDen,1.7));float s=max(dot(normalize(d*vec3(1.,.6,1.)),uSun),0.);return mix(c,mix(uFogA,uFogB,pow(s,3.)),f);}`;
 const NOI=`float hs(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1,0)),f.x),mix(hs(i+vec2(0,1)),hs(i+vec2(1,1)),f.x),f.y);}
 `;
-const fu={uSun:U.sun,uSunC:U.sunC,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uSea:U.sea,uT:U.t};
+const fu={uSun:U.sun,uSunC:U.sunC,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uSea:U.sea,uSeaZ:U.seaZ,uSeaSlope:U.seaSlope,uT:U.t};
 const SHORE_GLSL=`float shWave=sin(uT*1.65+ns(vWp.xz*.07)*7.5-vWp.x*.09);
 float shSurge=ns(vWp.xz*.32+vec2(uT*.28,-uT*.16))*.95+shWave*.45+.22;
-float shHh=vWp.y-uSea;
+float shSea=uSea+uSeaSlope*clamp(uSeaZ-vWp.z,-120.,680.);
+float shHh=vWp.y-shSea;
 if(shHh<3.6){
  float wet=smoothstep(0.,3.2,shHh);
  outgoingLight*=mix(.5,1.,wet);
@@ -844,21 +983,22 @@ function makeTerrainMat(){
 }
 // 消波塊、礁石與岸邊動態浪花與飛沫材質
 function makeSurfMat(){
- const u={uT:U.t,uSea:U.sea,uSun:U.sun,uSunC:U.sunC,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uAmt:{value:TUNE.surfFoamAmt}};
+ const u={uT:U.t,uSea:U.sea,uSeaZ:U.seaZ,uSeaSlope:U.seaSlope,uSun:U.sun,uSunC:U.sunC,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uAmt:{value:TUNE.surfFoamAmt}};
  return new T.ShaderMaterial({
   transparent:true,depthWrite:false,side:T.DoubleSide,
   uniforms:u,
-  vertexShader:`attribute float aPhase;attribute float aKind;varying vec2 vUv;varying float vPh;varying float vKind;varying vec3 vWp;uniform float uT,uSea;
+  vertexShader:`attribute float aPhase;attribute float aKind;varying vec2 vUv;varying float vPh;varying float vKind;varying vec3 vWp;uniform float uT,uSea,uSeaZ,uSeaSlope;
    void main(){
     vUv=uv;vPh=aPhase;vKind=aKind;
     vec4 wp=modelMatrix*vec4(position,1.);
     float surge=.5+.5*sin(uT*1.65+aPhase);
-    // 所有浪花裙邊與飛沫皆動態鎖定目前海平面 uSea，不沉底也不懸空
+    float locSea=uSea+uSeaSlope*clamp(uSeaZ-wp.z,-120.,680.);
+    // 所有浪花裙邊與飛沫皆動態鎖定目前海平面 locSea，不沉底也不懸空
     if(aKind<.5){
-     wp.y=uSea+.18+surge*.18;
+     wp.y=locSea+.18+surge*.18;
     }else{
      float lift=pow(surge,1.4)*uv.y;
-     wp.y=uSea+.12+position.y*mix(.35,1.35,lift);
+     wp.y=locSea+.12+position.y*mix(.35,1.35,lift);
     }
     vWp=wp.xyz;
     gl_Position=projectionMatrix*viewMatrix*wp;
@@ -1628,7 +1768,7 @@ function tetra(g,f,r,s){const k=mul(K.conc,.8+r()*.3),q=new T.Quaternion(r()-.5,
   for(let i=0;i<5;i++){const a=i/5*2*PI,b=(i+1)/5*2*PI;g.quad(P(a,.5*s,0),P(b,.5*s,0),P(b,.34*s,1.35*s),P(a,.34*s,1.35*s),k);g.tri(P(a,.34*s,1.35*s),P(b,.34*s,1.35*s),P(0,0,1.35*s),k)}}}
 
 /* ---------- 地形剖面 ---------- */
-const RO=[4.7,5.7,6.3,9,12.8,13.8,20.3,21.3,27.8,28.8,35.3,36.3,42.8,43.8,50.3,51.3,57.8,58.8,65.3,66.3,84,130],LO=[4.7,5.7,6.8,9.5,13,18,25,34,46,60,76,94,114,142];
+const RO=[4.7,5.7,6.3,9,12.8,13.8,20.3,21.3,27.8,28.8,35.3,36.3,42.8,43.8,50.3,51.3,57.8,58.8,65.3,66.3,84,130],LO=[4.7,5.7,6.3,6.8,9.5,12.8,13.8,20.3,21.3,27.8,28.8,35.3,36.3,42.8,43.8,50.3,51.3,62,76,94,114,142,170,200];
 // 每個區塊最多一處路邊小物（土地公廟或小攤），放在兩支電線桿中間；避開站牌、里程牌、急彎標誌、滑壁、明隧道
 function extraAt(ci){
  if(ci<2)return null;
@@ -1655,11 +1795,12 @@ function fieldProps(sec){
   const R_=n=>h2(sec.a*3+seed+n*17,sg<0?631:647);let hs=-99;
   if(R_(1)<TUNE.hutChance){
    const s=Math.round((lerp(sec.a+66,sec.b-66,R_(2))-15)/30)*30+15;
-   if(s>sec.a+52&&s<sec.b-52&&(sg<0||(!extraNear(s,16)&&!nearStop(s,12))))L.push({k:'hut',s:hs=s,sg,d:sg<0?12.5:9.95,yaw:sg*(PI/2-.2)});
+   const hd=sg<0?(o.type==='slope'?9.8:12.5):9.95;
+   if(s>sec.a+52&&s<sec.b-52&&(sg<0||(!extraNear(s,16)&&!nearStop(s,12))))L.push({k:'hut',s:hs=s,sg,d:hd,yaw:sg*(PI/2-.2)});
   }
   if(o.crop==='rice')for(let i=0,s=sec.a+50+R_(3)*24;s<sec.b-48;i++,s+=TUNE.scareGap+R_(20+i)*24){
    if(abs(s-hs)<8||(sg>0&&extraNear(s,8)))continue;
-   L.push({k:'scare',s,sg,d:o.type==='slope'&&sg>0?9.4+R_(40+i)*1.8:9.2+R_(40+i)*5.5,yaw:sg*(.35+R_(60+i)*.9),sc:.92+R_(80+i)*.16});
+   L.push({k:'scare',s,sg,d:o.type==='slope'?9.4+R_(40+i)*1.8:9.2+R_(40+i)*5.5,yaw:sg*(.35+R_(60+i)*.9),sc:.92+R_(80+i)*.16});
   }
  }
  return L;
@@ -1702,20 +1843,37 @@ function rightH(p,s,d,q){
 function leftH(p,s,d,q){
  if(d<5.2)return 0;
  const c=lerp(.75,1.9,noise(s/80,7)),e=max(0,d-6);
- const base=d<6?0:max(-.25-e*.12-Math.pow(e,1.18)*.5*c+(noise(q[0]/6,q[1]/6)-.5)*min(e*.4,5),-38);
+ // 海底延伸深度隨 seaD(s) 下探，確保高處路段與長漸變前瞻時絕不露出地形底部
+ const floorY=-max(seaD(s)+TUNE.seaFloorMargin,TUNE.seaFloorMin);
+ const base=d<6?0:max(-.25-e*.12-Math.pow(e,1.18)*.5*c+(noise(q[0]/6,q[1]/6)-.5)*min(e*.4,5),floorY);
  const tb=tunnelBerm(s);
- if(tb>0&&d>=6.5&&d<=24){
-  const bermY=d<=6.8?8.35:d<=9.5?lerp(8.35,7.8,(d-6.8)/2.7):d<=13?lerp(7.8,5.4,(d-9.5)/3.5):d<=18?lerp(5.4,1.8,(d-13)/5):lerp(1.8,base,(d-18)/6);
-  const bump=(noise(q[0]/7,q[1]/7)-.5)*.7*sm(6.8,10,d)*sm(22,14,d);
+ if(tb>0&&d>=6.5&&d<=34){
+  const bermY=d<=6.8?8.35:d<=9.5?lerp(8.35,7.8,(d-6.8)/2.7):d<=13?lerp(7.8,5.4,(d-9.5)/3.5):d<=18?lerp(5.4,1.8,(d-13)/5):lerp(1.8,base,sm(18,34,d));
+  const bump=(noise(q[0]/7,q[1]/7)-.5)*.7*sm(6.8,10,d)*sm(26,14,d);
   return max(base,lerp(base,bermY+bump,tb));
  }
  if(d<6)return 0;
  const f=fieldL(s);if(f<=0)return base;
- const sec=fieldSec(s),fw=sec&&sec.left?sec.left.w:65,wEnd=6.3+fw,drop=TUNE.fieldLeftDrop,tilt=TUNE.fieldLeftTilt;
- const endY=-drop-fw*tilt;
- const fldY=d<=wEnd
-  ?-drop-(d-6.3)*tilt+(noise(q[0]/18,q[1]/18)-.5)*.22*sm(6.3,12,d)*sm(wEnd,wEnd-6,d)
-  :max(endY-(d-wEnd)*.16-Math.pow(d-wEnd,1.25)*.65+(noise(q[0]/6,q[1]/6)-.5)*min((d-wEnd)*.4,4),-38);
+ const sec=fieldSec(s),ls=sec&&sec.left,fw=ls?ls.w:65,wEnd=6.3+fw,drop=TUNE.fieldLeftDrop,tilt=TUNE.fieldLeftTilt;
+ let fldY;
+ if(ls&&ls.type==='slope'&&ls.crop==='rice'){
+  // 左側靠海梯田（磯崎→豐濱）：逐階向海下降，外緣續接至海底 floorY
+  const stepW=TUNE.riceTerraceW,riseW=TUNE.riceTerraceRise,baseY=-drop,sh=TUNE.leftTerraceStepH;
+  const terrAt=dd=>{
+   if(dd<=6.3)return baseY;
+   const u=dd-6.3,k=floor(u/stepW),rem=u-k*stepW;
+   return baseY-(k+clamp((rem-(stepW-riseW))/riseW,0,1))*sh;
+  };
+  const endY=terrAt(wEnd);
+  fldY=d<=wEnd
+   ?terrAt(d)
+   :max(endY-(d-wEnd)*.16-Math.pow(d-wEnd,1.25)*.65+(noise(q[0]/6,q[1]/6)-.5)*min((d-wEnd)*.4,4),floorY);
+ }else{
+  const endY=-drop-fw*tilt;
+  fldY=d<=wEnd
+   ?-drop-(d-6.3)*tilt+(noise(q[0]/18,q[1]/18)-.5)*.22*sm(6.3,12,d)*sm(wEnd,wEnd-6,d)
+   :max(endY-(d-wEnd)*.16-Math.pow(d-wEnd,1.25)*.65+(noise(q[0]/6,q[1]/6)-.5)*min((d-wEnd)*.4,4),floorY);
+ }
  return lerp(base,fldY,f);
 }
 // 依 RO 分段線性內插取得右側實際渲染地面高度（讓電線桿／廟／攤位／站牌不懸空也不埋土）
@@ -1810,7 +1968,7 @@ function buildChunk(ci){
   const wEnd=6.3+sideObj.w;
   return clamp(sm(.16,.7,f)*sm(5.9,6.6,d)*sm(wEnd+.5,wEnd-2.0,d),0,1);
  };
- const shoreD=(pp,ss)=>{let lo=12,hi=140;for(let k=0;k<9;k++){const mid=(lo+hi)*.5,q=side(pp,mid,-1);if(leftH(pp,ss,mid,q)>-SEA)lo=mid;else hi=mid}return lo};
+ const shoreD=(pp,ss)=>{const sy=-seaD(ss);let lo=12,hi=200;for(let k=0;k<10;k++){const mid=(lo+hi)*.5,q=side(pp,mid,-1);if(leftH(pp,ss,mid,q)>sy)lo=mid;else hi=mid}return lo};
  let pr=null,pl=null,psPrev=s0,pPrev=null;
  for(let i=0;i<=n;i++){const s=s0+i*DS,p=at(s);
   const a=RO.map(d=>{const q=side(p,d,1);return[q[0]-O.x,p.y+rightH(p,s,d,q)-O.y,q[1]-O.z]}),b=LO.map(d=>{const q=side(p,d,-1);return[q[0]-O.x,p.y+leftH(p,s,d,q)-O.y,q[1]-O.z]});
@@ -1832,8 +1990,8 @@ function buildChunk(ci){
      }
     }
     tQuad(pr[j],pr[j+1],a[j+1],a[j],k,k2,kd,[psPrev,0],[psPrev,1],[s,1],[s,0])}
-   for(let j=0;j<LO.length-1;j++){const e=h2(i+ci*40,j+50),nn=noise((s+j*17)/20,j*1.3+40);
-    let k,kd;if(tunnelBerm(s)>.2&&j<=5){k=mix(K.g2,K.g1,e*.7+nn*.3);kd=4}else if(j===0){k=mul(K.conc2,.9);kd=0}else if(j<3){k=mix(K.g1,K.g3,e);kd=4}else if(j<5){if(nn>.48){k=mix(K.rock,K.rock2,e);kd=3}else{k=mix(K.g2,K.g1,e);kd=4}}else{k=mix(K.rock2,K.rock,e*.7);kd=3}
+   for(let j=0;j<LO.length-1;j++){const e=h2(i+ci*40,j+50),nn=noise((s+j*17)/20,j*1.3+40),dL=LO[j];
+    let k,kd;if(tunnelBerm(s)>.2&&dL<25){k=mix(K.g2,K.g1,e*.7+nn*.3);kd=4}else if(j===0){k=mul(K.conc2,.9);kd=0}else if(dL<9.5){k=mix(K.g1,K.g3,e);kd=4}else if(dL<18){if(nn>.48){k=mix(K.rock,K.rock2,e);kd=3}else{k=mix(K.g2,K.g1,e);kd=4}}else{k=mix(K.rock2,K.rock,e*.7);kd=3}
     // 左側地形向外法線：pl[j] → b[j] → b[j+1] → pl[j+1]
     if(flCell&&j>=1){
      const m00=fMaskAt(psPrev,LO[j],true),m10=fMaskAt(s,LO[j],true),m11=fMaskAt(s,LO[j+1],true),m01=fMaskAt(psPrev,LO[j+1],true);
@@ -2130,7 +2288,7 @@ function buildChunk(ci){
    const soMid=secMid&&(isLeft?secMid.left:secMid.right);
    if(!soMid)return;
    const crop=soMid.crop==='pineapple'?'pineapple':'rice';
-   const isTerr=!isLeft&&crop==='rice'&&soMid.type==='slope';
+   const isTerr=crop==='rice'&&soMid.type==='slope';
    const bBase=plantSys.calcBounds(crop,1);
    const maxD=min(TUNE.cropMaxD,6.3+soMid.w-.9);
    const rows=[];
@@ -2199,7 +2357,7 @@ function buildChunk(ci){
   placeCropSide(false);
  }
  plantSys.flush();
- // 消波塊與礁石（含周圍破浪白沫環與拍打飛沫扇面；左側有田時不放置）
+ // 消波塊與礁石（含周圍破浪白沫環與拍打飛沫扇面；依實際岸線 shoreD 與海面 seaD 放置，貼海時壓低高度不接近路面；左側有田時不放置）
  const addSurf=(q,rad,hgt,ph)=>{
   const lx=q[0]-O.x,lz=q[1]-O.z,r0=rad*.65,r1=rad*TUNE.surfRingOuter;
   for(let k=0;k<6;k++){
@@ -2211,8 +2369,20 @@ function buildChunk(ci){
    sfQuad([lx-dx,0,lz-dz],[lx+dx,0,lz+dz],[lx+dx*1.25,hgt,lz+dz*1.25],[lx-dx*1.25,hgt,lz-dz*1.25],[0,0],[1,0],[1,1],[0,1],ph+k*.9,1);
   }
  };
- if(noise(ci*.6,21)>.4)for(let i=0;i<16;i++){const s=s0+r()*CL;if(fieldL(s)>0)continue;const p=at(s),q=side(p,33+r()*15,-1);tetra(g,F(p,0,-SEA+.2+r()*2.4,0,1,q),r,1.7);if(i%2===0)addSurf(q,1.9,2.1+r()*1.5,r()*6.28)}
- for(let i=0;i<5;i++){const s=s0+r()*CL;if(fieldL(s)>0)continue;const p=at(s),q=side(p,40+r()*45,-1),z=1.5+r()*4;g.blob(F(p,0,-SEA-.5,r()*6,1,q),0,0,0,z,z*(.5+r()*.6),z,mix(K.rock2,K.rock,r()*.5),0,.35);addSurf(q,z*1.15,2.4+z*.55,r()*6.28)}
+ if(noise(ci*.6,21)>.4)for(let i=0;i<16;i++){
+  const s=s0+r()*CL;if(fieldL(s)>0)continue;
+  const p=at(s),sd=seaD(s),sh=shoreD(p,s),low=sm(18,12,sd);
+  const d=max(TUNE.tetraMinD,sh+1+r()*12),q=side(p,d,-1);
+  tetra(g,F(p,0,-sd+lerp(.2+r()*2.4,.1+r()*1.0,low),0,1,q),r,lerp(1.7,1.4,low));
+  if(i%2===0)addSurf(q,lerp(1.9,1.55,low),lerp(2.1+r()*1.5,1.4+r()*.8,low),r()*6.28);
+ }
+ for(let i=0;i<5;i++){
+  const s=s0+r()*CL;if(fieldL(s)>0)continue;
+  const p=at(s),sd=seaD(s),sh=shoreD(p,s),low=sm(18,12,sd);
+  const d=max(TUNE.reefMinD,sh+8+r()*42),q=side(p,d,-1),z=lerp(1.5+r()*4,1.2+r()*2.1,low);
+  g.blob(F(p,0,-sd-.5,r()*6,1,q),0,0,0,z,z*(.5+r()*lerp(.6,.32,low)),z,mix(K.rock2,K.rock,r()*.5),0,.35);
+  addSurf(q,z*1.15,lerp(2.4+z*.55,1.5+z*.32,low),r()*6.28);
+ }
  // 電線桿與電線（右側有田時底部接到地面，不懸空）
  const poleY=(P,ss,x)=>x>7?rightH(P,ss,x,side(P,x,1))-.3:(fieldR(ss)>0?groundRightY(P,ss,x)-.18:0);
  for(let s=Math.ceil(s0/30)*30;s<s0+CL;s+=30){if(inShed(s)||inShed(s+30)||s<30)continue;const p=at(s),q=at(s+30),xa=poleX(s),xb=poleX(s+30),ya=poleY(p,s,xa),yb=poleY(q,s+30,xb),f=F(p,xa,ya);g.cyl(f,0,0,0,.17,.11,8.6,6,K.conc);g.box(f,0,7.7,0,1.9,.12,.12,K.post);for(let u=0;u<4;u++)g.box(f,0,.6+u*.4,0,.36,.2,.36,u%2?K.blk:K.yel);if(h2(s,1)<.3)g.cyl(f,.42,6,0,.25,.25,.85,7,K.post);
@@ -5756,7 +5926,7 @@ function world(){
  M.world=lit({vertexColors:true,side:T.DoubleSide},true);M.terrain=makeTerrainMat();M.surf=makeSurfMat();M.obj=lit({vertexColors:true,side:T.DoubleSide});M.road=makeRoadMat();
  sunL=new T.DirectionalLight('#fff',3);sunL.castShadow=true;sunL.shadow.mapSize.set(1536,1536);const c=sunL.shadow.camera;c.left=c.bottom=-30;c.right=c.top=30;c.near=1;c.far=190;sunL.shadow.bias=TUNE.wallShadowBias;sunL.shadow.normalBias=TUNE.wallShadowNormBias;scene.add(sunL,sunL.target);
  hemi=new T.HemisphereLight('#fff','#888',2);scene.add(hemi);
- const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uDeep:U.deep,uTurq:U.turq,uGray:U.gray};
+ const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uDeep:U.deep,uTurq:U.turq,uGray:U.gray,uSea:U.sea,uSeaZ:U.seaZ,uSeaSlope:U.seaSlope};
  skyM=new T.Mesh(new T.SphereGeometry(4500,32,20),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:u,vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:SKY+NOI+`varying vec3 d;uniform float uT,uGray;uniform vec3 uFogA,uFogB;
   void main(){vec3 v=normalize(d);vec3 c=sky(v);if(v.y>.01){vec2 p=v.xz/(v.y+.16)*vec2(1.1,2.);p.x+=uT*.006;float n=ns(p*1.3)*.5+ns(p*2.9+7.)*.27+ns(p*6.1)*.15+ns(p*13.)*.08;float m=smoothstep(.5,.78,n)*smoothstep(.01,.14,v.y);float s=max(dot(v,uSun),0.);vec3 k=mix(mix(uFogA,vec3(1.),.35),uSunC*1.5,.25+.65*pow(s,3.));k=mix(k,uFogA*.8,smoothstep(.68,.95,n)*.5);c=mix(c,k,m*.8);}
   float s=dot(v,uSun);c+=uSunC*smoothstep(.99905,.9994,s)*5.*(1.-uGray);
@@ -5766,8 +5936,16 @@ function world(){
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
   }`}));skyM.renderOrder=-2;skyM.frustumCulled=false;scene.add(skyM);
- const sg=new T.CircleGeometry(4400,64);sg.rotateX(-PI/2);
- seaM=new T.Mesh(sg,new T.ShaderMaterial({uniforms:u,vertexShader:'varying vec3 w;void main(){vec4 p=modelMatrix*vec4(position,1.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',fragmentShader:SKY+NOI+`varying vec3 w;uniform float uT,uDen;uniform vec3 uDeep,uTurq,uFogA,uFogB;uniform float uGray;
+ // 同心圓海面網格：讓遠方海面沿下坡柔和貼合，貼海路段不會淹過前方路面與田地
+ const sg=new T.BufferGeometry();
+ {
+  const rads=[0,60,140,260,420,640,950,1600,4400],N=64,pos=[0,0,0],idx=[];
+  for(let ri=1;ri<rads.length;ri++){const rad=rads[ri];for(let j=0;j<N;j++){const a=j/N*PI*2;pos.push(cos(a)*rad,0,sin(a)*rad)}}
+  for(let j=0;j<N;j++){const b=1+j,c=1+(j+1)%N;idx.push(0,c,b)}
+  for(let ri=1;ri<rads.length-1;ri++){const r0=1+(ri-1)*N,r1=1+ri*N;for(let j=0;j<N;j++){const j2=(j+1)%N;idx.push(r0+j,r0+j2,r1+j2,r0+j,r1+j2,r1+j)}}
+  sg.setAttribute('position',new T.Float32BufferAttribute(pos,3));sg.setIndex(idx);
+ }
+ seaM=new T.Mesh(sg,new T.ShaderMaterial({uniforms:u,vertexShader:'varying vec3 w;uniform float uSea,uSeaZ,uSeaSlope;void main(){vec4 p=modelMatrix*vec4(position,1.);p.y=uSea+uSeaSlope*clamp(uSeaZ-p.z,-120.,680.);w=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}',fragmentShader:SKY+NOI+`varying vec3 w;uniform float uT,uDen;uniform vec3 uDeep,uTurq,uFogA,uFogB;uniform float uGray;
   float hgt(vec2 p){return ns(p*.09+vec2(uT*.22,uT*.1))*2.2+ns(p*.31-vec2(uT*.3,-uT*.2))*.8+ns(p*1.1+uT*.7)*.24;}
   void main(){vec3 d=w-cameraPosition;float l=length(d);d/=l;vec2 p=w.xz;float e=.35+l*.006;float h=hgt(p);float a=1./(1.+l*.0045);vec3 n=normalize(vec3((h-hgt(p+vec2(e,0.)))/e*a,1.6,(h-hgt(p+vec2(0.,e)))/e*a));
   float f=.03+.97*pow(1.-max(dot(-d,n),0.),5.);f=min(f,.72);vec3 r=reflect(d,n);r.y=abs(r.y);vec3 b=mix(uTurq,uDeep,smoothstep(30.,330.,l+ns(p*.02)*120.-40.));b*=.75+.25*h/3.;vec3 c=mix(b,sky(r)*.95,f);
@@ -6112,9 +6290,16 @@ function view(dt){
  const fv=(por?70:56)+k*k*(por?9:12)+(G.boost>0?4:0);G.fovv+=(fv-G.fovv)*(dt?min(1,dt*4):1);cam.fov=G.fovv;cam.updateProjectionMatrix();
  // 天空、海、光
  if(!dt)WX.shed=shed(G.s)?1:0;
- light(G.s-G.d0);viewWeather(dt,p);viewPosts(dt);U.sea.value=at(G.s+45,{}).y-SEA;seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
- ridges.forEach(m=>m.position.set(cam.position.x,U.sea.value,cam.position.z));isle.position.set(cam.position.x-1900,U.sea.value,cam.position.z-2300);isle.rotation.y=.69;
- for(const b of boats){const u=b.userData;let dz=((u.dz-cam.position.z*-1*.8+G.t*u.v)%1300+1300)%1300;b.position.set(cam.position.x+u.dx-60*sin(u.r+cam.position.z*.002),U.sea.value+.3+sin(G.t+u.r)*.35,cam.position.z+180-dz);b.rotation.set(sin(G.t*.9+u.r)*.04,.3+u.r*.7,sin(G.t*1.1+u.r)*.06)}
+ light(G.s-G.d0);viewWeather(dt,p);viewPosts(dt);
+ const sp0=at(G.s+TUNE.seaLookAhead,{}),sp1=at(G.s+540,{}),baseSea=sp0.y-seaD(G.s+TUNE.seaLookAhead);
+ let sSlope=(sp1.y-sp0.y)/max(sp0.z-sp1.z,180);
+ for(const ds of[180,320,460,600]){const pk=at(G.s+ds,{}),dz=sp0.z-pk.z;if(dz>40)sSlope=min(sSlope,(pk.y-6.5-baseSea)/dz)}
+ U.sea.value=baseSea;U.seaZ.value=sp0.z;U.seaSlope.value=clamp(sSlope,-.06,0);
+ seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
+ const seaFarY=U.sea.value+U.seaSlope.value*680;
+ ridges.forEach(m=>m.position.set(cam.position.x,seaFarY,cam.position.z));isle.position.set(cam.position.x-1900,seaFarY,cam.position.z-2300);isle.rotation.y=.69;
+ const seaAtZ=z=>U.sea.value+U.seaSlope.value*clamp(U.seaZ.value-z,-120,680);
+ for(const b of boats){const u=b.userData;let dz=((u.dz-cam.position.z*-1*.8+G.t*u.v)%1300+1300)%1300,bz=cam.position.z+180-dz;b.position.set(cam.position.x+u.dx-60*sin(u.r+cam.position.z*.002),seaAtZ(bz)+.3+sin(G.t+u.r)*.35,bz);b.rotation.set(sin(G.t*.9+u.r)*.04,.3+u.r*.7,sin(G.t*1.1+u.r)*.06)}
  const f=va.set(X+sin(p.h)*17,Y,Z-cos(p.h)*17),tx=60/1536*2;f.x=Math.round(f.x/tx)*tx;f.z=Math.round(f.z/tx)*tx;sunL.target.position.copy(f);sunL.position.copy(f).addScaledVector(U.sun.value,95);
  glow.position.copy(cam.position).addScaledVector(U.sun.value,100);glow.material.opacity=lerp(glow.material.opacity,shed(G.s)?.15:.8*(1-max(WX.rain,WX.fog)*.85),dt?min(1,dt*3):1);
  pt.material.uniforms.h.value=ren.domElement.height/2/Math.tan(cam.fov*PI/360)}
@@ -6413,5 +6598,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);refreshStartUI();
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
