@@ -4612,7 +4612,7 @@ function addWobble(baseAmt,isSingleRoad){
  G.wob=clamp(next,0,1);
  if(G.wob>=TUNE.wobSavePeak)G.wobHigh=true;
  if(G.wob>=1&&!G.dead&&!G.auto){
-  if(!(G.test&&G.god))crash('失控摔車',(Math.random()-.5)*4||2);
+  if(!safe())crash('失控摔車',(Math.random()-.5)*4||2);
   else G.wob=.99;
  }
 }
@@ -4636,7 +4636,7 @@ function updateJump(dt){
   G.air=false;G.land=TUNE.jumpCool;G.sq=1;G.shake=max(G.shake,.3);sfx.thud(.6);
   const p=at(G.s,P1);for(let i=0;i<6;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+.08,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*3+sin(p.h)*G.v*.4,.5+Math.random(),(Math.random()-.5)*3-cos(p.h)*G.v*.4],[.8,.76,.7,.35],.25,.45);
   if(!G.auto&&!EZ.on&&((G.x<-TUNE.ditchEdge&&fieldOutL(G.s))||(G.x>TUNE.ditchEdge&&fieldOutR(G.s)))){
-   if(G.test&&G.god)G.x=Math.sign(G.x)*TUNE.ditchEdge;
+   if(safe())G.x=Math.sign(G.x)*TUNE.ditchEdge;
    else{crashField(Math.sign(G.x));return}
   }
   if(G.fl){landKick();return}
@@ -4781,7 +4781,7 @@ function updateHazards(dt){
      sfx.thud(.4);
     }
    }else if(h.category==='large'){
-    if(!(G.test&&G.god)){
+    if(!safe()){
      crash(DEBRIS_CRASH[h.kind]||'撞上障礙物',(G.x-h.x)*3||2);
     }else if(!h.hit){
      h.hit=true;G.hits=(G.hits||0)+1;
@@ -5652,7 +5652,7 @@ function hitPosts(s0){ // 玩家撞到立竿：減速並晃動，連撞會摔
  for(let s=Math.ceil(s0/P)*P;s<=G.s;s+=P){
   if(!postAt(s)||abs(G.x)>.2||(G.air&&G.hopY>.45))continue;
   bendPost(s,1);sfx.hit(900,160,.12,.4);G.shake=max(G.shake,.35);
-  if(!(G.test&&G.god)){G.v=max(4,G.v*TUNE.postSlow);addWobble(TUNE.postWob,false)}
+  if(!safe()){G.v=max(4,G.v*TUNE.postSlow);addWobble(TUNE.postWob,false)}
   if(G.dead)return;
  }
 }
@@ -5704,6 +5704,8 @@ function light(s){const t=clamp(s/3000,0,1)+clamp((s-3000)/4200,0,1),i=min(floor
  glow.material.color.copy(U.sunC.value).multiplyScalar(.5)}
 
 /* ---------- 遊戲狀態 ---------- */
+let cheat=false; // 暫停畫面輸入密碼開啟的無敵模式，重新整理頁面後失效
+const safe=()=>cheat||(G.test&&G.god);
 let G,mode='home',best=0;try{best=+localStorage.getItem('binhai.best')||0}catch(e){}
 const inp={t:0,key:0,slide:0},cp=new V3(),cl=new V3();
 function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
@@ -5711,7 +5713,7 @@ function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
- G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null,air:false,jq:0,jc:0,jp:0,jn:'',land:0,kick:null,fl:null,inField:0,shldL:false,shldR:false};
+ G={s:auto?90:20,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:0,auto,cheat,roll:0,t:0,d0:auto?90:20,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null,air:false,jq:0,jc:0,jp:0,jn:'',land:0,kick:null,fl:null,inField:0,shldL:false,shldR:false};
  nextCar=auto?1e9:150;nextHazardS=auto?1e9:TUNE.hazardStartS+30;nextBikeS=auto?1e9:TUNE.bikeStartS*EZ.gap+Math.random()*200;nextKickS=auto?1e9:TUNE.kickStartS+Math.random()*150;nextOpp=auto?1e9:190;oppHoldT=0;
  sfx.setBike?.(0,200,0,0);
  mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
@@ -5762,7 +5764,7 @@ function step(dt){
     G.wob=min(1,G.wob+TUNE.wobGrowRate*(steerAbs-TUNE.wobSteerThresh)*dt);
     if(G.wob>=TUNE.wobSavePeak)G.wobHigh=true;
     if(G.wob>=1&&!G.auto){
-     if(!(G.test&&G.god))crash('失控摔車',(Math.random()-.5)*4||2);
+     if(!safe())crash('失控摔車',(Math.random()-.5)*4||2);
      else G.wob=.99;
     }
    }else if(!G.onGravel){
@@ -5794,12 +5796,12 @@ function step(dt){
   if(!G.auto)hitPosts(G.s-G.v*dt);
   if(G.x<-LIM&&ll>LIM){
    G.shldL=true;
-   if(fieldOutL(G.s)&&G.x<-TUNE.ditchEdge&&!G.air){if(G.test&&G.god)G.x=-TUNE.ditchEdge;else crashField(-1)}
+   if(fieldOutL(G.s)&&G.x<-TUNE.ditchEdge&&!G.air){if(safe())G.x=-TUNE.ditchEdge;else crashField(-1)}
    else if(G.x<-ll){G.x=-ll;G.phi=max(G.phi,.03)}
   }else if(G.x>LIM&&rl>LIM){
    if(rampA(G.s)<=0)G.shldR=true;
    if((ditchAt(G.s)||fieldOutR(G.s))&&G.x>TUNE.ditchEdge&&!G.air){
-    if(G.test&&G.god)G.x=TUNE.ditchEdge;
+    if(safe())G.x=TUNE.ditchEdge;
     else if(fieldOutR(G.s))crashField(1);
     else{G.x=5.2;crash('摔進水溝',0)}
    }else if(G.x>rl){G.x=rl;G.phi=min(G.phi,-.03)}
@@ -5812,7 +5814,7 @@ function step(dt){
   }else if(EZ.on&&!G.auto&&(G.x<-LIM?fieldOutL(G.s):G.x>LIM&&fieldOutR(G.s))){ // 體感模式的田邊沒有護欄：輕輕擋住，不摔車
    const q=Math.sign(G.x);G.x=q*LIM;if(G.phi*q>0)G.phi=-q*.04;
   }else if(abs(G.x)>LIM){const q=Math.sign(G.x),im=max(0,lat*q);G.x=q*LIM;
-   if(im>8.5&&!G.auto){crash('撞上'+(q<0?'護欄':'山壁'),-q*3)}
+   if(im>8.5&&!G.auto&&!safe()){crash('撞上'+(q<0?'護欄':'山壁'),-q*3)}
    else{if(im>1.2){G.shake=max(G.shake,.25+im*.06);if(!G.auto)G.combo=1;sfx.thud(.3+im*.08)}G.v*=1-min(.5,im*.05);G.phi=-q*.05*min(1,im);G.v=max(4,G.v-7*dt);G.scr=.15}}
   if(G.x>=-LIM)G.shldL=false;
   if(G.x<=LIM)G.shldR=false;
@@ -5825,7 +5827,7 @@ function step(dt){
    if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
    if(c.k!=='rock'&&overJump(vehTop(c.k))){jumped(c,'飛越車輛',400);c.seen=1;continue} // 從跳台飛得夠高才過得去
    if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
-   if(!(G.test&&G.god)){crash(c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
+   if(!safe()){crash(c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
   if(!c.seen&&abs(d)<c.hl+1){c.mg=min(c.mg??9,e-c.hw);if(G.on||abs(G.sl)>.4)c.mgS=1} // 記錄整段錯車過程的最近距離
   if(!c.seen&&d<-c.hl*.6){c.seen=1;nearMiss(c)}}
  stream(G.s);if(popT>0&&(popT-=dt)<=0)$('pop').style.opacity=0;
@@ -5844,8 +5846,8 @@ function wallRide(dt,y){
 function crashField(q){const isLeft=q<0,why=fieldCrashWhy(G.s,isLeft);G.x=q*max(abs(G.x),5.2);G.inField=q;G.shldL=G.shldR=false;crash(why,q*TUNE.fieldCrashVx)}
 function crash(why,vx){G.dead=.001;G.why=why;G.wr=0;G.wrN=0;G.vx=vx;G.shake=1;G.on=false;G.wobHigh=false;G.hopY=0;G.hopV=0;G.air=false;G.kick=G.fl=null;G.v=min(G.v*.55,13);sfx.thud(1.3);sfx.set(0,0,0);sfx.setBike(0,200,0,0);const p=at(G.s,P1),gy=G.inField<0?groundLeftY(p,G.s,abs(G.x)):G.inField>0?groundRightY(p,G.s,G.x):0;for(let i=0;i<16;i++)puff({x:p.x+cos(p.h)*G.x,y:p.y+gy+.5,z:p.z+sin(p.h)*G.x},[(Math.random()-.5)*6,Math.random()*4,(Math.random()-.5)*6],[.75,.68,.6,.5],.5,.9)}
 let bestM=0;try{bestM=+localStorage.getItem('binhai.best.motion')||0}catch(e){}
-function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=sc>(EZ.on?bestM:best);if(nb){if(EZ.on)bestM=sc;else best=sc;try{localStorage.setItem(EZ.on?'binhai.best.motion':'binhai.best',sc)}catch(e){}}
- $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=nb?'新紀錄！':`${EZ.on?'體感':''}最佳紀錄 ${(EZ.on?bestM:best).toLocaleString()}`;
+function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),nb=!G.cheat&&sc>(EZ.on?bestM:best);if(nb){if(EZ.on)bestM=sc;else best=sc;try{localStorage.setItem(EZ.on?'binhai.best.motion':'binhai.best',sc)}catch(e){}}
+ $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=G.cheat?'無敵模式，不列入紀錄':nb?'新紀錄！':`${EZ.on?'體感':''}最佳紀錄 ${(EZ.on?bestM:best).toLocaleString()}`;
  $('od').replaceChildren(...[['滑到',STOPS[min(G.stop,STOPS.length-1)]],['距離',((G.s-G.d0)/1000).toFixed(2)+' 公里'],['極速',Math.round(G.top*3.6)+' km/h'],['最長甩尾',G.long.toFixed(1)+' 秒']].map(([a,b])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd');t.textContent=a;e.textContent=b;d.append(t,e);return d}));$('over').hidden=false}
 
 // 跳台空翻：繞身體中心往後翻，圈數由起飛速度決定
@@ -5970,17 +5972,24 @@ for(const[id,b]of[['c',0],['sl',1]]){const el=$(id);el.addEventListener('pointer
   if(sp===null){sp=e.pointerId;ox=e.clientX;inp.t=0}});
  j.addEventListener('pointermove',e=>{if(e.pointerId===sp)steer(e)});for(const n of['pointerup','pointercancel','lostpointercapture'])j.addEventListener(n,e=>{j.classList.remove('on');up(e)})}
 for(const n of['touchmove','gesturestart','contextmenu'])document.addEventListener(n,e=>e.preventDefault(),{passive:false});
-addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(mode==='play'){if(k==='arrowleft'||k==='a')keys.l=1;else if(k==='arrowright'||k==='d')keys.r=1;else if(k===' '){keys.sl=1;inp.slide=1}else if(k==='arrowup'||k==='w'){if(!e.repeat)jump()}else if(k==='p'||k==='escape')pause();else return;inp.key=(keys.r||0)-(keys.l||0);e.preventDefault()}else if(mode==='pause'&&(k==='p'||k==='escape'))resume()});
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;const k=e.key.toLowerCase();if(mode==='play'){if(k==='arrowleft'||k==='a')keys.l=1;else if(k==='arrowright'||k==='d')keys.r=1;else if(k===' '){keys.sl=1;inp.slide=1}else if(k==='arrowup'||k==='w'){if(!e.repeat)jump()}else if(k==='p'||k==='escape')pause();else return;inp.key=(keys.r||0)-(keys.l||0);e.preventDefault()}else if(mode==='pause'&&(k==='p'||k==='escape'))resume()});
 addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=0;if(k==='arrowright'||k==='d')keys.r=0;if(k===' '){keys.sl=0;if(!hold.size)inp.slide=0}inp.key=(keys.r||0)-(keys.l||0)});
 function clearInp(){sp=null;hold.clear();keys.l=keys.r=keys.sl=0;inp.t=inp.key=inp.slide=0;$('st').classList.remove('on')}
 function start(){sfx.init();clearInp();reset(false);mode='play';$('home').hidden=$('over').hidden=true;document.body.classList.add('play');$('pop').style.opacity=0;document.activeElement?.blur();pop('花蓮出發','目標：台東')}
 function pause(){if(mode!=='play'||G.dead)return;mode='pause';clearInp();sfx.set(0,0,0);sfx.setBike(0,200,0,0);$('hold').hidden=false}
-function resume(){mode='play';$('hold').hidden=true;document.activeElement?.blur()}
+function resume(){$('egf').hidden=true;mode='play';$('hold').hidden=true;document.activeElement?.blur()}
 function goHome(){clearInp();reset(true);mode='home';$('over').hidden=$('hold').hidden=true;$('home').hidden=false;document.body.classList.remove('play');sfx.set(0,0,0);sfx.setBike(0,200,0,0)}
 // 給體感模式（motion-game.js）用的介面
 window.__GAME={start,pause,resume,goHome,jump,clearInp,setMotion,inp,mode:()=>mode,dead:()=>!!(G&&G.dead),audio:()=>sfx.init(),beep:(f,g)=>sfx.hit(f,f,.09,g||.25,'bandpass'),
  light(){postForced=true;postOn=false;pr=min(pr,1.25);size()}};
 $('go').onclick=$('again').onclick=start;$('res2').onclick=resume;$('pa').onclick=pause;
+// 暫停畫面的隱藏圖案：點海浪出現輸入框，密碼正確就切換無敵模式
+$('egg').onclick=()=>{const f=$('egf');f.hidden=!f.hidden;$('egm').textContent='';$('egi').value='';if(!f.hidden)$('egi').focus()};
+$('egi').oninput=()=>{$('egm').textContent=''};
+$('egf').onsubmit=e=>{e.preventDefault();
+ if($('egi').value.trim().toLowerCase()!=='iamtheone'){$('egm').textContent='沒有反應…';$('egi').select();return}
+ cheat=!cheat;if(cheat)G.cheat=true;document.body.classList.toggle('god',cheat);$('egi').value='';$('egi').blur();$('egm').textContent=cheat?'無敵模式：開':'無敵模式：關';sfx.bell()};
+$('eend').onclick=()=>{if(mode!=='pause')return;$('hold').hidden=$('egf').hidden=true;G.why='到此為止';finish()};
 $('mu').onclick=()=>{sfx.on=!sfx.on;$('mu').classList.toggle('off',!sfx.on);if(sfx.c)sfx.m.gain.value=sfx.on?TUNE.audioMasterGain:0};
 document.addEventListener('visibilitychange',()=>{if(document.hidden){pause();sfx.c?.suspend()}else sfx.c?.resume()});
 

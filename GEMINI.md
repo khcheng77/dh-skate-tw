@@ -216,7 +216,7 @@
 | 天氣 | `WX` `applyWeather` | 會改霧和天空顏色 |
 | 對向車流、逆向超車、三寶、急煞 | `spawnOncoming` `updateActs` | |
 | 體感模式 | `EZ` `window.__GAME` | `EZ.on` 時難度較低 |
-
+| 無敵模式 | `safe()` `cheat` | 每個摔車判定都要先看 `safe()` |
 | 土地公廟、小攤 | `extraAt` `padAt` | 山坡會在該處整平，在兩支電線桿中間 |
 | 工寮、稻草人 | `fieldProps` `propSys` | 作物會避開，模型在 `props.js` |
 
