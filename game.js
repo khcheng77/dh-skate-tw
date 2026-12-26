@@ -274,7 +274,7 @@ const TUNE={
   riceTerraceBaseDrop:0.25,   // 水稻梯田第一階相較路肩下降的高度（m）
   cropMaxD:35,                // 立體作物擺放最遠離路距離（m，之外由地面紋理接續）
   cropRowMinClear:6.95,       // 作物第一排最小中心離路距離（m，含半徑仍 > 5.25m）
-  cropFadeStart:0.22,         // 作物頭尾開始出現的 field 強度
+  cropFadeStart:.6,         // 作物頭尾開始出現的 field 強度
   cropFadeFull:0.78,          // 作物頭尾達滿密度的 field 強度
   riceRowGapNear:0.95,        // 水稻近處行距（m）
   riceRowGapFar:3.1,          // 水稻遠處行距（m）
@@ -534,6 +534,18 @@ function seg(s){
  return{idx,name:g.name,a:g.a,b:g.b,curve:g.curve,slope:segSlopeAt(s),sea:seaD(s),field:g.field,fieldSide:g.fieldSide,crop:g.crop};
 }
 let R,rr,seed=7;
+// 地標：s 為遊戲位置、km 為真實里程；half 為要整平或淨空的半長（m），side 1 山側、-1 海側
+const LANDMARKS=[
+ {k:'tropic',n:'北回歸線標',km:'70.5K',s:3663,side:-1,half:7,clear:26},
+ {k:'road',n:'金剛大道',km:'85K',s:4140,side:0,half:0,clear:0},            // 長直路，沒有模型
+ {k:'bridge',n:'三仙台八拱橋',km:'111K',s:5211,side:-1,half:0,clear:70,say:135},
+ {k:'sugar',n:'都蘭糖廠',km:'147K',s:7095,side:1,half:12,clear:24}
+];
+const STRAIGHT=[4070,4262]; // 金剛大道：這一段道路打直
+// 三仙台前：先把方向帶回正前方、拉直，再微微右彎，讓外海的八拱橋一路留在畫面左前方
+const lmCurve=(s,h)=>s>=STRAIGHT[0]&&s<=STRAIGHT[1]?0:s>=4950&&s<5045?clamp(-h/30,-1/80,1/80):s>=5045&&s<5200?0:s>=5200&&s<5340?1/200:null;
+const lmClear=s=>LANDMARKS.some(o=>abs(s-o.s)<o.clear);              // 不排田地
+const lmPad=(s,side)=>{let m=0;for(const o of LANDMARKS)if(o.side===side&&o.half){const u=abs(s-o.s);if(u<o.half+8)m=max(m,1-sm(o.half,o.half+8,u))}return m};
 // 階段 5／6D：田地區段（依路段表、seed 與里程決定；避開隧道前後 20m 與急彎 |k|>1/40，不呼叫 sect）
 const fieldCache=new Map();
 const propCache=new Map(); // 路邊小物與田間物件的位置，換局清除
@@ -586,7 +598,7 @@ function fieldSegPlan(si){
  grow(Math.ceil(sEnd/DS)+2);
  const runs=[];let rs=-1;
  for(let s=sStart;s<=sEnd;s+=DS){
-  const idx=s/DS,ok=!nearTunnel(s,mrg)&&abs(R.k[idx])<=TUNE.fieldMaxK&&abs(R.k[idx+1])<=TUNE.fieldMaxK;
+  const idx=s/DS,ok=!nearTunnel(s,mrg)&&!lmClear(s)&&abs(R.k[idx])<=TUNE.fieldMaxK&&abs(R.k[idx+1])<=TUNE.fieldMaxK;
   if(ok){if(rs<0)rs=s}
   else{if(rs>=0&&s-DS-rs>=minL)runs.push([rs,s-DS]);rs=-1}
  }
@@ -708,7 +720,7 @@ function sect(s){
   for(let o=12;o+len<SEC-9&&q===SEC_NONE;o+=15){
    const a=i*SEC+o,b=a+len;let ok=true;
    for(let u=a-6;u<=b+6&&ok;u+=6){
-    if(shed(u)||shed(u+6)||shed(u-6)||abs(at(u,SQ).k)>kMax||nearStop(u,9)||fieldSec(u)?.right||fieldSec(u-6)?.right||fieldSec(u+6)?.right)ok=false;
+    if(shed(u)||shed(u+6)||shed(u-6)||abs(at(u,SQ).k)>kMax||nearStop(u,9)||lmPad(u,1)>0||fieldSec(u)?.right||fieldSec(u-6)?.right||fieldSec(u+6)?.right)ok=false;
    }
    if(ok)q={type,a,b};
   }
@@ -761,7 +773,7 @@ function grow(n){
     const inTun=nearTunnel(s)||nearTunnel(s+DS);
     const kLim=inTun?TUNE.tunnelMaxK:TUNE.maxCurvK;
     const ktLim=nearTunnel(s,TUNE.tunnelCurvMargin+18)?TUNE.tunnelMaxK:TUNE.maxCurvK;
-    const kt=clamp(R.kt,-ktLim,ktLim);
+    const lk=lmCurve(s,R.h[i]),kt=clamp(lk===null?R.kt:lk,-ktLim,ktLim);
     const k=clamp(R.k[i]+(kt-R.k[i])*.2,-kLim,kLim),h=clamp(R.h[i]+k*DS,-1.1,1.1);
     const sl=segSlopeAt(s),wv=.625*sin(s/61)+.375*sin(s/23+1),g=min(-TUNE.minDownGrade,-sl*(1+TUNE.gradeWaveAmt*wv));
     R.k.push(k);R.h.push(h);R.x.push(R.x[i]+sin(h)*DS);R.z.push(R.z[i]-cos(h)*DS);R.y.push(R.y[i]+g*DS)}
@@ -1776,7 +1788,7 @@ function extraAt(ci){
  q=null;const e=h2(ci,77);
  if(e<.29){
   const s=ci*60+45;
-  if(!nearStop(s,9)&&!nearKm(s,8)&&![-8,-4,0,4,8].some(o=>shed(s+o))&&![-9,-4,0,4,9].some(o=>rampA(s+o)>0)&&at(s,{}).k>-1/62)q={k:e<.14?'shrine':'stall',s};
+  if(!nearStop(s,9)&&!nearKm(s,8)&&![-9,0,9].some(o=>lmPad(s+o,1)>0)&&![-8,-4,0,4,8].some(o=>shed(s+o))&&![-9,-4,0,4,9].some(o=>rampA(s+o)>0)&&at(s,{}).k>-1/62)q={k:e<.14?'shrine':'stall',s};
  }
  propCache.set(ci,q);return q;
 }
@@ -1806,7 +1818,7 @@ function fieldProps(sec){
  return L;
 }
 const rawWallH=s=>noise(s/55,3)<.5?lerp(1.6,3.4,noise(s/18,9)):.35;
-const wallH=s=>{const f=fieldR(s),w=rawWallH(s)*(1-padAt(s));return f>0?w*(1-sm(0,.45,f)):w};
+const wallH=s=>{const f=fieldR(s),w=rawWallH(s)*(1-padAt(s))*(1-lmPad(s,1));return f>0?w*(1-sm(0,.45,f)):w};
 function side(p,d,sg){ // 靠路用法線方向，遠處改用固定東西向，彎道內側才不會打結
   const a=min(d,11),b=d-a;return[p.x+sg*(cos(p.h)*a+b),p.z+sg*sin(p.h)*a]}
 function rightH(p,s,d,q){
@@ -1815,6 +1827,7 @@ function rightH(p,s,d,q){
  const mtn=e=>Math.pow(e,.96)*sl+(noise(q[0]/9,q[1]/9)-.4)*min(e*.42,5)+(noise(q[0]/34,q[1]/34)-.5)*min(e*.55,26);
  const pad=padAt(s);
  let base=lerp(d<6.5?w:w+mtn(d-6.3),.05,pad*(1-sm(9.2,12.8,d)));
+ const lp=lmPad(s,1);if(lp>0)base=lerp(base,.05,lp*(1-sm(21.4,40,d))); // 糖廠的平地
  const tb=tunnelBerm(s);
  if(tb>0&&d>=6.3&&d<=20)base=max(base,(d<=13?8.5:lerp(8.5,0,(d-13)/7))*tb);
  const f=fieldR(s);if(f<=0)return base;
@@ -1845,7 +1858,8 @@ function leftH(p,s,d,q){
  const c=lerp(.75,1.9,noise(s/80,7)),e=max(0,d-6);
  // 海底延伸深度隨 seaD(s) 下探，確保高處路段與長漸變前瞻時絕不露出地形底部
  const floorY=-max(seaD(s)+TUNE.seaFloorMargin,TUNE.seaFloorMin);
- const base=d<6?0:max(-.25-e*.12-Math.pow(e,1.18)*.5*c+(noise(q[0]/6,q[1]/6)-.5)*min(e*.4,5),floorY);
+ let base=d<6?0:max(-.25-e*.12-Math.pow(e,1.18)*.5*c+(noise(q[0]/6,q[1]/6)-.5)*min(e*.4,5),floorY);
+ const lp=lmPad(s,-1);if(lp>0&&d>=6)base=lerp(base,-.12,lp*(1-sm(16,26,d))); // 北回歸線標的平台
  const tb=tunnelBerm(s);
  if(tb>0&&d>=6.5&&d<=34){
   const bermY=d<=6.8?8.35:d<=9.5?lerp(8.35,7.8,(d-6.8)/2.7):d<=13?lerp(7.8,5.4,(d-9.5)/3.5):d<=18?lerp(5.4,1.8,(d-13)/5):lerp(1.8,base,sm(18,34,d));
@@ -1966,7 +1980,7 @@ function buildChunk(ci){
   const sec=fieldSec(ss),sideObj=sec&&(isLeft?sec.left:sec.right);
   if(!sideObj)return 0;
   const wEnd=6.3+sideObj.w;
-  return clamp(sm(.16,.7,f)*sm(5.9,6.6,d)*sm(wEnd+.5,wEnd-2.0,d),0,1);
+  return clamp(sm(.6,.96,f)*sm(5.9,6.6,d)*sm(wEnd+.5,wEnd-2.0,d),0,1);
  };
  const shoreD=(pp,ss)=>{const sy=-seaD(ss);let lo=12,hi=200;for(let k=0;k<10;k++){const mid=(lo+hi)*.5,q=side(pp,mid,-1);if(leftH(pp,ss,mid,q)>sy)lo=mid;else hi=mid}return lo};
  let pr=null,pl=null,psPrev=s0,pPrev=null,shS=-1,shV=0; // shS、shV：上一列的岸線距離，避免重算
@@ -2176,6 +2190,7 @@ function buildChunk(ci){
  const fSecs=[...new Map([0,15,30,45,CL-.1].map(o=>fieldSec(s0+o)).filter(Boolean).map(q=>[q.a,q])).values()],fProps=fSecs.flatMap(fieldProps),exP=extraAt(ci);
  const putInst=(s,d0,sg,name,sc,tintHex,sink=.18)=>{
   if(sg>0&&exP&&abs(s-exP.s)<5&&d0<11.5)return false; // 廟與小攤周圍淨空
+  if(lmPad(s,sg)>.02)return false; // 地標周圍淨空
   const b=plantSys.calcBounds(name,sc);
   const radChk=b.r+.04;
   let d=max(d0,TUNE.plantClearX+radChk+TUNE.plantMargin);
@@ -2415,6 +2430,26 @@ function buildChunk(ci){
   else if(exP.k==='shrine'){const f=F(px,7.3,pySh,PI/2-.25);g.box(f,0,botSh,0,3.4,.15-botSh,2.8,K.conc);g.box(f,0,.15,-.3,2,1.5,1.5,K.red);g.box(f,0,.35,.46,.8,1,.05,K.blk);g.box(f,-.82,.15,.75,.16,1.5,.16,K.tile);g.box(f,.82,.15,.75,.16,1.5,.16,K.tile);g.box(f,0,1.65,0,3,.6,2.5,K.org,.72,.2);for(const e of[-1,1]){g.tri(f(e*1.05,2.2,0),f(e*1.75,2.75,0),f(e*1.05,2.4,.12),K.yel);g.blob(f,e*1.25,1.35,1.1,.2,.26,.2,mul(K.red,2.4),1,0)}g.box(f,0,2.24,0,2.1,.14,.18,K.yel)}
   else{const f=F(px,7.2,pySt,PI/2-.35);g.box(f,0,botSt,0,4,.1-botSt,3,K.conc);g.box(f,0,.1,.7,2.8,.95,.7,K.white);g.box(f,0,1.05,.7,3,.08,.9,K.blue);for(const a of[-1.6,1.6])for(const b of[-1,1.2])g.cyl(f,a,0,b,.05,.05,2.5,5,K.post);for(let u=0;u<8;u++)g.quad(f(-1.9+u*.475,2.75,-1.2),f(-1.425+u*.475,2.75,-1.2),f(-1.425+u*.475,2.35,1.6),f(-1.9+u*.475,2.35,1.6),u%2?K.white:K.blue);for(let u=0;u<7;u++)g.blob(f,-1.1+u*.36,1.25,.7,.17,.17,.17,mul(K.g3,1.1),1,0);
    const b=board('',256,96,(c,w,h)=>{c.fillStyle='#d3222a';c.fillRect(0,0,w,h);c.fillStyle='#fff6d0';c.textAlign='center';c.font='900 68px '+FT;c.fillText(STALL[ci%3],w/2,72)}),q=f(0,3.05,1.3);b.position.set(...q);b.scale.set(2.6,.95,1);b.rotation.y=-(px.h+PI/2-.35);b.userData.own=1;grp.add(b)}}
+ // 地標與觀光指示牌
+ for(const o of LANDMARKS){
+  if(o.s>=s0&&o.s<s0+CL&&o.k!=='road'&&lmSys.on){
+   if(o.k==='bridge')lmSys.placeBridge(ci,o);
+   else{
+    const p=at(o.s),d=o.k==='tropic'?11.4:14.6,yaw=o.side*(PI/2-(o.k==='tropic'?.38:.07)),hw=o.k==='tropic'?3.9:9.6,hd=o.k==='tropic'?3.4:6.7;
+    const gy=(s,dd)=>{const P=at(s,{});return P.y-p.y+(o.side<0?groundLeftY(P,s,dd):groundRightY(P,s,dd))};
+    const ys=[-hw,0,hw].flatMap(a=>[-hd,0,hd].map(b=>gy(o.s+a,max(6.4,d+b)))),y=max(...ys)+.02,bot=min(...ys)-y-.5,q=side(p,d,o.side);
+    g.box(F(p,0,y,yaw,1,q),0,bot,0,hw*2,.03-bot,hd*2,K.conc2);
+    lmSys.place(ci,o.k,q[0],p.y+y,q[1],-(p.h+yaw),1);
+   }
+  }
+  // 棕色觀光指示牌：地標前約 105 公尺，避開電線桿、站牌、滑壁、水溝與隧道
+  let s=o.s-105;for(let i=0;i<14&&(inShed(s)||ditchAt(s)||rampA(s-3)>0||rampA(s+3)>0||s%30<4||s%30>26||nearStop(s,9)||nearKm(s,5)||extraNear(s,6));i++)s+=3;
+  if(s>=s0&&s<s0+CL){
+   const p=at(s),f=F(p,6.4),b=board('',512,230,(c,w,h)=>{c.fillStyle='#6b3f1d';c.fillRect(0,0,w,h);c.strokeStyle='#fff';c.lineWidth=8;c.strokeRect(11,11,w-22,h-22);c.fillStyle='#fff';c.textAlign='center';c.font='800 74px '+FT;c.fillText(o.n,w/2,105,w-50);c.font='600 48px '+FT;c.fillText(`台11線 ${o.km}　前方`,w/2,186,w-50)});
+   for(const ox of[-.9,.9]){const bot=min(0,groundRightY(p,s,6.4+ox)-.25);g.cyl(f,ox,bot,0,.06,.06,3.4-bot,6,K.post)}
+   b.position.set(...f(0,2.95,.07));b.scale.set(2.9,1.3,1);b.rotation.y=-p.h;b.userData.own=1;grp.add(b);
+  }
+ }
  // 田間的工寮與稻草人
  for(const o of fProps){
   if(o.s<s0||o.s>=s0+CL)continue;
@@ -2460,7 +2495,7 @@ function buildChunk(ci){
  const m=new T.Mesh(g.make(),M.world);m.castShadow=m.receiveShadow=true;grp.add(m);scene.add(grp);chunks.set(ci,grp);
  grp.traverse(o=>{o.updateMatrix();o.matrixAutoUpdate=false});
 }
-function drop(ci){const g=chunks.get(ci);if(g){scene.remove(g);g.traverse(o=>{if(o.isMesh){o.geometry.dispose();if(o.userData.own){o.material.map.dispose();o.material.dispose()}}})}chunks.delete(ci);plantSys.dropChunk(ci);propSys.drop(ci)}
+function drop(ci){const g=chunks.get(ci);if(g){scene.remove(g);g.traverse(o=>{if(o.isMesh){o.geometry.dispose();if(o.userData.own){o.material.map.dispose();o.material.dispose()}}})}chunks.delete(ci);plantSys.dropChunk(ci);propSys.drop(ci);lmSys.drop(ci)}
 function stream(s,all){const c=floor(s/CL),a=max(0,c-1),b=c+10;for(const k of[...chunks.keys()])if(k<a||k>b)drop(k);for(let k=a;k<=b;k++)if(!chunks.has(k)){buildChunk(k);if(!all)return}}
 
 /* ---------- 車輛 ---------- */
@@ -2757,6 +2792,42 @@ const propSys={
  flush(){for(const p of Object.values(this.pools)){if(!p.dirty)continue;p.dirty=false;
   p.it.forEach((o,i)=>p.m.setMatrixAt(i,this.m4.compose(new V3(o.x,o.y,o.z),this.q4.setFromAxisAngle(this.up,o.ry),new V3(o.sc,o.sc,o.sc))));
   p.m.count=p.it.length;p.m.visible=p.it.length>0;p.m.instanceMatrix.needsUpdate=true}}
+};
+/* ---------- 地標（landmarks.js，由使用者提供的 GLB 減面而來） ---------- */
+const lmSys={
+ on:false,m:{},
+ init(){
+  const D=window.LMDATA;if(!D)return;this.on=true;
+  const plate=(txt,w,h,x,y,z,bg,fg)=>{const b=board('',512,Math.round(512*h/w),(c,W,H)=>{c.fillStyle=bg;c.fillRect(0,0,W,H);c.fillStyle=fg;c.textAlign='center';c.textBaseline='middle';c.font=`900 ${Math.round(H*.74)}px `+FT;c.fillText(txt,W/2,H*.54,W*.94)});b.position.set(x,y,z);b.scale.set(w,h,1);return b};
+  for(const k of['tropic','bridge','sugar']){const v=D.v[k],o=new T.Mesh(packGeo(v.g,v.q,D.pal),M.obj);o.castShadow=k!=='bridge';o.receiveShadow=true;o.visible=false;scene.add(o);this.m[k]=o}
+  this.m.tropic.add(plate('北回歸線',2.24,.66,0,2.86,1.17,'#5a0f0c','#ffd76a'));
+  this.m.sugar.add(plate('新東糖廠',5.9,.62,.9,5.45,3.13,'#efe9d6','#8c1d14'));
+  // 橋外側的三仙台島：三座大岩與草坡（與橋同一個座標，會一起縮放）
+  const g=new Geo(),f=idf,rk=col('#5b554d'),rk2=col('#77706a'),gr=col('#4d6b34');
+  g.blob(f,45,-1.2,0,19,4.6,13,rk,1,.22);g.blob(f,44,1.6,1,14,3,9,gr,1,.2);
+  g.blob(f,37,5,-3,4.6,9.5,4.2,rk2,1,.26);g.blob(f,46,6,2,5.4,12.5,4.8,rk,1,.26);g.blob(f,55,4.6,-1,4.4,9,4,rk2,1,.26);
+  for(const[x,z,a]of[[31,7,1.6],[63,4,2.1],[60,-8,1.5],[34,-9,1.3]])g.blob(f,x,-.2,z,a,a*.8,a,rk,0,.3);
+  this.m.bridge.add(new T.Mesh(g.make(),M.obj));
+ },
+ place(ci,k,x,y,z,ry,sc){const o=this.m[k];o.position.set(x,y,z);o.rotation.y=ry;o.scale.setScalar(sc);o.visible=true;o.userData.ci=ci},
+ // 八拱橋：橋頭貼近岸邊，往外海伸出；挑一個離所有路面最遠的角度，避免蓋到前後彎道的陸地
+ placeBridge(ci,L){
+  const p=at(L.s),sc=2.6,sy=-seaD(L.s);let d0=14;while(d0<60&&leftH(p,L.s,d0,side(p,d0,-1))>sy+1)d0+=1; // 橋頭接在岸線上
+  const q=side(p,max(12,d0-8),-1),pts=[];grow((L.s+620)/DS+3);
+  for(let s=max(0,L.s-420);s<=L.s+600;s+=12){const a=at(s,{});pts.push([a.x,a.z])}
+  let best=null;
+  for(let i=0;i<=20;i++){
+   const th=-1.25+i*.125,dx=-cos(th),dz=-sin(th); // th=0 為正左方（-x），正值往前（-z）
+   let m=1e9;for(const t of[30,60,90,120,150,180,215,245])for(const[a,b]of pts)m=min(m,Math.hypot(q[0]+dx*t-a,q[1]+dz*t-b)-(t<40?-20:t>170?34:0));
+   const score=min(m,60)-abs(th-1.1)*40;if(!best||score>best.score)best={score,dx,dz,m};
+  }
+  // 橋的 +X 端朝外海
+  const ry=Math.atan2(-best.dz,best.dx),c=28*sc;
+  this.place(ci,'bridge',q[0]+best.dx*c,p.y-seaD(L.s),q[1]+best.dz*c,ry,sc);this.m.bridge.scale.y=3.3;this.m.bridge.userData.clear=best.m;
+ },
+ drop(ci){for(const o of Object.values(this.m))if(o.visible&&o.userData.ci===ci)o.visible=false},
+ // 橋跟著當下的海面高度，遠看才不會浮起或沉下
+ view(seaAtZ){const b=this.m.bridge;if(b&&b.visible)b.position.y=seaAtZ(b.position.z)-1.7}
 };
 // 機車騎士：坐在 (sy, sz) 的座墊上，雙手握住 (hx, hy, hz) 的把手
 function scooterRider(g,gl,{sy,sz,hx,hy,hz,fy,fz,jacket,pants,helmet}){
@@ -5967,7 +6038,7 @@ function world(){
  {const p=[],ix=[],N=30;for(let i=0;i<=N;i++){const t=i/N,x=(t-.5)*620,y=sm(0,.25,t)*sm(1,.65,t)*(62+45*noise(t*5,3)+40*exp(-Math.pow((t-.42)*7,2)));p.push(x,-60,0,x,y,0);if(i<N){const b=i*2;ix.push(b,b+1,b+3,b,b+3,b+2)}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(ix);isle=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));isle.frustumCulled=false;scene.add(isle)}
  for(let i=0;i<4;i++){const g=new Geo();g.box(idf,0,-.6,0,3,2.2,12,K.white,1.25,1.12);g.box(idf,0,1.6,0,3.7,.3,13.2,K.blue);g.box(idf,0,1.8,2,2.6,2.6,3.4,K.white);g.box(idf,0,2.8,.28,2.3,.9,.1,K.glass);g.cyl(idf,0,4,3,.1,.06,4.5,5,K.post);for(let u=-3;u<4;u++)g.blob(idf,u%2?1.4:-1.4,2.6,-u*1.4-1,.32,.4,.32,[2.6,2.2,1.4],0,0);const m=new T.Mesh(g.make(),M.obj);m.userData={dx:-150-i*95,dz:i*260,v:2+i*.7,r:i};m.scale.setScalar(1.5);scene.add(m);boats.push(m)}
  const gc=document.createElement('canvas');gc.width=gc.height=128;const q=gc.getContext('2d'),gr=q.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(.18,'#fff8');gr.addColorStop(.5,'#fff2');gr.addColorStop(1,'#fff0');q.fillStyle=gr;q.fillRect(0,0,128,128);glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(gc),blending:T.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true}));glow.scale.setScalar(70);glow.renderOrder=9;scene.add(glow);
- vehicles();initHazards();plantSys.init();propSys.init();skater();fxInit();initRain();initPosts()}
+ vehicles();initHazards();plantSys.init();propSys.init();lmSys.init();skater();fxInit();initRain();initPosts()}
 const tc=new T.Color();
 /* ---------- 隨機天氣：每局重新安排下雨、起霧、雨霧路段 ---------- */
 const WX={rain:0,fog:0,segs:[],force:null,said:null,shed:0},WXC={rTop:new T.Color('#5d6b78'),rHor:new T.Color('#9ba7ae'),rFog:new T.Color('#8f9ca4'),fTop:new T.Color('#aab6bd'),fFog:new T.Color('#c3ccd0'),deep:new T.Color('#34515f'),turq:new T.Color('#55757c')};
@@ -6218,6 +6289,7 @@ function step(dt){
   if(!G.auto){G.score+=v*dt;if(G.ct>0){G.ct-=dt;if(G.ct<=0)G.combo=1}
    const si=stopIdx(G.s);if(si>G.stop&&si>0){G.stop=si;saveReach(si);if(si===ROUTE.length-1){gain(5000,'抵達台東！');sfx.bell()}else{gain(300,ROUTE[si].n||'繼續往南',0);sfx.bell()}}
   }}
+ if(!G.auto&&!G.dead)for(const o of LANDMARKS){const t=o.s-(o.k==='road'?0:o.say||62);if(G.s>=t&&G.s<t+58&&G.lm!==o.k&&popT<=.4){G.lm=o.k;pop(o.n,`台 11 線 ${o.km}`);break}} // 地標：只報名稱與真實里程，不加分
  traffic(dt);
  if(!G.dead&&!G.auto)for(const c of cars){const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){
    if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
@@ -6300,6 +6372,7 @@ function view(dt){
  const seaFarY=U.sea.value+U.seaSlope.value*680;
  ridges.forEach(m=>m.position.set(cam.position.x,seaFarY,cam.position.z));isle.position.set(cam.position.x-1900,seaFarY,cam.position.z-2300);isle.rotation.y=.69;
  const seaAtZ=z=>U.sea.value+U.seaSlope.value*clamp(U.seaZ.value-z,-120,680);
+ lmSys.view(seaAtZ);
  for(const b of boats){const u=b.userData;let dz=((u.dz-cam.position.z*-1*.8+G.t*u.v)%1300+1300)%1300,bz=cam.position.z+180-dz;b.position.set(cam.position.x+u.dx-60*sin(u.r+cam.position.z*.002),seaAtZ(bz)+.3+sin(G.t+u.r)*.35,bz);b.rotation.set(sin(G.t*.9+u.r)*.04,.3+u.r*.7,sin(G.t*1.1+u.r)*.06)}
  const f=va.set(X+sin(p.h)*17,Y,Z-cos(p.h)*17),tx=60/1536*2;f.x=Math.round(f.x/tx)*tx;f.z=Math.round(f.z/tx)*tx;sunL.target.position.copy(f);sunL.position.copy(f).addScaledVector(U.sun.value,95);
  glow.position.copy(cam.position).addScaledVector(U.sun.value,100);glow.material.opacity=lerp(glow.material.opacity,shed(G.s)?.15:.8*(1-max(WX.rain,WX.fog)*.85),dt?min(1,dt*3):1);
@@ -6599,5 +6672,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);refreshStartUI();
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,LANDMARKS,lmSys,lmPad,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
