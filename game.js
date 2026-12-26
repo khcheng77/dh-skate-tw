@@ -357,6 +357,8 @@ const TUNE={
   divRearFastMaxV:34,         // 後方快車最高速度上限（m/s）
   divRearFastBrake:16,        // 玩家擋在內側時後方快車減速上限（m/s²）
   divRearFastKeepGap:1.4,     // 後方快車跟在玩家後方時保留的淨距離（m，防止追撞）
+  divRearFastClear:70,        // 後方快車超過玩家多遠後，才降回一般車速（m）
+  divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
   divRearFastInnerX:0.4,      // 判定玩家在內側車道的橫向位置門檻（x < 0.4）
   divCarGapMin:105,           // 分向路段內同向車最小生成間隔（m，680m 後維持原間隔）
   divCarGapMax:148            // 分向路段內同向車最大生成間隔（m，680m 後維持原間隔）
@@ -4305,7 +4307,7 @@ function traffic(dt){
    const samePackBlocked=kind&&v>0&&bikePacks.some(pk=>s>=pk.sTail-TUNE.bikeZoneMargin&&s<=pk.sHead+(v<pk.v?215:TUNE.bikeRestDist+35));
    const rockBlocked=kind==='rock'&&(hazardBlockedByPack(s)||reservedForUpcomingPack(s,false));
    const carBlocked=kind&&kind!=='rock'&&(samePackBlocked||reservedForUpcomingPack(s,v<0));
-   if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&!(kind==='rock'&&(inKickZone(s)||inShed(s)))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v,v>0?{sameLane}:undefined);
+   if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&!(kind==='rock'&&(inKickZone(s)||inShed(s)))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock')&&!(v>0&&cars.some(o=>o.v>0&&o.k!=='bike'&&abs(o.s-s)<o.hl+VT[kind].hl+6&&abs((o.cx??o.x)-x)<o.hw+VT[kind].hw+.2)))addCar(kind,s,x,v,v>0?{sameLane}:undefined); // 玩家滑很慢時，前一台可能還沒開遠，不要生在它身上
   }
   const gap=inDivSpawn?lerp(TUNE.divCarGapMin,TUNE.divCarGapMax,Math.random()):isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(rs<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,rs)):lerp(60,42,clamp((rs-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
   nextCar+=gap*EZ.gap}
@@ -4328,7 +4330,7 @@ function traffic(dt){
  const rmHazSet=new Set(),rmRockSet=new Set();
  const n=cars.length,targetMag=new Float32Array(n);
  const carBaseMag=c=>{
-  if(c.rearFast&&!c.passed)return max(abs(c.v),clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV));
+  if(c.rearFast)return max(abs(c.v),clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV));
   return abs(c.v)*(c.v<0&&divA(c.s)>.55?(c.oppLane?TUNE.divOppSlowMult:TUNE.divOppFastMult):1);
  };
  for(let i=0;i<n;i++)targetMag[i]=carBaseMag(cars[i]);
@@ -4534,7 +4536,11 @@ function traffic(dt){
    applyBikeVisual(c,dt);bikeLod(c,a);
    continue;
   }
-  if(c.rearFast&&!c.passed&&a>c.hl*.6){c.passed=true;c.v=min(c.v,16)}
+  if(c.rearFast){
+   if(!c.passed&&a>c.hl*.6)c.passed=true;
+   if(c.passed&&a>TUNE.divRearFastClear){c.rearFast=false;c.v=min(c.v,16)} // 拉開距離後才變回一般車，不會卡在玩家旁邊
+   else if(!c.passed){const q=divFullSeg(c.s);if(!q||c.s>q.b-TUNE.divMergeLead){c.rearFast=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}} // 路段快結束還沒超過去就放棄，退到後面
+  }
   const prevS=c.s;
   if(c.v!==0){
    const sg=Math.sign(c.v);
@@ -4553,7 +4559,7 @@ function traffic(dt){
     }
    }
    // 後方快車接近前方慢車時加強減速，避免超車後追撞
-   if(c.rearFast&&want<curMag-1)forceBrake=true;
+   if((c.rearFast||c.gaveUp)&&want<curMag-1)forceBrake=true;
    const decStep=forceBrake?TUNE.divRearFastBrake*dt:(c.panic>0?TUNE.panicDecel*dt:maxDec);
    const accStep=(c.passing||isRF)?maxAcc*1.7:maxAcc;
    const nextMag=max(0,curMag+clamp(want-curMag,-decStep,accStep));
@@ -4562,7 +4568,7 @@ function traffic(dt){
    c.spd=sg*nextMag;
    c.s+=c.spd*dt;
    // 硬性安全下界：玩家待在內側時後方快車絕對不會從後面追撞
-   if(isRF&&!G.dead&&G.x<TUNE.divRearFastInnerX&&prevS<G.s-c.hl*.3){
+   if((isRF||c.gaveUp)&&!G.dead&&(G.x<TUNE.divRearFastInnerX&&isRF||abs((c.cx??c.x)-G.x)<c.hw+.7)&&prevS<G.s-c.hl*.3){
     const hardMax=G.s-c.hl-1.15;
     if(c.s>hardMax){c.s=hardMax;c.spd=min(c.spd,max(0,G.v));c.braking=true}
    }
@@ -6821,7 +6827,7 @@ function step(dt){
    if(!safe()){crash(c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
   if(!c.seen&&abs(d)<c.hl+1){c.mg=min(c.mg??9,e-c.hw);if(G.on||abs(G.sl)>.4)c.mgS=1} // 記錄整段錯車過程的最近距離
   if(c.rearFast){
-   if(d>c.hl*.6){c.passed=true;c.v=min(c.v,16);if(!c.seen){c.seen=1;nearMiss(c)}}}
+   if(d>c.hl*.6){c.passed=true;if(!c.seen){c.seen=1;nearMiss(c)}}}
   else if(!c.seen&&d<-c.hl*.6){c.seen=1;nearMiss(c)}}
  stream(G.s);if(popT>0&&(popT-=dt)<=0)$('pop').style.opacity=0;
 }
