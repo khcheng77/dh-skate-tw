@@ -221,6 +221,7 @@
 | 選起點 | `run(s)` `startIdx` | 難度用 `run(s)`，路線用 `s` |
 | 土地公廟、小攤 | `extraAt` `padAt` | 山坡會在該處整平，在兩支電線桿中間 |
 | 地標 | `LANDMARKS` `lmPad` `lmCurve` `lmSys` | 位置固定，周圍不排田地、滑壁、植物；八拱橋每一格跟著海面高度，模型在 `landmarks.js` |
+| 分向四車道 | `DIVIDED` `divA` `leftShift` `updateRearFlash` | 左側物件都要加 `leftShift(s)`；對向車在分隔島另一側 |
 | 工寮、稻草人 | `fieldProps` `propSys` | 作物會避開，模型在 `props.js` |
 
 不要修改 `vehicles.js`、`props.js`、`landmarks.js`、`motion.js`、`motion-game.js`、`motion-worker.js`、`motion-test.html`。
