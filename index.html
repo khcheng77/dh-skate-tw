@@ -49,6 +49,7 @@ button.alt{display:block;width:100%;min-height:42px;margin-top:8px;border:2px so
 #mcam{position:static;width:auto;height:min(62vh,52vw);border:3px solid #fff;border-radius:12px;background:#000}
 #msay{font-size:clamp(34px,7vw,92px);font-weight:900;line-height:1.12}#msay small{display:block;font-size:clamp(16px,2.2vw,30px);font-weight:600;color:var(--y);margin-top:.35em;line-height:1.4}
 body.motion.play #mview.mini,body.motion #mview.mini{inset:auto 14px 14px auto;display:block;padding:0;background:none}#mview.mini #mcam{height:clamp(90px,24vh,220px);opacity:.92}#mq2{position:absolute;right:16px;top:12px;width:auto;margin:0;padding:0 16px;pointer-events:auto}#mview.mini #msay,body.motion #mview.mini #mq2{display:none!important}
+#toHome[hidden],body.motion #toHome{display:none}
 body.motion #sl,body.motion #jp,body.motion #st{display:none}
 @media (orientation:portrait){#mview{grid-template-columns:1fr;justify-items:center;text-align:center}#mcam{height:auto;width:min(86vw,60vh)}#mview.mini #mcam{width:auto;height:120px}}
 @media (max-height:520px){button.alt{min-height:36px;font-size:15px;margin-top:6px}#mintro ul{font-size:14px;line-height:1.45}#mintro h2{font-size:21px}#mintro small{font-size:11.5px;margin-top:6px}}
@@ -72,7 +73,7 @@ body.motion #sl,body.motion #jp,body.motion #st{display:none}
 <div class="pane" id="home"><div><h1 class="n">濱海<br>下坡</h1><p class="sub">迎著日出，從花蓮一路滑到台東</p></div>
 <div class="sign"><p><b>拖曳轉向</b><span>左右滑動，放哪都行</span></p><p><b>按住甩尾</b><span>急彎減速過彎，也能得分</span></p><p><b>跳過障礙</b><span>按「跳」或往上撥，落地會晃</span></p><p><b>穩住方向</b><span>失控抖動時別猛轉</span></p><p><b>車隊讓路</b><span>靠近車隊甩尾可讓車讓開</span></p><div id="pick" hidden><button id="prevS" type="button" aria-label="上一個起點">◀</button><span id="pickN">起點　花蓮</span><button id="nextS" type="button" aria-label="下一個起點">▶</button></div><button class="go" id="go" type="button">出發</button><button class="alt" id="mgo" type="button">體感模式：用鏡頭玩</button></div></div>
 <div class="pane" id="over" hidden><div><h2 id="ot"></h2><div class="n" id="res">0</div><p class="sub" id="ob"></p></div>
-<div class="sign"><dl id="od"></dl><button class="go" id="again" type="button">再滑一次</button><p class="mh">舉手也可以再滑一次</p><button class="alt mq" type="button">結束體感模式</button></div></div>
+<div class="sign"><dl id="od"></dl><button class="go" id="again" type="button">再滑一次</button><button class="alt" id="toHome" type="button" hidden>換起點</button><p class="mh">舉手也可以再滑一次</p><button class="alt mq" type="button">結束體感模式</button></div></div>
 <div class="pane" id="hold" hidden><div><h1 class="n" style="font-size:64px">暫停</h1>
 <button id="egg" type="button" aria-label="海浪"><svg viewBox="0 0 48 24"><path d="M4 9q5-6 10 0t10 0 10 0 10 0M4 17q5-6 10 0t10 0 10 0 10 0"/></svg></button>
 <form id="egf" hidden><input id="egi" type="text" aria-label="密碼" maxlength="24" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><button type="submit">確定</button><p id="egm" role="status"></p></form></div><div class="sign" style="padding-top:4px"><button class="go" id="res2" type="button">繼續</button><button class="alt" id="eend" type="button">結束這局</button></div></div>
@@ -85,7 +86,7 @@ body.motion #sl,body.motion #jp,body.motion #st{display:none}
 <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
 <script src="vehicles.js"></script>
 <script src="props.js"></script>
-<script src="game.js?v=20261226b"></script>
+<script src="game.js?v=20261226c"></script>
 <script src="motion.js?v=3"></script>
-<script src="motion-game.js?v=20261226b"></script>
+<script src="motion-game.js?v=20261226c"></script>
 </body></html>

@@ -5945,7 +5945,7 @@ function crash(why,vx){G.dead=.001;G.why=why;G.wr=0;G.wrN=0;G.vx=vx;G.shake=1;G.
 let bestM=0;try{bestM=+localStorage.getItem('binhai.best.motion')||0}catch(e){}
 function finish(){mode='over';popT=0;$('pop').style.opacity=0;document.body.classList.remove('play');const sc=Math.round(G.score),fromOther=G.startIdx>0,nb=!G.cheat&&!fromOther&&sc>(EZ.on?bestM:best);if(nb){if(EZ.on)bestM=sc;else best=sc;try{localStorage.setItem(EZ.on?'binhai.best.motion':'binhai.best',sc)}catch(e){}}
  $('ot').textContent=G.why;$('res').textContent=sc.toLocaleString();$('ob').textContent=G.cheat?'無敵模式，不列入紀錄':fromOther?`從${ROUTE[G.startIdx].n}出發，不列入紀錄`:nb?'新紀錄！':`${EZ.on?'體感':''}最佳紀錄 ${(EZ.on?bestM:best).toLocaleString()}`;
- $('od').replaceChildren(...[['滑到',STOPS[min(G.stop,STOPS.length-1)]],['距離',((G.s-G.d0)/1000).toFixed(2)+' 公里'],['極速',Math.round(G.top*3.6)+' km/h'],['最長甩尾',G.long.toFixed(1)+' 秒']].map(([a,b])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd');t.textContent=a;e.textContent=b;d.append(t,e);return d}));$('over').hidden=false}
+ $('od').replaceChildren(...[['滑到',STOPS[min(G.stop,STOPS.length-1)]],['距離',((G.s-G.d0)/1000).toFixed(2)+' 公里'],['極速',Math.round(G.top*3.6)+' km/h'],['最長甩尾',G.long.toFixed(1)+' 秒']].map(([a,b])=>{const d=document.createElement('div'),t=document.createElement('dt'),e=document.createElement('dd');t.textContent=a;e.textContent=b;d.append(t,e);return d}));$('toHome').hidden=reach<1;$('over').hidden=false}
 
 // 跳台空翻：繞身體中心往後翻，圈數由起飛速度決定
 function viewFlip(){
@@ -6080,6 +6080,7 @@ function goHome(){clearInp();reset(true);refreshStartUI();mode='home';$('over').
 window.__GAME={start,pause,resume,goHome,jump,clearInp,setMotion,inp,mode:()=>mode,dead:()=>!!(G&&G.dead),audio:()=>sfx.init(),beep:(f,g)=>sfx.hit(f,f,.09,g||.25,'bandpass'),
  light(){postForced=true;postOn=false;pr=min(pr,1.25);size()}};
 $('go').onclick=$('again').onclick=start;$('res2').onclick=resume;$('pa').onclick=pause;
+$('toHome').onclick=goHome; // 解鎖過其他站才顯示
 $('prevS').onclick=()=>{if(startIdx>0){startIdx--;refreshStartUI()}};
 $('nextS').onclick=()=>{const m=min(reach,MAX_START);if(startIdx<m){startIdx++;refreshStartUI()}};
 // 暫停畫面的隱藏圖案：點海浪出現輸入框，密碼正確就切換無敵模式
