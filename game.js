@@ -1969,7 +1969,7 @@ function buildChunk(ci){
   return clamp(sm(.16,.7,f)*sm(5.9,6.6,d)*sm(wEnd+.5,wEnd-2.0,d),0,1);
  };
  const shoreD=(pp,ss)=>{const sy=-seaD(ss);let lo=12,hi=200;for(let k=0;k<10;k++){const mid=(lo+hi)*.5,q=side(pp,mid,-1);if(leftH(pp,ss,mid,q)>sy)lo=mid;else hi=mid}return lo};
- let pr=null,pl=null,psPrev=s0,pPrev=null;
+ let pr=null,pl=null,psPrev=s0,pPrev=null,shS=-1,shV=0; // shS、shV：上一列的岸線距離，避免重算
  for(let i=0;i<=n;i++){const s=s0+i*DS,p=at(s);
   const a=RO.map(d=>{const q=side(p,d,1);return[q[0]-O.x,p.y+rightH(p,s,d,q)-O.y,q[1]-O.z]}),b=LO.map(d=>{const q=side(p,d,-1);return[q[0]-O.x,p.y+leftH(p,s,d,q)-O.y,q[1]-O.z]});
   if(pr){const w=wallH(s),rCell=rampA(s)>0||rampA(psPrev)>0,dCell=ditchAt(s)&&ditchAt(psPrev),frCell=fieldR(s)>0||fieldR(psPrev)>0,flCell=fieldL(s)>0||fieldL(psPrev)>0;
@@ -2003,7 +2003,7 @@ function buildChunk(ci){
     tQuad(pl[j],b[j],b[j+1],pl[j+1],k,mul(k,.9+.16*e),kd,[psPrev,0],[s,0],[s,1],[psPrev,1])}
    // 沿左岸實際水線加入窄版動態破浪白沫帶（田地範圍內不放海浪泡沫，漸變段 shoreD 搜尋新岸線）
    if(fieldL(s)<=.5&&fieldL(psPrev)<=.5){
-    const sd1=shoreD(pPrev,psPrev),sd2=shoreD(p,s);
+    const sd1=shS===psPrev?shV:shoreD(pPrev,psPrev),sd2=shoreD(p,s);shS=s;shV=sd2;
     const qIn=side(pPrev,sd1-.8,-1),qOut=side(pPrev,sd1+TUNE.surfShoreWidth-.8,-1),qIn2=side(p,sd2-.8,-1),qOut2=side(p,sd2+TUNE.surfShoreWidth-.8,-1);
     sfQuad([qIn[0]-O.x,0,qIn[1]-O.z],[qIn2[0]-O.x,0,qIn2[1]-O.z],[qOut2[0]-O.x,0,qOut2[1]-O.z],[qOut[0]-O.x,0,qOut[1]-O.z],[0,0],[1,0],[1,1],[0,1],ci*.7+i*.35,0);
    }
@@ -2369,15 +2369,16 @@ function buildChunk(ci){
    sfQuad([lx-dx,0,lz-dz],[lx+dx,0,lz+dz],[lx+dx*1.25,hgt,lz+dz*1.25],[lx-dx*1.25,hgt,lz-dz*1.25],[0,0],[1,0],[1,1],[0,1],ph+k*.9,1);
   }
  };
+ const seaRise=s=>seaD(max(0,s-200))-seaD(s)>5; // 海面正在變近的路段：遠看時礁石會高過目前海面，不放
  if(noise(ci*.6,21)>.4)for(let i=0;i<16;i++){
-  const s=s0+r()*CL;if(fieldL(s)>0)continue;
+  const s=s0+r()*CL;if(fieldL(s)>0||seaRise(s))continue;
   const p=at(s),sd=seaD(s),sh=shoreD(p,s),low=sm(18,12,sd);
   const d=max(TUNE.tetraMinD,sh+1+r()*12),q=side(p,d,-1);
   tetra(g,F(p,0,-sd+lerp(.2+r()*2.4,.1+r()*1.0,low),0,1,q),r,lerp(1.7,1.4,low));
   if(i%2===0)addSurf(q,lerp(1.9,1.55,low),lerp(2.1+r()*1.5,1.4+r()*.8,low),r()*6.28);
  }
  for(let i=0;i<5;i++){
-  const s=s0+r()*CL;if(fieldL(s)>0)continue;
+  const s=s0+r()*CL;if(fieldL(s)>0||seaRise(s))continue;
   const p=at(s),sd=seaD(s),sh=shoreD(p,s),low=sm(18,12,sd);
   const d=max(TUNE.reefMinD,sh+8+r()*42),q=side(p,d,-1),z=lerp(1.5+r()*4,1.2+r()*2.1,low);
   g.blob(F(p,0,-sd-.5,r()*6,1,q),0,0,0,z,z*(.5+r()*lerp(.6,.32,low)),z,mix(K.rock2,K.rock,r()*.5),0,.35);
