@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：6B（選起點）
 - 本階段退回次數：0
 
@@ -75,6 +75,44 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-26　Gemini　階段 6B　交件
+改了哪些檔案、各做了什麼：
+- `index.html`：僅在首頁「出發」按鈕上方新增起點選擇列 `#pick`（左右箭頭 `#prevS`／`#nextS`＋`#pickN`，預設 `hidden`）：
+  - 左右按鈕 `min-width: 44px; min-height: 44px`，停用態透明度 `0.35`。
+  - 僅微調 `@media (max-height:680px)` 與 `@media (max-height:520px)` 內的 `.sign` 上下內距與間距，確保 844×390 橫向與 360×600／390×700 直向皆不超出畫面、不重疊。
+  - 未更動 `game.js?v=`／`motion-game.js?v=` 查詢字串（留給驗收合併時處理）。
+- `game.js`：僅實作階段 6B「選起點」，未做隧道（6C）與路段性格（6D），亦未改動 `grow()`、`fieldSec()`、`fieldStartS`、`shed()` 或手感參數：
+  - `TUNE` 新增 `startBackS: 15`（非花蓮起點出生於站牌後方 15m）。
+  - 新增 `MAX_START = ROUTE.length - 2`（台東 11 不可當起點）、`reach`、`startIdx`、`runOff`、`run(s) = s - runOff`、`loadReach()`、`saveReach(si)`、`refreshStartUI()`。
+  - `loadReach()` 讀 `localStorage['binhai.reach']`（包 `try/catch`），只接受 `0..11` 的非負整數字串，缺值／非數字／小數／負數／超範圍一律視為 `0`（只解鎖花蓮）。
+  - `startIdx` 不存檔，重新整理後回到花蓮。
+  - `reset(auto)` 在呼叫 `resetThreatSched()`、`resetActs()`、`planWeather(auto)` 之前先算出 `st0`、`s0`（花蓮 `20`，其他站 `ROUTE[st0].s - 15`）、`runOff`（花蓮 `0`，其他站 `s0 - 20`），並將 `G.d0 = s0`、`G.stop = st0`、`G.startIdx = st0`，以及 `nextCar`、`nextHazardS`、`nextBikeS`、`nextKickS`、`nextOpp` 全部加上 `runOff` 偏移。
+  - 所有滑行距離難度門檻改用 `run(s)`／`runOff`：`maxThreatTypes`、`resetThreatSched`（`nextThreatRotS`）、`updateThreatSched`（`run(G.s)<1000`）、`spawnBikePack`（`/4200`）、`wantBikePackSoon`（`bikeStartS`）、`updateBikePacksSpawn`（`/4200` 與 `bikeStartS`）、`resetActs`（`nextPassS`）、`updatePanic`（`introSafeS`）、`spawnOncoming`（`rs/5500` 與 `introSafeS`）、`traffic`（`rs/5500`、`introSafeS`、`rs>150`、`hazardDenseS`、`/4000`）、小貨車掉貨（`hazardStartS`）、`spawnHazards`（`introSafeS`、`hazardStartS`、`hazardDenseS`、`rs<1000`、`run(ws)>hazardStartS*.5`、`/3500`）、`planWeather`（`wxStartS` 與上限 `runOff+60000`）。
+  - `step()` 到站時一律呼叫 `saveReach(si)`（一般、體感、無敵模式皆會更新）。
+  - `finish()`：非花蓮出發（`G.startIdx > 0`）不更新最佳紀錄並顯示「從○○出發，不列入紀錄」；若同時開啟無敵模式（`G.cheat`），維持「無敵模式，不列入紀錄」優先。
+  - `start()` 忽略傳入的事件參數、讀取 `startIdx`，開場文字改為「○○出發」（副標「目標：台東」）；`goHome()` 與啟動完成後呼叫 `refreshStartUI()`；綁定 `#prevS`／`#nextS` 點擊事件。
+  - `window.__TEST` 新增 `run`、`getStart`、`setStart`、`reach`、`setReach`。
+- `HANDOFF.md`：狀態改為 `待驗收`、輪到 `Claude`，新增本則回報。
+
+逐條對照規格（完成／未完成／未測試）：
+- `binhai.reach` 讀寫（`try/catch`、無效值視為 0、全模式到站更新）：完成（Node 單元測試 10 種無效輸入＋0/1/7/11 合法值＋單調更新；Playwright 實測無敵模式滑到成功後寫入 `"8"`）。
+- 首頁 `#pick` 選擇列（只解鎖花蓮時隱藏、台東不能當起點、按鈕 ≥ 44px）：完成（實測 `initHidden: true`、`pickVisible: true`、`atMaxIdx: 10` 都蘭且 `nextDisabledAtMax: true`）。
+- 390×700、844×390、360×600 版面檢查與截圖：完成（三尺寸所有元素皆在視窗內、零重疊、`prevS`/`nextS` 皆為 44×44 px，已目視檢視三張截圖）。
+- `start()` 忽略事件參數、沿用起點（「再滑一次」）：完成（實測 `T.start(new MouseEvent('click'))` 與 `#again` 點擊皆正確沿用 `startIdx`）。
+- 出生點淨空、`G.d0`/`G.stop` 正確、通過起點站牌不重複加分、開場文字「○○出發」：完成（實測三仙台 `s=5202, d0=5202, stop=7, spawnClear=true, hud="360 公尺 / 成功"`，滑過 5217 站牌後 `stop` 維持 `7`，都蘭開場文字 `都蘭出發`）。
+- 難度照 `run(s)` 計算（花蓮出發 `runOff=0`）：完成（全檔 `rg` 逐一確認 16 處門檻全數套用，`grow`/`fieldSec`/`fieldStartS` 未動；固定亂數對比花蓮 vs 三仙台 `wx0/wx7` 完全相同、`firstOppRun=320` 與 `firstHazRun=230` 完全相同、`firstSameRun` 為 `334` vs `316`（因實際道路曲率／明隧道差異））。註：因初期 CDN 解析失敗，未在改動前錄到獨立的 Playwright `baseline_6b.json`，但已於 Node 驗證 `grow`/`fieldSec`/`fieldStartS` 與改動前完全一致，且 `runOff=0` 時所有 `run(s)` 恆等於 `s`。
+- 最佳紀錄規則與無敵優先：完成（實測三仙台不開無敵顯示 `從三仙台出發，不列入紀錄` 且不寫入 `binhai.best`；同時開無敵顯示 `無敵模式，不列入紀錄`）。
+- 遠處出發耗時 ≤ 1.5 倍：完成（各測 5 次中位數：花蓮 `183.5 ms`、三仙台 `64.7 ms`（`0.35x`）、都蘭 `113.0 ms`（`0.62x`）；單次冷啟動曾出現 `297.4` vs `448.3 ms` 的波動）。
+- `__TEST` 加上設定起點方法：完成（`setStart`/`getStart`/`run`/`reach`/`setReach`）。
+- 體感模式實際開鏡頭暫停、重新校正、再玩一次沿用起點：未測試（確認 `motion-game.js` 僅呼叫 `GM.start()` 且未改動 `startIdx`，無實際鏡頭環境測試）。
+- 階段 6 驗收標準（12km 站序、100km 地形、draw call/tris、chunk 時間、50 局自動駕駛、全天氣時段）：未測試（本批未修改地形、車輛、站距或著色器；Playwright `ERRORS: []`）。
+
+偏離規格的地方和原因：
+- 無。
+
+已知問題：
+- 單次冷啟動 `start()` 量測在 SwiftShader 下波動較大，5 次中位數都蘭為花蓮的 `0.62x`（遠低於 `1.5x`）。
 
 ### 2026-12-26　Claude　階段 6A　通過
 驗收對象：commit `f2b65d2`。已合併到 `main`。
