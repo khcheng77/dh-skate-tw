@@ -449,7 +449,7 @@ function normFieldSide(spec,isLeft,a){
  return out;
 }
 function openSpanAt(s,mrg){
- let a=TUNE.fieldStartS,b=1e9;
+ let a=TUNE.fieldStartS,b=20000; // 上限避免強制田地時長度無限大
  for(let i=0;i<TUNNELS.length;i++){
   const q=TUNNELS[i],qa=q.a-mrg,qb=q.b+mrg;
   if(s>=qa&&s<=qb)return null;
@@ -1777,12 +1777,21 @@ function buildChunk(ci){
  // 可滑山壁：平滑曲面水泥坡，底緣黃白相間提示可以滑上去
  const RC=[4.7,5.1,5.5,5.9,6.3,6.7,7.1];
  const loc=(P,d,y)=>{const q=side(P,d,1);return[q[0]-O.x,P.y-O.y+y,q[1]-O.z]};
- const rampQuads=(sa,pa,na,sb,pb,nb)=>{
+ const rampQuads=(sa,pa,ra,sb,pb,rb)=>{const na=ra[3],nb=rb[3];
   const col_=(ss,P,n9)=>{const y9=n9[1]+O.y-P.y,w=wallH(ss),A=rampA(ss);return[...RC.map(d=>{let y=rampH(ss,d);if(d>6.3)y+=(1-A)*(y9-w)*(d-6.3)/2.7;return loc(P,d,y+.02)}),n9]};
   const A=col_(sa,pa,na),B=col_(sb,pb,nb),odd=floor(sa/6)%2;
   for(let j=0;j<7;j++){
    const k=j===0?(odd?K.yel:K.white):j===6?K.dirt:mul(K.conc,1.12+.06*h2(floor(sa),j));
    tQuad(A[j],A[j+1],B[j+1],B[j],k,k,j===6?2:1,[sa,j/7],[sa,(j+1)/7],[sb,(j+1)/7],[sb,j/7]);
+  }
+  // 頭尾封板：滑壁起點較低，和旁邊山壁斷面之間補一片，才不會露出後面的海
+  for(const[ss,P,row,col]of[[sa,pa,ra,A],[sb,pb,rb,B]]){
+   if(rampA(ss)>0)continue;
+   const D=[...RC,9],ck=mul(K.conc,.8),top=D.map((d,i)=>{const j=d<=5.7?0:d<=6.3?1:2,t=(d-RO[j])/(RO[j+1]-RO[j]);return i===D.length-1?row[3]:loc(P,d,max(lerp(row[j][1],row[j+1][1],t)+O.y-P.y,col[i][1]+O.y-P.y))});
+   for(let i=0;i<D.length-1;i++){
+    if(top[i][1]-col[i][1]<.03&&top[i+1][1]-col[i+1][1]<.03)continue;
+    tQuad(col[i],col[i+1],top[i+1],top[i],ck,ck,1,[ss,0],[ss,1],[ss,1],[ss,0]);tQuad(col[i],top[i],top[i+1],col[i+1],ck,ck,1,[ss,0],[ss,0],[ss,1],[ss,1]);
+   }
   }
  };
  // 水溝：靠山側的凹槽，頭尾封板
@@ -1813,7 +1822,7 @@ function buildChunk(ci){
     else if(j===1){if(w>1&&fieldR(s)<.15&&fieldR(psPrev)<.15){k=k2=mul(K.conc,.84+.18*noise(s/5,2));kd=1}else{k=k2=K.dirt;kd=2}}
     else{const rk=nn>.66&&RO[j]<34;if(rk){k=mix(K.rock,K.rock2,e);kd=3}else{k=mix(RO[j]>20?K.g4:K.g2,RO[j]>20?K.g2:K.g1,clamp(nn*1.3+e*.25-.2,0,1));kd=4}k2=mul(k,.9+.16*e)}
     // 右側地形向外法線：pr[j] → pr[j+1] → a[j+1] → a[j]
-    if(j<3&&rCell){if(j===0)rampQuads(psPrev,pPrev,pr[3],s,p,a[3]);continue}
+    if(j<3&&rCell){if(j===0)rampQuads(psPrev,pPrev,pr,s,p,a);continue}
     if(j===0&&dCell){ditchQuads(psPrev,pPrev,s,p,k);continue}
     if(frCell&&j>=2){
      const m00=fMaskAt(psPrev,RO[j],false),m01=fMaskAt(psPrev,RO[j+1],false),m11=fMaskAt(s,RO[j+1],false),m10=fMaskAt(s,RO[j],false);
