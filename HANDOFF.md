@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：7B（花蓮開場：同向兩車道的車流）
 - 本階段退回次數：0
 
@@ -38,9 +38,9 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
   - [x] 6B：選起點
   - [x] 6C：真實隧道
   - [x] 6D：路段性格
-- [ ] 階段 7：花蓮開場的分向四車道
+- [x] 階段 7：花蓮開場的分向四車道
   - [x] 7A：道路外觀與對向車
-  - [ ] 7B：同向兩車道的車流
+  - [x] 7B：同向兩車道的車流
 
 ## 等使用者決定
 
@@ -61,6 +61,49 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-26　Gemini　階段 7B　交件
+改了哪些檔案、各做了什麼：
+- `game.js`（僅改動 `game.js`，未動 `index.html`、7A 道路外觀、`ROADW`/`LIM`/`leftLim`/`rightLim`、手感參數、`vehicles.js`、`props.js`、`landmarks.js`、`motion*.js`、`README.md`）：
+  - `TUNE` 新增 7B 參數（逐項附註解）：`divSameInnerChance`（0.40）、`divSameOuterX`（2.3）、`divSameInnerX`（-2.3）、`divSameFastMult`（1.22）、`divLaneStagger`（35）、`divMergeNoSpawn`（140）、`divMergeLead`（140）、`divMergeLatSpeed`（2.8）、`divMergePlayerGap`（12）、`divMergeCarGap`（6.5）、`divRearFastStartS`（250）、`divRearFastGap`（150）、`divRearFastSpawnBack`（62）、`divRearFastHornDist`（50）、`divRearFastSpeedAdd`（9）、`divRearFastMaxV`（34）、`divRearFastBrake`（16）、`divRearFastKeepGap`（1.4）、`divRearFastInnerX`（0.4）、`divCarGapMin`（105）、`divCarGapMax`（148）。
+  - 共用分向輔助：`divSegOf`、`divFullSeg`、`inDivTrans`、`inDivInnerSpawn`（支援多列與 `ta > 0`）。
+  - 避開立竿、跳台、逆向超車與三寶跨線：
+    - `centreSec` 檢查 `overlapsDiv(a, b)` 時回傳 `null`；`postAt` 另加 `divA(s) > 0` 雙重保險。
+    - `spawnKicker` 檢查 `!overlapsDiv(s - 24, s + TUNE.kickClear)`。
+    - `trySpawnPass` 檢查 `overlapsDiv(lo, hi + 70) || overlapsDiv(s - 10, s + 30)`。
+    - `updateWild` 在漸變段／併道中暫停偏移；在分向內限制偏移不越過分道虛線，內側機車不跨線撞右側電線桿。
+  - 同向兩車道分配與錯開：
+    - `addCar` 記錄 `sameLane`（0 外側、1 內側）與 `rearFast`。
+    - `traffic()` 僅在 `overlapsDiv(s - 30, s + 30)` 區間內使用 `divCarGapMin..Max` 與兩車道分流（約四成內側、內側 `1.22x` 較快）；`s <= d.b - 140` 才允許在內側生成。680 公尺後完全沿用原本生成邏輯、間隔與跟車規則。
+    - 生成時與行進中皆檢查不同車道同向車前後至少差 35m（動態錯開保留 36.5m 緩衝），不並排堵住兩條車道；`carLateralAt` 在分向路段閃避落石／障礙時不越過分道虛線。
+  - 併回外側與右轉方向燈：
+    - `d.b - 140` 起內側車開啟 `merging`/`blinkerR`（單一 `InstancedMesh` 尾燈內側橘黃閃燈，零額外多餘 draw call），檢查外側車（`±(hl1+hl2+6.5)`）與玩家（`±12m`）；有車時減速讓車，臨近 `d.b` 仍受阻則溫和減速讓玩家先過並確保在 `d.b`（620）前併完；漸變段起硬性確保 `x >= 0`。
+  - 後方快車：
+    - 滑過 250m 後，僅在分向路段內、非體感模式（`!EZ.on`）、每 150m 最多一台生成於 `G.s - 62m`（存活下界放寬至 `-95m` 直到超車完成）；進入 `-50m` 時按喇叭（`sfx.horn(.65)`）、顯示「後方快車／靠右讓道」提示，並閃爍車頭大燈（`rearFlashM`）與車前地面柔邊雙光束光暈（`rearGlowM`，`ImageData` 高斯衰減貼圖）。
+    - 玩家在內側（`x < 0.4`）時強力煞車並設硬性位置下界（`c.s <= G.s - c.hl - 1.15`），數學上保證絕不從後方追撞；超車完成（`d > c.hl * 0.6`）後才將 `c.passed = true`、限速至 `<= 16 m/s` 並觸發 `nearMiss(c)`。
+    - 修正初版 `rearFast` 在 `god` 模式撞到後 `c.seen` 鎖住 `c.passed` 且與 `carBaseMag` 比對浮點數造成追撞前車重疊的問題；修正後 60 局重疊數為 0。
+  - `reset(auto)` 呼叫 `resetDivTraffic(auto)` 重置排程與隱藏方向燈／閃燈／光暈。
+- `HANDOFF.md`：更新狀態為 `待驗收`、輪到 `Claude`，新增本則回報。
+
+逐條對照規格（完成／未完成／未測試）：
+- 分向路段與漸變段無立竿、槽化線、跳台、逆向超車：完成（60 局 `0..900m` 實測 `postsInDiv=0`、`hatchInDiv=0`、`kickInDiv=0`、`passInDiv=0`）。
+- 同向兩車道分配（約四成內側、內快外慢、前後差 ≥ 35m）：完成（60 局實測 `totalInner=50`、`totalOuter=70`、`innerRatio=0.417`、`avgInnerX=-2.31`、`avgOuterX=2.51`、`avgInnerSpd=14.01`、`avgOuterSpd=11.66`、`staggerViol=0`、`overlaps=0`）。
+- 結束前 140m 不再於內側生成、併道打右轉燈禮讓、漸變段起 `x<0` 無同向車：完成（60 局實測 `innerSpawnsAfter480=0`、`innerInTrans=0`、`blinkerSeen=5553`；強制並排併道測試 `s=460` 內側轎車＋外側小貨車＋玩家 `x=0.5`：`blinker=true`、`overlap=false`、`crossBad=false`，於 `s=610.2` 平順併至 `x=2.3`）。
+- 後方快車（250m 後、每 150m 最多一台、體感不出現、50m 鳴笛閃燈、內側絕不追撞）：完成（60 局實測 `rearFastCount=58`、`rearFastEarly=0`、`rearFastGapViol=0`；`x=-2.3/0/0.35` 擋道加甩尾煞車測試皆 `honked=true`、`braked=true`、`dead=false`；逐格追蹤 `x=-0.7` 玩家急減速 `19.5→13.2 m/s` 時快車穩定維持 `c.hl+1.15m` 淨距；體感模式 10 局 `rfCount=0`）。
+- 680m 後與其他站出發／首頁展示不受影響：完成（`startIdx=7` 三仙台 `st7Div=0`、`st7Rf=0`；首頁展示 `autoRf=0`；`680m+` 生成間隔與跟車邏輯完全保留）。
+- `node --check game.js` 與 0–900m 實機瀏覽器滑行 ≥ 5 次（分別待內側、外側）＋截圖目視：完成（實測 6 次 3 內 3 外、`maxCalls=212–256 ≤ 300`、`maxTris=407,553–484,954 ≤ 800,000`、`transInner=0`、`posts=0`；目視 `7b_two_lanes.png`、`7b_merge_blinker_v2.png`、`7b_transition.png`、`7b_rear_fast_glow_v4.png`、`7b_rear_fast_overview_v4.png`，console 零錯誤）。
+- 難度基準（自動駕駛 50 局平均 1,580–2,140m）：
+  - 本機閃避型自動駕駛對比：7A 基線（50 局）均 `2,636m`（500m 前摔車 0）→ 7B（50 局）均 `2,363m`（`0.896x`、500m 前 0）；7B（100 局）均 `2,118m`（`0.803x`、中位數 `1,871m`、500m 前 0）。按比例換算至驗收端 7A 基線 `2,203m` 約為 `1,770m`（對比 7A 前 `1,859m` 約 `-4.8%`）。內建 `pilot`（不閃車）：7A `1,292m` → 7B `1,268m`（500m 前 0）。
+  - 驗收端專用自動駕駛腳本：未測試。
+- 後方快車讓開後再貼身超車的獨立 `nearMiss` 加分斷言：未測試（`step()` 邏輯已接通 `d > c.hl * 0.6` 時呼叫 `nearMiss(c)`，測試腳本因將玩家置於 `x=-0.7 < 0.4` 觸發擋道跟隨而未完成超車）。
+- `rearGlowM`/`blinkerM` 視覺微調後未重跑 60 局物理不變量（僅改貼圖與尺寸，已重跑 `node --check game.js` 與截圖確認零錯誤）。
+- 實機喇叭聽感與音效音量平衡、晴／雨／霧×三時段逐一截圖、桌機區塊耗時、500km 通道寬度、350km 車輛重疊、實機流暢度：未測試。
+
+偏離規格的地方和原因：
+- 為了讓直向追尾視角的玩家在手機靜音時也能明顯察覺後方快車逼近，除車頭閃大燈（`rearFlashM`）與喇叭外，另在地面加上柔邊雙光束光暈（`rearGlowM`）與「後方快車／靠右讓道」短暫提示文字（不新增任何按鈕）。
+
+已知問題：
+- 無。
 
 ### 2026-12-27　Claude　階段 7A　通過
 驗收對象：commit `54db45f`。先不合併到 `main`，等 7B 一起上線。
