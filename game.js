@@ -297,7 +297,12 @@ const TUNE={
   hutChance:0.6,              // 每一側田地出現工寮的機率
   scareGap:62,                // 水稻田裡稻草人的最小間距（m，另加 0~24 隨機）
   fieldShoulderPush:3.5,      // 田地變回護欄或山壁時，把路肩上的玩家平順推回 LIM 的速度（m/s）
-  startBackS:15               // 從其他站出發時，出生在站牌後方的距離（m）
+  startBackS:15,              // 從其他站出發時，出生在站牌後方的距離（m）
+  tunnelCurvMargin:24,        // 隧道前後限制曲率在 1/70 內的距離（m）
+  tunnelMaxK:1/70,            // 隧道附近最大曲率（半徑 70m）
+  tunnelBermFade:12,          // 隧道靠海側土坡頭尾漸變長度（m）
+  tunnelHemiBoost:0.72,       // 隧道內環境光倍率，確保進洞明顯變暗且最暗處路面亮度不低於洞外 35%
+  tunnelSunDim:0.25           // 隧道內直射光衰減倍率
 };
 
 // 台 11 線由北往南站點表：遊戲位置 s（m）與真實里程 k（km）
@@ -381,8 +386,33 @@ const SPECIAL_KM=[
  {s:kmToS(9),label:6},
  {s:ROUTE[7].s-12,label:111}
 ];
-const shed=s=>s>300&&((s-420)%900+900)%900<90;
+// 台 11 線五座真實隧道（起訖位置 s，公尺）；台東之後不再有隧道
+const TUNNELS=[
+ {n:'跳浪隧道',a:1110,b:1188}, // 19.200–20.630K
+ {n:'水璉隧道',a:1215,b:1266}, // 20.830–21.654K
+ {n:'芭崎隧道',a:1659,b:1704}, // 29.699–29.866K
+ {n:'新豐隧道',a:2217,b:2262}, // 40.585–41.426K
+ {n:'三仙隧道',a:5241,b:5286}  // 約 111K
+];
+function tunnelAt(s){
+ for(let i=0;i<TUNNELS.length;i++){const q=TUNNELS[i];if(s>=q.a&&s<q.b)return q}
+ return null;
+}
+const shed=s=>!!tunnelAt(s);
 const inShed=s=>shed(s)||shed(s+4)||shed(s-4);
+const nearTunnel=(s,m=TUNE.tunnelCurvMargin)=>TUNNELS.some(q=>s>=q.a-m&&s<=q.b+m);
+// 隧道外側（海側）土坡墊高強度：頭尾 12m 漸變，跳浪／水璉間 27m 保持露天
+function tunnelBerm(s){
+ let m=0;const fade=TUNE.tunnelBermFade;
+ for(let i=0;i<TUNNELS.length;i++){
+  const q=TUNNELS[i];
+  if(s>=q.a-fade&&s<=q.b+fade){
+   const e=s<q.a?sm(q.a-fade,q.a,s):s>=q.b?sm(q.b+fade,q.b,s):1;
+   if(e>m)m=e;
+  }
+ }
+ return m;
+}
 function kmPostAt(i){
  if(i<0)return null;
  const base=i*KM_STEP+KM_OFF,lim=base+54;
@@ -418,17 +448,27 @@ function normFieldSide(spec,isLeft,a){
  if(spec.slope!=null)out.slope=spec.slope;
  return out;
 }
+function openSpanAt(s,mrg){
+ let a=TUNE.fieldStartS,b=1e9;
+ for(let i=0;i<TUNNELS.length;i++){
+  const q=TUNNELS[i],qa=q.a-mrg,qb=q.b+mrg;
+  if(s>=qa&&s<=qb)return null;
+  if(qb<s&&qb>a)a=qb;
+  if(qa>s&&qa<b)b=qa;
+ }
+ return b>=a?[a,b]:null;
+}
 function fieldWindow(k){
  let segs=fieldCache.get(k);if(segs)return segs;
  segs=[];
  const mrg=TUNE.fieldShedMargin+1;
- const wA=max(TUNE.fieldStartS,510+900*k+mrg),wB=1320+900*k-mrg;
+ const wA=TUNE.fieldStartS+900*k,wB=wA+900;
  if(wB-wA<TUNE.fieldLenMin){fieldCache.set(k,segs);return segs}
  const sStart=Math.ceil(wA/DS)*DS,sEnd=floor(wB/DS)*DS;
  grow(Math.ceil(sEnd/DS)+2);
  const runs=[];let rs=-1;
  for(let s=sStart;s<=sEnd;s+=DS){
-  const idx=s/DS,ok=abs(R.k[idx])<=TUNE.fieldMaxK&&abs(R.k[idx+1])<=TUNE.fieldMaxK;
+  const idx=s/DS,ok=!nearTunnel(s,mrg)&&abs(R.k[idx])<=TUNE.fieldMaxK&&abs(R.k[idx+1])<=TUNE.fieldMaxK;
   if(ok){if(rs<0)rs=s}
   else{if(rs>=0&&s-DS-rs>=TUNE.fieldLenMin)runs.push([rs,s-DS]);rs=-1}
  }
@@ -473,14 +513,14 @@ function fieldSec(s){
  if(s<TUNE.fieldStartS)return null;
  const f=FIELD._force;
  if(!f&&G&&G.auto)return null;
- const k=floor((s-510)/900);if(k<0)return null;
+ const mrg=TUNE.fieldShedMargin+1;
  if(f){
-  const mrg=TUNE.fieldShedMargin+1;
-  const wA=max(TUNE.fieldStartS,510+900*k+mrg),wB=1320+900*k-mrg;
-  if(s<wA||s>wB)return null;
+  const sp=openSpanAt(s,mrg);if(!sp)return null;
+  const [wA,wB]=sp;
   const left=normFieldSide(f.left,true,wA),right=normFieldSide(f.right,false,wA);
   return left||right?{a:wA,b:wB,left,right}:null;
  }
+ const k=floor((s-TUNE.fieldStartS)/900);if(k<0)return null;
  const segs=fieldWindow(k);
  for(let i=0;i<segs.length;i++){const q=segs[i];if(s>=q.a&&s<=q.b)return q}
  return null;
@@ -549,7 +589,7 @@ function centreSec(s){
  return{post:v<TUNE.postChance,a,b:min(b,i*150+147)};
 }
 const centreA=s=>{const q=centreSec(s);return q&&s>q.a&&s<q.b?sm(q.a,q.a+15,s)*sm(q.b,q.b-15,s):0};
-const postAt=s=>{const q=centreSec(s);return!!q&&q.post&&s>=q.a+15&&s<=q.b-15};
+const postAt=s=>{if(inShed(s))return false;const q=centreSec(s);return!!q&&q.post&&s>=q.a+15&&s<=q.b-15};
 const SQ={};
 const ditchAt=s=>{const q=sect(s);return q.type==='ditch'&&s>=q.a&&s<=q.b};
 const rampA=s=>{const q=sect(s);return q.type==='ramp'&&s>q.a&&s<q.b?sm(q.a,q.a+14,s)*(1-sm(q.b-27,q.b,s)):0};
@@ -583,7 +623,9 @@ function grow(n){
         R.kt=sg/rad;R.left=L;R.last=sg}
     }
     R.left-=DS;
-    const k=R.k[i]+(R.kt-R.k[i])*.2,h=clamp(R.h[i]+k*DS,-1.1,1.1),g=-.026-.02*sin(s/61)-.012*sin(s/23+1);
+    const kLim=nearTunnel(s)?TUNE.tunnelMaxK:1;
+    const kt=clamp(R.kt,-kLim,kLim);
+    const k=clamp(R.k[i]+(kt-R.k[i])*.2,-kLim,kLim),h=clamp(R.h[i]+k*DS,-1.1,1.1),g=-.026-.02*sin(s/61)-.012*sin(s/23+1);
     R.k.push(k);R.h.push(h);R.x.push(R.x[i]+sin(h)*DS);R.z.push(R.z[i]-cos(h)*DS);R.y.push(R.y[i]+g*DS)}
 }
 function at(s,o={}){s=max(0,s);const i=floor(s/DS),t=s/DS-i;grow(i+2);
@@ -1631,7 +1673,9 @@ function rightH(p,s,d,q){
  const w=wallH(s),sl=.55+.75*noise(s/140,1);
  const mtn=e=>Math.pow(e,.96)*sl+(noise(q[0]/9,q[1]/9)-.4)*min(e*.42,5)+(noise(q[0]/34,q[1]/34)-.5)*min(e*.55,26);
  const pad=padAt(s);
- const base=lerp(d<6.5?w:w+mtn(d-6.3),.05,pad*(1-sm(9.2,12.8,d)));
+ let base=lerp(d<6.5?w:w+mtn(d-6.3),.05,pad*(1-sm(9.2,12.8,d)));
+ const tb=tunnelBerm(s);
+ if(tb>0&&d>=6.3&&d<=20)base=max(base,(d<=13?8.5:lerp(8.5,0,(d-13)/7))*tb);
  const f=fieldR(s);if(f<=0)return base;
  const sec=fieldSec(s),rs=sec&&sec.right,fw=rs?rs.w:48,wEnd=6.3+fw;
  let fldY;
@@ -1656,9 +1700,16 @@ function rightH(p,s,d,q){
  return lerp(base,fldY,f);
 }
 function leftH(p,s,d,q){
+ if(d<5.2)return 0;
+ const c=lerp(.75,1.9,noise(s/80,7)),e=max(0,d-6);
+ const base=d<6?0:max(-.25-e*.12-Math.pow(e,1.18)*.5*c+(noise(q[0]/6,q[1]/6)-.5)*min(e*.4,5),-38);
+ const tb=tunnelBerm(s);
+ if(tb>0&&d>=6.5&&d<=24){
+  const bermY=d<=6.8?8.35:d<=9.5?lerp(8.35,7.8,(d-6.8)/2.7):d<=13?lerp(7.8,5.4,(d-9.5)/3.5):d<=18?lerp(5.4,1.8,(d-13)/5):lerp(1.8,base,(d-18)/6);
+  const bump=(noise(q[0]/7,q[1]/7)-.5)*.7*sm(6.8,10,d)*sm(22,14,d);
+  return max(base,lerp(base,bermY+bump,tb));
+ }
  if(d<6)return 0;
- const c=lerp(.75,1.9,noise(s/80,7)),e=d-6;
- const base=max(-.25-e*.12-Math.pow(e,1.18)*.5*c+(noise(q[0]/6,q[1]/6)-.5)*min(e*.4,5),-38);
  const f=fieldL(s);if(f<=0)return base;
  const sec=fieldSec(s),fw=sec&&sec.left?sec.left.w:65,wEnd=6.3+fw,drop=TUNE.fieldLeftDrop,tilt=TUNE.fieldLeftTilt;
  const endY=-drop-fw*tilt;
@@ -1773,7 +1824,7 @@ function buildChunk(ci){
     }
     tQuad(pr[j],pr[j+1],a[j+1],a[j],k,k2,kd,[psPrev,0],[psPrev,1],[s,1],[s,0])}
    for(let j=0;j<LO.length-1;j++){const e=h2(i+ci*40,j+50),nn=noise((s+j*17)/20,j*1.3+40);
-    let k,kd;if(j===0){k=mul(K.conc2,.9);kd=0}else if(j<3){k=mix(K.g1,K.g3,e);kd=4}else if(j<5){if(nn>.48){k=mix(K.rock,K.rock2,e);kd=3}else{k=mix(K.g2,K.g1,e);kd=4}}else{k=mix(K.rock2,K.rock,e*.7);kd=3}
+    let k,kd;if(tunnelBerm(s)>.2&&j<=5){k=mix(K.g2,K.g1,e*.7+nn*.3);kd=4}else if(j===0){k=mul(K.conc2,.9);kd=0}else if(j<3){k=mix(K.g1,K.g3,e);kd=4}else if(j<5){if(nn>.48){k=mix(K.rock,K.rock2,e);kd=3}else{k=mix(K.g2,K.g1,e);kd=4}}else{k=mix(K.rock2,K.rock,e*.7);kd=3}
     // 左側地形向外法線：pl[j] → b[j] → b[j+1] → pl[j+1]
     if(flCell&&j>=1){
      const m00=fMaskAt(psPrev,LO[j],true),m10=fMaskAt(s,LO[j],true),m11=fMaskAt(s,LO[j+1],true),m01=fMaskAt(psPrev,LO[j+1],true);
@@ -1865,12 +1916,70 @@ function buildChunk(ci){
    if(!hasRail(s+DS)||njAt(s+DS)){if(!shed(s+DS))railEndCap(q,1)}
    if(i%2===0){const f=F(p,-4.98),kr=mul(K.red,1.9);g.box(f,0,.76,0,.03,.09,.03,K.rail);for(let u=0;u<8;u++){const a=u/8*2*PI,b=(u+1)/8*2*PI;g.tri(f(0,.91,.02),f(cos(a)*.075,.91+sin(a)*.075,.02),f(cos(b)*.075,.91+sin(b)*.075,.02),kr)}}
   }}
- // 明隧道
- for(let i=0;i<n;i++){const s=s0+i*DS;if(!shed(s))continue;const p=at(s),q=at(s+DS),L=(P,x,y)=>[P.x+cos(P.h)*x-O.x,P.y+y-O.y,P.z+sin(P.h)*x-O.z],k=mul(K.conc,.95+.1*h2(i,ci));
-  g.quad(L(p,-5.6,5.1),L(q,-5.6,5.1),L(q,6.2,5.6),L(p,6.2,5.6),mul(K.conc2,.9));g.quad(L(p,-5.9,5.9),L(q,-5.9,5.9),L(q,7.5,6.8),L(p,7.5,6.8),k);g.quad(L(p,-5.6,5.1),L(q,-5.6,5.1),L(q,-5.9,5.9),L(p,-5.9,5.9),K.conc);
-  g.quad(L(p,5.5,0),L(q,5.5,0),L(q,5.9,5.7),L(p,5.9,5.7),mul(K.conc2,.95));g.quad(L(p,-5.1,.7),L(q,-5.1,.7),L(q,-5.5,.7),L(p,-5.5,.7),K.conc);g.quad(L(p,-5.05,0),L(q,-5.05,0),L(q,-5.1,.7),L(p,-5.1,.7),K.white);
-  if(floor(s/DS)%2===0)g.box(F(p,-5.35),0,0,0,.6,5.2,.75,K.conc);
-  if(!shed(s-DS)||!shed(s+DS)){const f=F(shed(s-DS)?q:p,0);g.box(f,.3,5.1,0,12.6,1.5,.5,K.conc);g.box(f,-5.4,0,0,.9,5.2,.6,K.conc);g.box(f,6.1,0,0,1.1,5.8,.6,K.conc);for(let u=0;u<12;u++)g.box(f,-5.4+u,5.12,.27,.98,.35,.04,u%2?K.yel:K.blk)}}
+ // 封閉隧道：兩側內牆（下半白、上半水泥）、拱形頂、兩側連續燈帶、外覆土坡、洞口門面牆＋黃黑警示邊＋隧道名稱牌
+ const T_ARCH=[[-5.2,4.6],[-4.1,5.8],[-1.9,6.45],[1.9,6.45],[4.1,5.8],[5.2,4.6]];
+ const T_ROOF=[[-6.8,7.6],[-4.8,8.7],[-2.0,9.15],[2.0,9.15],[4.8,8.7],[6.8,7.6]];
+ const tLed=mul(K.white,2.2),tWhite=mul(K.white,.92),tBand=mul(K.conc2,.72);
+ for(let i=0;i<n;i++){const s=s0+i*DS,tn=tunnelAt(s);if(!tn)continue;const p=at(s),q=at(s+DS),L=(P,x,y)=>[P.x+cos(P.h)*x-O.x,P.y+y-O.y,P.z+sin(P.h)*x-O.z],sh=.95+.08*h2(i,ci);
+  const kc=mul(K.conc,.88*sh),kc2=mul(K.conc2,.86*sh),kw=mul(tWhite,sh);
+  // 兩側緣石（不侵入 ±4.8 路面）
+  g.quad(L(p,-4.85,0),L(q,-4.85,0),L(q,-4.85,.28),L(p,-4.85,.28),mul(K.conc2,.8));
+  g.quad(L(p,-4.85,.28),L(q,-4.85,.28),L(q,-5.2,.28),L(p,-5.2,.28),K.conc);
+  g.quad(L(p,4.85,.28),L(q,4.85,.28),L(q,4.85,0),L(p,4.85,0),mul(K.conc2,.8));
+  g.quad(L(p,5.2,.28),L(q,5.2,.28),L(q,4.85,.28),L(p,4.85,.28),K.conc);
+  // 左內牆（法線朝 +x）與右內牆（法線朝 -x）：下半白色、上半水泥色
+  g.quad(L(p,-5.2,.28),L(q,-5.2,.28),L(q,-5.2,2.0),L(p,-5.2,2.0),kw);
+  g.quad(L(p,-5.2,2.0),L(q,-5.2,2.0),L(q,-5.2,2.1),L(p,-5.2,2.1),tBand);
+  g.quad(L(p,-5.2,2.1),L(q,-5.2,2.1),L(q,-5.2,4.6),L(p,-5.2,4.6),kc);
+  g.quad(L(p,5.2,2.0),L(q,5.2,2.0),L(q,5.2,.28),L(p,5.2,.28),kw);
+  g.quad(L(p,5.2,2.1),L(q,5.2,2.1),L(q,5.2,2.0),L(p,5.2,2.0),tBand);
+  g.quad(L(p,5.2,4.6),L(q,5.2,4.6),L(q,5.2,2.1),L(p,5.2,2.1),kc);
+  // 兩側各一條連續燈帶（併入區塊幾何，零額外繪製呼叫）
+  g.quad(L(p,-5.09,4.22),L(q,-5.09,4.22),L(q,-5.09,4.48),L(p,-5.09,4.48),tLed);
+  g.quad(L(p,5.09,4.48),L(q,5.09,4.48),L(q,5.09,4.22),L(p,5.09,4.22),tLed);
+  // 拱形內頂與覆土外頂
+  for(let j=0;j<T_ARCH.length-1;j++){
+   const [x0,y0]=T_ARCH[j],[x1,y1]=T_ARCH[j+1];
+   g.quad(L(p,x0,y0),L(q,x0,y0),L(q,x1,y1),L(p,x1,y1),kc2);
+   const [rx0,ry0]=T_ROOF[j],[rx1,ry1]=T_ROOF[j+1],kg=mix(K.g2,K.g1,h2(i+ci*7,j+11));
+   g.quad(L(p,rx1,ry1),L(q,rx1,ry1),L(q,rx0,ry0),L(p,rx0,ry0),kg);
+  }
+  // 洞口門面牆、黃黑警示邊與隧道名稱牌
+  const drawPortal=(P,isExit)=>{
+   const f=F(P,0),z0=isExit?-.35:.35,zf=isExit?-.02:.02,zh=isExit?-.42:.42;
+   // 左右翼牆與上方門面（包圍拱形洞口）
+   const face=(a,b,c,d,k)=>{if(isExit)g.quad(a,d,c,b,k);else g.quad(a,b,c,d,k)};
+   // 左右翼牆厚板（延伸至 ±6.8 與土坡銜接）
+   g.box(f,-6.0,0,isExit?-.18:.18,1.6,7.6,.36,K.conc);
+   g.box(f,6.0,0,isExit?-.18:.18,1.6,7.6,.36,K.conc);
+   for(let j=0;j<T_ARCH.length-1;j++){
+    const [x0,y0]=T_ARCH[j],[x1,y1]=T_ARCH[j+1],[rx0,ry0]=T_ROOF[j],[rx1,ry1]=T_ROOF[j+1];
+    // 門面牆前／背面與洞口斜邊
+    face(f(x0,y0,z0),f(x1,y1,z0),f(rx1,ry1,z0),f(rx0,ry0,z0),K.conc);
+    face(f(rx0,ry0,zf),f(rx1,ry1,zf),f(x1,y1,zf),f(x0,y0,zf),mul(K.conc2,.9));
+    g.quad(f(x0,y0,zf),f(x1,y1,zf),f(x1,y1,z0),f(x0,y0,z0),mul(K.conc2,.85));
+    // 拱口上方黃黑警示邊（每段切 2 格）
+    for(let u=0;u<2;u++){
+     const t0=u/2,t1=(u+1)/2,ax=lerp(x0,x1,t0),ay=lerp(y0,y1,t0),bx=lerp(x0,x1,t1),by=lerp(y0,y1,t1);
+     const dy=.42;
+     face(f(ax,ay,zh),f(bx,by,zh),f(bx,by+dy,zh),f(ax,ay+dy,zh),(j*2+u)%2?K.blk:K.yel);
+    }
+   }
+   // 兩側垂直黃黑警示柱
+   for(const sg of[-1,1])for(let u=0;u<9;u++){
+    g.box(f,sg*5.38,u*.51,zh,.34,.51,.05,(u+(sg>0?1:0))%2?K.blk:K.yel);
+   }
+   // 隧道名稱牌（每洞口一張貼圖）
+   const b=board(tn.n,512,128,(c,w,h)=>{
+    c.fillStyle='#0b6b46';c.fillRect(0,0,w,h);c.strokeStyle='#fff';c.lineWidth=8;c.strokeRect(8,8,w-16,h-16);
+    c.fillStyle='#fff';c.textAlign='center';c.font='900 72px '+FT;c.fillText(tn.n,w/2,88);
+   });
+   const qb=f(0,7.45,isExit?-.46:.46);
+   b.position.set(...qb);b.scale.set(4.2,1.05,1);b.rotation.y=-P.h+(isExit?PI:0);b.userData.own=1;grp.add(b);
+  };
+  if(!shed(s-DS))drawPortal(p,false);
+  if(!shed(s+DS))drawPortal(q,true);
+ }
  // 植物（改用 InstancedMesh 葉叢面片；預先快取路段取樣點以將建段時間壓在 12ms 內）
  const P_CHK={},scan=TUNE.plantClearScan;
  const rsA=max(0,floor((s0-scan)/1.5)*1.5),rsB=s0+CL+scan;
@@ -3553,7 +3662,7 @@ function traffic(dt){
    const samePackBlocked=kind&&v>0&&bikePacks.some(pk=>s>=pk.sTail-TUNE.bikeZoneMargin&&s<=pk.sHead+(v<pk.v?215:TUNE.bikeRestDist+35));
    const rockBlocked=kind==='rock'&&(hazardBlockedByPack(s)||reservedForUpcomingPack(s,false));
    const carBlocked=kind&&kind!=='rock'&&(samePackBlocked||reservedForUpcomingPack(s,v<0));
-   if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&!(kind==='rock'&&inKickZone(s))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v);
+   if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&!(kind==='rock'&&(inKickZone(s)||inShed(s)))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock'))addCar(kind,s,x,v);
   }
   const gap=isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(rs<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,rs)):lerp(60,42,clamp((rs-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
   nextCar+=gap*EZ.gap}
@@ -4520,7 +4629,7 @@ function tryTruckDrop(c){
  const vx=(Math.random()-.5)*2.2;
  const vy=1.1+Math.random()*.7;
  const sim=simDropRange(dropS,cx,1.05,c.v*.62,vx,vy,t.hw);
- if(inKickZone(sim.s)||inKickZone(sim.maxS)||sim.minS<=(G.restUntilS||0)+10||inAnyPackZone(sim.s,TUNE.bikeZoneMargin)||inAnyPackZone(sim.minS,TUNE.bikeZoneMargin)||inAnyPackZone(sim.maxS,TUNE.bikeZoneMargin))return;
+ if(inKickZone(sim.s)||inKickZone(sim.maxS)||inShed(c.s)||shed(sim.s)||shed(sim.minS)||shed(sim.maxS)||sim.minS<=(G.restUntilS||0)+10||inAnyPackZone(sim.s,TUNE.bikeZoneMargin)||inAnyPackZone(sim.minS,TUNE.bikeZoneMargin)||inAnyPackZone(sim.maxS,TUNE.bikeZoneMargin))return;
  if(bikePacks.some(pk=>sim.maxS>=pk.sTail-TUNE.bikeZoneMargin-6&&sim.minS<=pk.sHead+TUNE.bikeRestDist+18))return;
  if(t.blocking){
   if(!hasPassableLane(sim.s,sim.x,t.hw,t.hl+1.5,c,0))return;
@@ -4656,6 +4765,7 @@ function spawnHazards(){
     for(let ci=0;ci<cluster;ci++){
      const hs=s+ci*lerp(11,18,Math.random());
      if(hazardBlockedByPack(hs)&&!pkWaitNonBlock)continue;
+     if(shed(hs)||shed(hs-4)||shed(hs+4))continue;
      const sharp=isSharpCurve(hs);
      let candidates=sharp?['gravel','bump','plate']:ROAD_HAZARD_KINDS;
      if(pkWaitNonBlock)candidates=candidates.filter(k=>!HT[k].blocking);
@@ -4663,6 +4773,7 @@ function spawnHazards(){
      const kind=candidates[floor(Math.random()*candidates.length)];
      const t=HT[kind];
      const opts=rollHazardOpts(kind);
+     if(shed(hs-opts.hl)||shed(hs+opts.hl))continue;
      let ok=false,hx=0;
      for(let tries=0;tries<(t.blocking?4:1);tries++){
       hx=clamp((Math.random()*2-1)*(LIM-opts.hw-.4),-LIM+opts.hw+.2,LIM-opts.hw-.2);
@@ -4679,9 +4790,9 @@ function spawnHazards(){
      if(run(ws)>TUNE.hazardStartS*.5&&!shed(ws))addWarnProp(Math.random()<.55?'warnSign':'warnCone',ws);
     }
    }else if(wantRoad===false){
-    // 事先散在路上的掉落物（已於外側避開車隊與喘息段）
+    // 事先散在路上的掉落物（已於外側避開車隊與喘息段、隧道）
     const poolK=(isIntro||pkWaitNonBlock)?DEBRIS_KINDS.filter(k=>!HT[k].blocking):DEBRIS_KINDS;
-    if(poolK.length){
+    if(poolK.length&&!inShed(s)){
      const kind=poolK[floor(Math.random()*poolK.length)];
      const t=HT[kind];
      let ok=false,hx=0;
@@ -4689,7 +4800,7 @@ function spawnHazards(){
       hx=clamp((Math.random()*2-1)*(LIM-t.hw-.35),-LIM+t.hw+.2,LIM-t.hw+.2);
       if(!t.blocking||hasPassableLane(s,hx,t.hw,t.hl,null,0)){ok=true;break}
      }
-     if(ok)addHazard(kind,s,hx);
+     if(ok&&!shed(s-t.hl)&&!shed(s+t.hl))addHazard(kind,s,hx);
     }
    }
   }
@@ -5705,8 +5816,8 @@ function applyWeather(){
  V.fogB.value.lerp(tc.copy(V.fogA.value),g*.85);
  V.sunC.value.lerp(WXC.rHor,g*.7).multiplyScalar(1-g*.72);
  V.deep.value.lerp(WXC.deep,g*.8);V.turq.value.lerp(WXC.turq,g*.75);
- sunL.intensity*=(1-r*.86)*(1-f*.65);
- hemi.color.lerp(WXC.fFog,g*.6);hemi.groundColor.lerp(WXC.rFog,g*.5);hemi.intensity*=1+g*.12;
+ sunL.intensity*=(1-r*.86)*(1-f*.65)*lerp(1,TUNE.tunnelSunDim,WX.shed);
+ hemi.color.lerp(WXC.fFog,g*.6);hemi.groundColor.lerp(WXC.rFog,g*.5);hemi.intensity*=(1+g*.12)*lerp(1,TUNE.tunnelHemiBoost,WX.shed);
  const far=g<.72;ridges.forEach(m=>m.visible=far);isle.visible=far;for(const b of boats)b.visible=far;
 }
 // 雨絲：固定在鏡頭周圍的方塊內循環，一次繪製；隨板速往後斜
@@ -5980,9 +6091,18 @@ function view(dt){
  const fk=G.fk=(G.fk||0)+((G.inField?1:0)-(G.fk||0))*min(1,dt*3.5);if(fk>.001){wp.x-=rx*G.x*.15*fk;wp.z-=rz*G.x*.15*fk} // 摔進田裡時鏡頭靠路側、轉向人物
  const lx=lerp(X+sin(hc)*8,P1.x+cos(P1.h)*G.x*.5,.65),lz=lerp(Z-cos(hc)*8,P1.z+sin(P1.h)*G.x*.5,.65);va.set(lx,Y+.95+(P1.y-p.y)*.8,lz);if(fk>.001){va.x=lerp(va.x,X+sin(hc)*2,fk);va.z=lerp(va.z,Z-cos(hc)*2,fk)}
  if(G.snap||!dt){cp.copy(wp);cl.copy(va);G.snap=false}else{const f=1-exp(-dt*14);cp.lerp(wp,f);cl.lerp(va,1-exp(-dt*11));/* 補上前進位移，鏡頭才不會被甩遠 */const lag=wp.distanceTo(cp);if(lag>1.2)cp.lerp(wp,(lag-1.2)/lag);const l2=va.distanceTo(cl);if(l2>1.2)cl.lerp(va,(l2-1.2)/l2)}
+ // 隧道內限制攝影機不穿出頂部或牆面（跳躍與空翻時亦然）
+ const sCam=max(0,G.s-D);
+ if(shed(sCam)||shed(G.s)){
+  const pc=at(sCam,P1),dx=cp.x-pc.x,dz=cp.z-pc.z,lx=dx*cos(pc.h)+dz*sin(pc.h),maxW=4.6;
+  if(abs(lx)>maxW){const ox=Math.sign(lx)*maxW-lx;cp.x+=cos(pc.h)*ox;cp.z+=sin(pc.h)*ox}
+  const ax=min(abs(lx),maxW),roofY=ax<1.9?6.45:ax<4.1?lerp(6.45,5.8,(ax-1.9)/2.2):lerp(5.8,4.6,(ax-4.1)/1.1);
+  cp.y=min(cp.y,pc.y+roofY-.55);
+ }
  G.shake*=exp(-dt*5);const sh=G.shake*.22+k*k*.006+wobVis*.055;cam.position.set(cp.x+(Math.random()-.5)*sh,cp.y+(Math.random()-.5)*sh,cp.z);cam.up.set(0,1,0);cam.lookAt(cl);G.roll+=((G.dead?0:-G.st*.05-G.sl*.045)-G.roll)*min(1,dt*6);cam.rotateZ(G.roll);
  const fv=(por?70:56)+k*k*(por?9:12)+(G.boost>0?4:0);G.fovv+=(fv-G.fovv)*(dt?min(1,dt*4):1);cam.fov=G.fovv;cam.updateProjectionMatrix();
  // 天空、海、光
+ if(!dt)WX.shed=shed(G.s)?1:0;
  light(G.s-G.d0);viewWeather(dt,p);viewPosts(dt);U.sea.value=at(G.s+45,{}).y-SEA;seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
  ridges.forEach(m=>m.position.set(cam.position.x,U.sea.value,cam.position.z));isle.position.set(cam.position.x-1900,U.sea.value,cam.position.z-2300);isle.rotation.y=.69;
  for(const b of boats){const u=b.userData;let dz=((u.dz-cam.position.z*-1*.8+G.t*u.v)%1300+1300)%1300;b.position.set(cam.position.x+u.dx-60*sin(u.r+cam.position.z*.002),U.sea.value+.3+sin(G.t+u.r)*.35,cam.position.z+180-dz);b.rotation.set(sin(G.t*.9+u.r)*.04,.3+u.r*.7,sin(G.t*1.1+u.r)*.06)}
@@ -6026,7 +6146,7 @@ const sfx={on:true,duckUntil:0,init(){if(this.c){this.c.resume();return}const A=
   this.r.s.playbackRate.setTargetAtTime(.5+k,t,.1);
   this.q.g.setTargetAtTime(min(.26,sl*TUNE.audioSlideGain+scr*TUNE.audioScrapeGain),t,.04);
   this.q.f.setTargetAtTime(scr?2600:850+k*700,t,.05);
-  this.n.g.setTargetAtTime(v>1?WX.rain*(1-WX.shed*.75)*TUNE.audioRainGain:0,t,.25);
+  this.n.g.setTargetAtTime(v>1?WX.rain*(1-WX.shed)*TUNE.audioRainGain:0,t,.25);
   this.o.g.setTargetAtTime(TUNE.audioOceanBaseGain+TUNE.audioOceanAmpGain*sin(t*.7),t,.3)},
  setBike(active,dist,lat,ds){if(!this.c||!this.bk)return;const t=this.c.currentTime;if(!active||dist>TUNE.bikeAudioMaxDist){this.bk.g.setTargetAtTime(0,t,.18);return}
   const prox=Math.pow(clamp(1-dist/TUNE.bikeAudioMaxDist,0,1),1.45);
@@ -6284,5 +6404,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);refreshStartUI();
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,ROUTE,stopIdx,realKm,nearStop,nearKm,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
