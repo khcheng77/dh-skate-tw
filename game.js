@@ -6531,9 +6531,16 @@ function bodyGeos(){
  const leg=(x,y,z,i)=>{const a=seg(x,y,z,B.th[i],B.kn[i])-crv(THI,o.t)[1]+.011*(sm(.72,.95,o.t)*(o.z<0?1:.25)*(fold(o.t*22)-.4)+sm(.45,.05,o.t)*(fold(o.t*10+abs(x)*22)-.4));
   const b=seg(x,y,z,B.kn[i],B.an[i])-crv(SHI,o.t)[1]+.012*(sm(.62,.9,o.t)*(fold(o.t*19+Math.atan2(o.x,o.z)*.7)-.4)+sm(.3,.08,o.t)*(o.z<0?1:.1)*(fold(o.t*21)-.4));
   let d=smin(a,b,.035);d=smin(d,ell(x,y,z,B.kn[i].x,B.kn[i].y+.012,B.kn[i].z+.016,.052,.058,.056),.03);
-  const e=(x-B.an[i].x)*B.dS[i].x+(y-B.an[i].y)*B.dS[i].y+(z-B.an[i].z)*B.dS[i].z;return smax(d,e-.012,.012)};
+  const e=(x-B.an[i].x)*B.dS[i].x+(y-B.an[i].y)*B.dS[i].y+(z-B.an[i].z)*B.dS[i].z;return smax(d,e+.075,.012)}; // 褲管收在腳踝上方，露出襪子
  const pants=(x,y,z)=>{let d=ell(x,y,z,0,.0,-.005,.172,.15,.138);for(const s of[1,-1])d=smin(d,ell(x,y,z,.076*s,-.06,-.062,.09,.1,.086),.045);
   return smax(smin(d,smin(leg(x,y,z,0),leg(x,y,z,1),.022),.06)+.03*sm(-.12,-.05,y)*(z<.06?1:.3),y-.1,.012)};
+ // 護膝（膝前硬殼加整圈護套）與襪子：用沒有皺褶的腿形往外包一層
+ const legS=(x,y,z,i)=>smin(seg(x,y,z,B.th[i],B.kn[i])-crv(THI,o.t)[1],seg(x,y,z,B.kn[i],B.an[i])-crv(SHI,o.t)[1],.035);
+ const along=(x,y,z,a,d)=>(x-a.x)*d.x+(y-a.y)*d.y+(z-a.z)*d.z;
+ const gear=(x,y,z)=>{const i=x>0?0:1,K=B.kn[i],s=legS(x,y,z,i),u=along(x,y,z,K,B.dS[i]),w=along(x,y,z,K,B.dT[i]);
+  let d=smax(min(s-.017,ell(x,y,z,K.x,K.y+.01,K.z+.03,.066,.075,.07)),ell(x,y,z,K.x,K.y-.012,K.z+.075,.074,.125,.095),.015);
+  d=min(d,smax(s-.0095,smax(u-.125,-.105-w,.01),.008));
+  const a=seg(x,y,z,K,B.an[i]),t=o.u;return min(d,max(a-lerp(.05,.044,clamp((t-.7)/.3,0,1)),(.72-t)*.385,(t-1.05)*.385))};
  const ARM=[[0,.053],[.6,.048],[.92,.041],[1,.042]],FOR=[[0,.042],[.28,.049],[.6,.04],[.88,.03],[1,.031]];
  const arm=(x,y,z)=>{const i=x>0?0:1,a=seg(x,y,z,B.sh[i],B.el[i])-crv(ARM,o.t)[1],u=o.u,b=seg(x,y,z,B.el[i],B.ha[i])-crv(FOR,o.t)[1]*(1+.1*Math.sign(o.x*B.dF[i].z)*0);
   return smax(smin(a,b,.03),(.55-u)*.31,.01)};
@@ -6571,13 +6578,17 @@ function bodyGeos(){
  const tS=(x,y,z,g_,k)=>{const i=x>0?0:1,nr=seg(x,y,z,B.sh[i],B.el[i])<.13,u=nr?pr(x,y,z,B.sh[i],B.dU[i]):0,cu=u>.31*SL-.004&&g_[0]*B.dU[i].x+g_[1]*B.dU[i].y+g_[2]*B.dU[i].z>.75,trim=(u>.31*SL-.03&&torso(x,y,z)>.02)||y>.545||y<-.095;
   return mix(trim?cT:cS,cu||y<-.105&&g_[1]<-.75?.22:k*(.94+.1*noise(x*16+5,y*16+z*9)))};
  const tP=(x,y,z,g_,k)=>{let f=.88+.2*noise(x*12+2,y*12+z*8);for(const i of[0,1])f+=.16*sm(.1,0,Math.hypot(x-B.kn[i].x,y-B.kn[i].y,z-B.kn[i].z-.07));return mix(cP,k*f)};
+ const cD=new T.Color('#2a2e35').toArray(),cY=new T.Color('#e8b62f').toArray(),cW=new T.Color('#e9e4d6').toArray();
+ const tG=(x,y,z,g_,k)=>{const i=x>0?0:1,u=pr(x,y,z,B.kn[i],B.dS[i]),w=pr(x,y,z,B.kn[i],B.dT[i]);
+  if(u>.24)return mix(abs(u-.318)<.011?cY:cW,k);
+  return mix(u>.1&&u<.2?cY:cD,k*(ell(x,y,z,B.kn[i].x,B.kn[i].y+.01,B.kn[i].z+.03,.066,.075,.07)<.004?1.5:1))};
  const tA=(x,y,z,g_,k)=>{const i=x>0?0:1,q=sm(.05,.0,Math.hypot(x-B.el[i].x,y-B.el[i].y,z-B.el[i].z+.04));return cK.map((v,n)=>lerp(v,cH[n],q*.5)*k*(1-.1*sm(.2,-.6,g_[1])))};
- return{shirt:mesh(shirt,[-.46,-.15,-.25],[.46,.62,.24],.0185,wShirt,tS),pants:mesh(pants,[-.32,-.78,-.21],[.32,.13,.42],.0205,wPants,tP),arms:mesh(arm,[-.68,-.04,-.12],[.68,.42,.22],.0155,wArm,tA)};
+ return{shirt:mesh(shirt,[-.46,-.15,-.25],[.46,.62,.24],.0185,wShirt,tS),pants:mesh(pants,[-.32,-.78,-.21],[.32,.13,.42],.0205,wPants,tP),gear:mesh(gear,[-.32,-.8,-.02],[.32,-.2,.42],.0135,wPants,tG),arms:mesh(arm,[-.68,-.04,-.12],[.68,.42,.22],.0155,wArm,tA)};
 }
 function makeBody(fig,ma){
  const g=bodyGeos(),bones=[];for(let i=0;i<11;i++){const b=new T.Bone();b.matrixAutoUpdate=false;fig.add(b);bones.push(b)}
  const sk_=new T.Skeleton(bones,bones.map(()=>new T.Matrix4())),out={bones};
- for(const k of['shirt','pants','arms']){const m=new T.SkinnedMesh(g[k],ma[k]);m.castShadow=m.receiveShadow=true;m.frustumCulled=false;fig.add(m);m.bind(sk_,new T.Matrix4());out[k]=m}
+ for(const k of['shirt','pants','gear','arms']){const m=new T.SkinnedMesh(g[k],ma[k]);m.castShadow=m.receiveShadow=true;m.frustumCulled=false;fig.add(m);m.bind(sk_,new T.Matrix4());out[k]=m}
  return out;
 }
 const _bq=[0,1,2,3,4,5].map(()=>new T.Quaternion()),_bM=new T.Matrix4(),_bS=new T.Matrix4(),_bX=new V3(),_bY=new V3(),_bZ=new V3(),_bA=new V3(),_bB=new V3(),_bC=new V3(),_bD=new V3(),_bE=new V3(),_bW=new V3(),_bQ=new T.Quaternion();
@@ -6759,7 +6770,7 @@ function skater(){
   }
  }
  // 連續平滑人體曲面（完全取代舊分段圓柱與球體）
- const body=makeBody(fig,{shirt:litStd({vertexColors:true,roughness:.84,metalness:0}),pants:litStd({vertexColors:true,roughness:.86,metalness:0}),arms:litStd({vertexColors:true,roughness:.62,metalness:0})});
+ const body=makeBody(fig,{shirt:litStd({vertexColors:true,roughness:.84,metalness:0}),pants:litStd({vertexColors:true,roughness:.86,metalness:0}),gear:litStd({vertexColors:true,roughness:.6,metalness:.03}),arms:litStd({vertexColors:true,roughness:.62,metalness:0})});
  const neck=makeLoftMesh(5,10,ma.skin,true,true);
  fig.add(neck);
  // 滑板鞋與下坡磨塊手套
