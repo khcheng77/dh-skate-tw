@@ -221,6 +221,7 @@
 | 選起點 | `run(s)` `startIdx` | 難度用 `run(s)`，路線用 `s` |
 | 土地公廟、小攤 | `extraAt` `padAt` | 山坡會在該處整平，在兩支電線桿中間 |
 | 地標 | `LANDMARKS` `lmPad` `lmCurve` `lmSys` | 位置固定，周圍不排田地、滑壁、植物；八拱橋每一格跟著海面高度，模型在 `landmarks.js` |
+| 路面標字 | `roadTexts` `getRoadTextMat` | 字體刻意拉長，低視角才看得懂；共用一份貼圖，不可標 `userData.own` |
 | 逼車 | `trySpawnRearFast` `trySpawnTail` `steerTail` `rfBlocks` | 四車道走內側；一般路段（`c.road`）全程隨機出現，走位看玩家往哪邊讓。追撞前車是刻意保留的特色，不要避免 |
 | 追撞事故 | `canPlanPile` `pickPile` `startPile` `joinPile` `updatePile` | 事故車 `v=0`、有 `c.pile`；允許連環撞、允許兩條車道都堵住 |
 | 公路車隊 | `rbSys` `trySpawnRB` `limitRB` | 車種 `rbike`，整隊共用車速；用 InstancedMesh 繪製，模型在 `roadbikes.js` |

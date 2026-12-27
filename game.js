@@ -375,6 +375,8 @@ const TUNE={
   pileBike:.35,               // 四車道路段同向機車換成單台重機的機率
   divRearFastClear:70,        // 後方快車超過玩家多遠後，才降回一般車速（m）
   divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
+  roadTextGap:135,            // 四車道內側「禁行機車」標字的間隔（m）
+  innerMotoKeep:.12,          // 機車抽到內側車道時仍違規走內側的機率（其餘走外側）
   tailGapMin:220,             // 一般路段逼車的最小出現間隔（m）
   tailGapMax:620,             // 一般路段逼車的最大出現間隔（m）
   tailMidX:2.1,               // 逼車跟在後面時的橫向位置（m）
@@ -2098,6 +2100,43 @@ const FT='"PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",s
 function stopSign(i){const n=i<STOPS.length?STOPS[i]:'終點之後',nx=STOPS[i+1];return board(n,512,300,(g,w,h)=>{g.fillStyle='#0b6b46';g.fillRect(0,0,w,h);g.strokeStyle='#fff';g.lineWidth=8;g.strokeRect(12,12,w-24,h-24);
   g.fillStyle='#fff';g.beginPath();g.moveTo(42,48);g.lineTo(142,48);g.quadraticCurveTo(146,112,92,140);g.quadraticCurveTo(38,112,42,48);g.fill();g.fillStyle='#1c4fa0';g.beginPath();g.moveTo(49,55);g.lineTo(135,55);g.quadraticCurveTo(138,108,92,132);g.quadraticCurveTo(46,108,49,55);g.fill();
   g.fillStyle='#fff';g.textAlign='center';g.font='800 50px '+FT;g.fillText('11',92,107);g.font=`800 ${n.length>3?76:92}px `+FT;g.fillText(n,318,132);g.font='600 46px '+FT;g.fillText(nx?`下一站　${nx}`:'東海岸',256,240)})}
+// 路面標字：四車道內側車道的「禁行機車」，以及速限牌後方地上的速限數字。兩個方向都有，字的底部朝向來車
+// 每列 {s,len,x,w,cell,dir}：s 為起點、len 沿路長度、x 車道中心、w 字寬、cell 貼圖格、dir 行車方向
+function roadTexts(){
+ let L=propCache.get('roadText');if(L)return L;
+ L=[];propCache.set('roadText',L);
+ const oppIn=-ROADW-TUNE.divOppW*.25,oppOut=-ROADW-TUNE.divOppW*.75,put=(s,x,cell,dir)=>{
+  const ban=cell==='ban',len=ban?34:8.4;
+  if(s<8||L.some(q=>abs(q.x-x)<1&&s<q.s+q.len+9&&s+len>q.s-9))return;
+  L.push({s,len,x,w:ban?2.5:2.5,cell,dir})};
+ for(const d of DIVIDED)for(let s=max(45,d.a+22);s<d.b-60;s+=TUNE.roadTextGap){put(s,TUNE.divSameInnerX,'ban',1);put(s+58,oppIn,'ban',-1)}
+ const B=SPEED_SIGNS.map(o=>({v:o.v,s:o.s!==undefined?o.s:kmToS(o.k)})).sort((a,b)=>a.s-b.s);
+ B.forEach((o,i)=>{
+  const nx=i+1<B.length?B[i+1].s:1e9,n=nx-o.s>170&&nx-o.s<420?2:1; // 相鄰兩面牌之間較長時，中途再標一次
+  for(let k=0;k<n;k++){
+   const s=o.s+16+k*(nx-o.s)*.5,a=divA(s),b=divA(s+38);
+   if(a>=1)for(const x of[TUNE.divSameOuterX,TUNE.divSameInnerX])put(s,x,o.v,1);else if(a<=0&&divA(s+9)<=0)put(s,2.35,o.v,1);
+   if(b>=1)for(const x of[oppIn,oppOut])put(s+30,x,o.v,-1);else if(b<=0&&divA(s+28)<=0)put(s+30,-2.35,o.v,-1);
+  }
+ });
+ return L;
+}
+let roadTextMat=null;
+const RT_CELL={ban:[0,0,.5,1],40:[.5,.75,1,1],50:[.5,.5,1,.75],60:[.5,.25,1,.5],70:[.5,0,1,.25]}; // u0,v0,u1,v1
+function getRoadTextMat(){
+ if(roadTextMat)return roadTextMat;
+ const c=document.createElement('canvas');c.width=512;c.height=1024;const x=c.getContext('2d'),q=rng(77);
+ x.fillStyle='#ffcf52';x.strokeStyle='#ffcf52';x.lineWidth=5;x.textAlign='center';x.textBaseline='middle';x.lineJoin='round';
+ [...'禁行機車'].forEach((t,i)=>{x.save();x.translate(128,128+i*256);x.scale(1,.86);x.font='900 236px '+FT;x.fillText(t,0,8);x.strokeText(t,0,8);x.restore()});
+ [40,50,60,70].forEach((n,i)=>{x.save();x.translate(384,128+i*256);x.font='800 214px '+FT;const w=x.measureText(n).width;x.scale(222/w,1.32);x.fillText(n,0,8);x.strokeText(n,0,8);x.restore()});
+ // 輪胎磨損：細小剝落與淡痕
+ x.globalCompositeOperation='destination-out';
+ for(let i=0;i<2600;i++){x.globalAlpha=.25+q()*.6;const r=.6+q()*q()*3.4;x.beginPath();x.ellipse(q()*512,q()*1024,r,r*(.6+q()),0,0,2*PI);x.fill()}
+ for(let i=0;i<34;i++){x.globalAlpha=.1+q()*.16;x.fillRect(q()*512,q()*1024,4+q()*22,50+q()*150)}
+ const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;
+ roadTextMat=lit({map:t,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+ return roadTextMat;
+}
 // 階段 8B：同數字速限牌共用貼圖與材質，不可在 drop() 中釋放（mesh 不設定 userData.own）
 const speedSignMats=new Map();
 function getSpeedSignMat(v){
@@ -2717,6 +2756,23 @@ function buildChunk(ci){
   const bot=min(-.18,groundRightY(p,ws.s,5.5)-.25);
   g.cyl(f,0,bot,-.03,.045,.045,2.5-bot,8,K.post);stripePost(f,-.03,.05,.96);
   b.position.set(...f(0,2.38,.05));b.scale.set(1.18,1.05,1);b.rotation.y=-p.h;b.userData.own=1;grp.add(b);
+ }
+ // 路面標字：同一區塊併成一個 mesh，沿路面彎曲貼合；共用材質不標 userData.own
+ {
+  const P=[],N=[],U_=[],I=[],hY=(x,s)=>{if(x>=-ROADW)return .05*(1-abs(x)/ROADW);const w=TUNE.divShift*divA(s);return w>.1?.05*max(0,1-abs(x+ROADW+w/2)/(w/2)):0};
+  for(const o of roadTexts()){
+   if(o.s<s0||o.s>=s0+CL)continue;
+   const n=max(2,Math.ceil(o.len/1.6)),[u0,v0,u1,v1]=RT_CELL[o.cell],b=P.length/3;
+   for(let i=0;i<=n;i++){
+    const t=i/n,s=o.s+t*o.len,p=at(s),v=lerp(v0,v1,o.dir>0?t:1-t);
+    for(const e of[-1,0,1]){const x=o.x+e*o.w/2;P.push(p.x+cos(p.h)*x-O.x,p.y+hY(x,s)+.014-O.y,p.z+sin(p.h)*x-O.z);N.push(0,1,0);U_.push(lerp(u0,u1,o.dir>0?(e+1)/2:(1-e)/2),v)}
+    if(i<n)for(const a of[0,1]){const k=b+i*3+a;I.push(k,k+1,k+4,k,k+4,k+3)}
+   }
+  }
+  if(I.length){
+   const q=new T.BufferGeometry();q.setAttribute('position',new T.Float32BufferAttribute(P,3));q.setAttribute('normal',new T.Float32BufferAttribute(N,3));q.setAttribute('uv',new T.Float32BufferAttribute(U_,2));q.setIndex(I);
+   const m=new T.Mesh(q,getRoadTextMat());m.receiveShadow=true;m.renderOrder=1;grp.add(m);
+  }
  }
  // 階段 8B：最高速限標誌（白底紅邊黑字圓牌、單支灰桿；共用材質不標 userData.own）
  for(const ss of speedSignList()){
@@ -4562,11 +4618,11 @@ function traffic(dt){
    if(kind&&v>0&&inDivSpawn){
     if(isTwo(kind)&&Math.random()<TUNE.pileBike){kind='obike';v=14}
     const canInner=inDivInnerSpawn(s);
-    const wantInner=canInner&&Math.random()<TUNE.divSameInnerChance;
+    const wantInner=canInner&&Math.random()<TUNE.divSameInnerChance*(isTwo(kind)||kind==='obike'?TUNE.innerMotoKeep:1); // 內側禁行機車，只有少數會違規
     const hw=VT[kind].hw,hl=VT[kind].hl;
     if(wantInner&&divSameCanSpawn(s,1,hw,hl)){sameLane=1}
     else if(!wantInner&&divSameCanSpawn(s,0,hw,hl)){sameLane=0}
-    else if(canInner&&!wantInner&&divSameCanSpawn(s,1,hw,hl)){sameLane=1}
+    else if(canInner&&!wantInner&&!isTwo(kind)&&kind!=='obike'&&divSameCanSpawn(s,1,hw,hl)){sameLane=1}
     else if(wantInner&&divSameCanSpawn(s,0,hw,hl)){sameLane=0}
     else kind=null;
     if(kind){
@@ -7518,5 +7574,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);refreshStartUI();
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,LANDMARKS,lmSys,lmPad,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,DIVIDED,divA,leftShift,leftWall,divWarnSigns,lmSignList,SPEED_SIGNS,speedSignList,nearSpeedSign,speedSignMats,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,LANDMARKS,lmSys,lmPad,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,DIVIDED,divA,leftShift,leftWall,divWarnSigns,lmSignList,SPEED_SIGNS,speedSignList,roadTexts,nearSpeedSign,speedSignMats,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }
