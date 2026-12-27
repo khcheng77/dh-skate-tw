@@ -148,6 +148,8 @@ const TUNE={
   riderRaceV:17.5,            // 車速達到這個值（m/s，約 63 km/h）就壓成競速姿勢
   riderRaceOut:15,            // 車速低於這個值才站起來（m/s）
   riderRaceWait:.35,          // 甩尾、跳躍或失控結束後，多久才重新壓低（秒）
+  riderDeepSt:.75,            // 轉向量超過這個值才算壓彎
+  riderDeepWait:.7,           // 持續壓彎多久後才壓成深彎姿勢（秒；快速左右閃不會觸發）
   riderSway:.013,             // 身體自然晃動的幅度（m）
   riderFlinchT:.5,            // 驚險閃過時縮身的時間（秒）
   glassBaseTint:0.78,         // 車窗天空反射強度倍率（保留深色玻璃質感不變灰米色）
@@ -6272,7 +6274,11 @@ const POSE={
  tuck:[0,.17,-.3,0,.17,.24,.24,.47,-.32,.22,.38,.14,-.2,.52,.13,.08,.76,-.2,.14,.88,-.52,.08,.84,-.36,.05,.83,-.02,.24,.66,-.575,.03,.64,.24,.46,.57,-.7,.27,.53,.37],
  // 競速：背放平、臉朝前、膝蓋收到胸口、雙手背在腰後
  race:[0,.17,-.3,.03,.2,.22,.02,.54,-.38,.15,.35,-.08,-.02,.66,.1,0,.78,-.2,.01,1.04,-.55,-.18,.86,-.34,.2,.86,-.35,0,0,0,0,0,0,-.08,.83,.2,.09,.83,.2],
- toe:[0,.17,-.3,0,.17,.3,.34,.36,-.27,.32,.33,.26,.3,.46,.05,.7,.6,-.06,.93,.8,-.15,.76,.58,-.22,.72,.74,.13,.9,.34,-.32,.62,.95,.36,1.0,.08,-.3,.5,1.1,.52],
+ // 腳尖側煞車：前手抓板、後手撐地、後膝收在前小腿後面、後腳跟抬起
+ toe:[0,.17,-.3,.03,.2,.22,.16,.5,-.36,.22,.3,-.06,.12,.55,.12,.22,.62,-.16,.31,.91,-.44,.13,.745,-.343,.47,.575,-.257,0,0,0,0,0,0,-.12,.2,-.42,.62,.08,-.36],
+ // 長彎深壓：向右（胸口側）內側手貼近地面；向左（背側）坐低、前手往彎內伸
+ deepR:[0,.17,-.3,.03,.2,.22,.12,.52,-.36,.2,.33,-.06,.06,.58,.12,.16,.68,-.16,.22,.98,-.45,.05,.8,-.33,.4,.66,-.27,0,0,0,0,0,0,-.2,.42,-.56,.6,.2,-.36],
+ deepL:[0,.17,-.29,0,.17,.28,.13,.5,-.27,.12,.48,.24,-.24,.5,.06,-.16,.7,-.03,-.03,1.1,-.22,-.06,.88,-.31,-.1,.88,.07,0,0,0,0,0,0,-.32,.44,-.62,.0,.7,.6],
  heel:[0,.17,-.3,0,.17,.3,.08,.5,-.27,.06,.48,.26,-.38,.36,.05,-.6,.64,0,-.66,1.0,-.04,-.58,.84,-.15,-.74,.62,.17,-.24,.94,-.5,-.86,.48,.26,-.12,1.0,-.42,-1.0,.08,.26]};
 let sk;
 
@@ -6588,12 +6594,12 @@ function poseBody(J,shMid,ax,wind){
  const B=RB_BIND,b=sk.body.bones,[fF,fB,kF,kB,hip,,,sF,sB,eF,eB,hF,hB]=J,qC=_bq[0],qP=_bq[1],qA=_bq[2],qB=_bq[3];
  // 胸：肩線與背脊；骨盆：肩線與兩腳連線的平均，背脊與垂直的平均
  _bY.subVectors(shMid,hip).normalize();_bX.copy(ax).addScaledVector(_bY,-ax.dot(_bY)).normalize();_bZ.crossVectors(_bX,_bY);qC.setFromRotationMatrix(_bM.makeBasis(_bX,_bY,_bZ));
- _bW.subVectors(fF,fB).normalize().add(ax);_bY.lerp(UP,.45-.3*sk.mo.r).normalize();_bX.copy(_bW).addScaledVector(_bY,-_bW.dot(_bY)).normalize();_bZ.crossVectors(_bX,_bY);qP.setFromRotationMatrix(_bM.makeBasis(_bX,_bY,_bZ));
+ _bW.subVectors(fF,fB).normalize().add(ax);_bY.lerp(UP,.45-.3*sk.mo.hz).normalize();_bX.copy(_bW).addScaledVector(_bY,-_bW.dot(_bY)).normalize();_bZ.crossVectors(_bX,_bY);qP.setFromRotationMatrix(_bM.makeBasis(_bX,_bY,_bZ));
  setRigid(b[0],qP,_bO,hip);setRigid(b[1],qC,_bCh,shMid);
  // 衣襬被風帶著輕輕擺
  const t=sk.mo.tm;_bQ.setFromAxisAngle(_bA.set(1,0,0),(.05+.045*sin(t*TUNE.clothWindFreq*.6)+.03*sin(t*TUNE.clothWindFreq*.93+1))*wind);_bB.copy(_bHm).applyQuaternion(qP).add(hip);qA.copy(qP).multiply(_bQ);setRigid(b[10],qA,_bHm,_bB);
  // 競速時衣襬往上縮、貼住腰臀，從背後看才不會張成一個大洞
- const rc=sk.mo.r;if(rc>0){const q=1-.27*rc;b[10].matrix.multiply(_bM.makeScale(q,1-.25*rc,q)).multiply(_bS.makeTranslation(0,.1*rc,.012*rc))}
+ const rc=sk.mo.hz;if(rc>0){const q=1-.27*rc;b[10].matrix.multiply(_bM.makeScale(q,1-.25*rc,q)).multiply(_bS.makeTranslation(0,.1*rc,.012*rc))}
  for(let i=0;i<2;i++){
   const S=i?sB:sF,E=i?eB:eF,H=i?hB:hF,K=i?kB:kF,F=i?fB:fF;
   setLimb(b[2+i],B.sh[i],B.dU[i],.31,S,E,qC,qA);setLimb(b[4+i],B.el[i],B.dF[i],.285,E,H,qA,qB);
@@ -6637,18 +6643,21 @@ function placePack(o,pHip,pCh,shMid,ax){
  _pkY.subVectors(shMid,pHip).normalize();_pkZ.crossVectors(_pkY,ax).normalize();_pkX.crossVectors(_pkY,_pkZ);
  o.position.copy(pHip).lerp(shMid,.64).addScaledVector(_pkZ,.128);
  o.quaternion.setFromRotationMatrix(_pkM.makeBasis(_pkX,_pkY,_pkZ));
- o.rotateX(sk.mo.pack);o.scale.z=1-.3*sk.mo.r;o.position.addScaledVector(_pkY,-.05*sk.mo.r); // 競速時背包貼平、下移，露出安全帽
+ o.rotateX(sk.mo.pack);o.scale.z=1-.3*sk.mo.hz;o.position.addScaledVector(_pkY,-.05*sk.mo.hz); // 競速時背包貼平、下移，露出安全帽
 }
 /* 主角的「活人感」：看彎道、看來車、回頭看逼車、閃過時縮身、手和頭慢半拍。
    只改關節位置，腳固定在板上；手肘依原本的上下臂長度重新推算，手臂不會忽長忽短。 */
 const _mP={};
-const newMo=()=>({r:0,rt:0,yaw:0,yv:0,gT:0,gId:null,gW:false,fl:0,fs:0,pack:0,pv:0,hop:0,tm:0,h:[0,1].map(()=>({p:new V3(),v:new V3(),ok:false})),hd:{p:new V3(),v:new V3(),ok:false}});
+const newMo=()=>({r:0,rt:0,d:0,ds:1,dt:0,hz:0,yaw:0,yv:0,gT:0,gId:null,gW:false,fl:0,fs:0,pack:0,pv:0,hop:0,tm:0,h:[0,1].map(()=>({p:new V3(),v:new V3(),ok:false})),hd:{p:new V3(),v:new V3(),ok:false}});
 function riderSense(dt,p){
  const m=sk.mo;if(!dt)return;const h=min(dt,.05);m.tm+=h;
  // 競速姿勢：夠快就壓低，轉向時維持；甩尾、騰空、快失控時張手
  const calm=!G.dead&&!G.air&&!G.on&&abs(G.sl)<.06&&G.wob<.3;m.rt=calm?m.rt+h:0;
  if(!calm)m.rOn=false;else if(m.rt>TUNE.riderRaceWait)m.rOn=G.v>(m.rOn?TUNE.riderRaceOut:TUNE.riderRaceV);
  m.r=clamp(m.r+(m.rOn?1.3:-2.8)*h,0,1);
+ // 深彎：同一方向持續壓彎才進入；換邊時先回到原姿勢
+ const q0=calm&&abs(G.st)>TUNE.riderDeepSt?Math.sign(G.st):0;if(q0&&q0===m.dq)m.dt+=h;else m.dt=0;m.dq=q0;
+ const dg=m.dt>TUNE.riderDeepWait;if(dg&&m.d<=0)m.ds=q0;m.d=clamp(m.d+(dg&&m.ds===q0?1.4:-1.8)*h,0,1);
  let t=0;
  if(!G.dead&&!(G.fl&&G.fl.n)){
   const q=at(G.s+12+G.v*.55,_mP);t=clamp(-(q.h-p.h)*1.25-G.st*.2,-TUNE.riderLookMax,TUNE.riderLookMax);
@@ -6680,8 +6689,8 @@ const _aP=new V3(),_aX=new V3(),_aY=new V3(),_aZ=new V3(),_mE=new V3(),_mT=new V
 // 手的位置改記成「相對胸口」：X 前肩側、Y 背脊往上、Z 胸前。姿勢之間過渡時手會繞過身側，不會穿過身體
 const HAND_C={};for(const k in POSE){const p=POSE[k],v=i=>new V3(p[i*3],p[i*3+1],p[i*3+2]),F=v(7),B=v(8),X=F.clone().sub(B).normalize(),Y=F.clone().add(B).multiplyScalar(.5).sub(v(4)).normalize(),Z=X.clone().cross(Y).normalize();HAND_C[k]=[0,1].map(q=>{const d=v(11+q).sub(q?B:F);return new V3(d.dot(X),d.dot(Y),d.dot(Z))})}
 const ARM_1=.31,ARM_2=.285; // 上臂、前臂長度（m），任何姿勢都不變
-function riderLife(j,tk,a,wobAmt,dt,rc,HS){
- const m=sk.mo,h=min(dt,.05),calm=(1-a)*(1-wobAmt)*(1-rc*.65),k=TUNE.riderSway*calm*(1-tk*.45),t=m.tm;
+function riderLife(j,tk,a,wobAmt,dt,rc,HS,dp,HD){
+ const m=sk.mo,h=min(dt,.05),calm=(1-a)*(1-wobAmt)*(1-rc*.65)*(1-dp*.6),k=TUNE.riderSway*calm*(1-tk*.45),t=m.tm;
  // 自然晃動：重心左右慢慢移，胸口與頭反向補回來
  const w1=sin(t*2.3)*.6+sin(t*1.37+1)*.4,w2=sin(t*1.9+2)*.6+sin(t*3.1)*.4;
  const mv=(i,x,y,z)=>{j[i*3]+=x;j[i*3+1]+=y;j[i*3+2]+=z};
@@ -6701,12 +6710,12 @@ function riderLife(j,tk,a,wobAmt,dt,rc,HS){
  _aX.set(j[21]-j[24],j[22]-j[25],j[23]-j[26]).normalize();_aY.set((j[21]+j[24])/2-j[12],(j[22]+j[25])/2-j[13],(j[23]+j[26])/2-j[14]).normalize();_aZ.crossVectors(_aX,_aY).normalize();
  for(let q=0;q<2;q++){
   const iS=(7+q)*3,iE=(9+q)*3,iH=(11+q)*3,o=m.h[q];
-  _aP.copy(HAND_C.carve[q]).lerp(HAND_C.tuck[q],tk).lerp(HAND_C.race[q],rc).lerp(HS[q],a);
+  _aP.copy(HAND_C.carve[q]).lerp(HAND_C.tuck[q],tk).lerp(HAND_C.race[q],rc).lerp(HD[q],dp).lerp(HS[q],a);
   _mT.set(j[iS]+j[iH],j[iS+1]+j[iH+1],j[iS+2]+j[iH+2]).addScaledVector(_aX,_aP.x).addScaledVector(_aY,_aP.y).addScaledVector(_aZ,_aP.z);_mT.y=max(_mT.y,.08);
   springTo(o,_mT,TUNE.riderArmW*(1+a),1,TUNE.riderArmMax*(1-a*.6),h);if(_mT.y<.15)o.p.y=max(o.p.y,_mT.y);
   _mE.set(j[iS],j[iS+1],j[iS+2]);_mD.subVectors(o.p,_mE);const D=clamp(_mD.length(),.3,(ARM_1+ARM_2)*.985);_mD.normalize();
   const u=(ARM_1*ARM_1-ARM_2*ARM_2+D*D)/(2*D),hh=sqrt(max(0,ARM_1*ARM_1-u*u));
-  const rb=rc*(1-a);_aP.copy(_aZ).multiplyScalar(-1+rb*.3).addScaledVector(_aY,.3*(1-rb)).addScaledVector(_aX,(q?-1:1)*(.25+rb*.65));_aP.addScaledVector(_mD,-_aP.dot(_mD)).normalize();
+  const rb=rc*(1-a)*(1-dp);_aP.copy(_aZ).multiplyScalar(-1+rb*.3).addScaledVector(_aY,.3*(1-rb)).addScaledVector(_aX,(q?-1:1)*(.25+rb*.65));_aP.addScaledVector(_mD,-_aP.dot(_mD)).normalize();
   for(let n=0;n<3;n++){const S=_mE.getComponent(n),d=_mD.getComponent(n);j[iE+n]=S+d*u+_aP.getComponent(n)*hh;j[iH+n]=S+d*D}
  }
 }
@@ -6784,9 +6793,10 @@ const SH_X={};for(const k in POSE){const p=POSE[k];SH_X[k]=new V3(p[21]-p[24],p[
 const _sX=new V3(),slerpV=(v,b,t)=>{const c=clamp(v.dot(b),-1,1),w=Math.acos(c);if(t<=0||w<1e-3)return v;const s=sin(w);return v.multiplyScalar(sin((1-t)*w)/s).addScaledVector(b,sin(t*w)/s).normalize()};
 function pose(tk,sl,wob,wobAmt=0,dt=0){
  const j=sk.j,S=sl>0?POSE.toe:POSE.heel,a=abs(sl);
- const rc=sm(0,1,sk.mo.r);
- for(let i=0;i<j.length;i++)j[i]=i>32?0:lerp(lerp(lerp(POSE.carve[i],POSE.tuck[i],tk),POSE.race[i],rc),S[i],a); // 手（33 以後）先放相對位移，由 riderLife 推算
- slerpV(slerpV(slerpV(_sX.copy(SH_X.carve),SH_X.tuck,tk),SH_X.race,rc),sl>0?SH_X.toe:SH_X.heel,a);
+ const m=sk.mo,rc=sm(0,1,m.r),dp=sm(0,1,m.d),DK=m.ds>0?'deepR':'deepL',DP=POSE[DK];
+ m.hz=lerp(lerp(rc,m.ds>0?1:0,dp),sl>0?1:0,a);
+ for(let i=0;i<j.length;i++)j[i]=i>32?0:lerp(lerp(lerp(lerp(POSE.carve[i],POSE.tuck[i],tk),POSE.race[i],rc),DP[i],dp),S[i],a); // 手（33 以後）先放相對位移，由 riderLife 推算
+ slerpV(slerpV(slerpV(slerpV(_sX.copy(SH_X.carve),SH_X.tuck,tk),SH_X.race,rc),SH_X[DK],dp),sl>0?SH_X.toe:SH_X.heel,a);
  for(let n=0;n<3;n++){const c=(j[21+n]+j[24+n])/2,d=_sX.getComponent(n)*.195;j[21+n]=c+d;j[24+n]=c-d}
  for(const i of[4,5,6,7,8,9,10])j[i*3+1]+=wob;
  if(wobAmt>0){
@@ -6797,7 +6807,7 @@ function pose(tk,sl,wob,wobAmt=0,dt=0){
   j[10*3]-=.22*wobAmt;j[10*3+1]+=.12*wobAmt-sw;j[10*3+2]+=.18*wobAmt;
   j[12*3]-=.44*wobAmt;j[12*3+1]+=.22*wobAmt-sw*1.4;j[12*3+2]+=.28*wobAmt;
  }
- riderLife(j,tk,a,wobAmt,dt,rc,sl>0?HAND_C.toe:HAND_C.heel);
+ riderLife(j,tk,a,wobAmt,dt,rc,sl>0?HAND_C.toe:HAND_C.heel,dp,HAND_C[DK]);
  const J=(idx,out)=>out.set(j[idx*3],j[idx*3+1],j[idx*3+2]);
  const tNow=G?G.t:0,wind=G&&!G.dead?clamp(G.v/TUNE.clothWindSpeedRef,0,1):0;
  // 讀取各關節
@@ -6816,7 +6826,7 @@ function pose(tk,sl,wob,wobAmt=0,dt=0){
  const nkMid=_p1.copy(nkBot).lerp(pHd,.55);
  updateSplineLoft(sk.neck,nkBot,nkMid,pHd,f=>lerp(.062,.054,f),shAxis,0,1);
  // 6. 滑板鞋定位與方向（貼合板面）
- const rs=rc*(1-a);
+ const rs=m.hz;
  sk.shoes[0].position.set(pFF.x,pFF.y-.005,pFF.z);sk.shoes[0].rotation.set(0,-PI*lerp(.38,.2,rs),0,'YXZ');
  sk.shoes[1].position.set(pFB.x,pFB.y-.005,pFB.z);sk.shoes[1].rotation.set(-.45*rs,-PI*lerp(.46,.26,rs),0,'YXZ'); // 競速時後腳跟抬起
  // 7. 下坡手套沿前臂方向定位
@@ -7437,6 +7447,7 @@ function view(dt){
  if(dt&&sk.wheels)for(const w of sk.wheels)w.rotation.x-=G.v*dt/.045;
  // 甩尾煙、胎痕
  if(!G.dead&&a>.45&&G.v>5){const yw=hd+G.sl*1.15,fx_=sin(yw),fz=-cos(yw);[-.34,.34].forEach((o,i)=>{wp.set(X+fx_*o,Y,Z+fz*o);mark(i,wp,rx,rz);if(dt&&Math.random()<dt*34)puff({x:wp.x,y:wp.y+.08,z:wp.z},[sin(hd)*G.v*.35+(Math.random()-.5),.5+Math.random()*.6,-cos(hd)*G.v*.35],[.95,.9,.86,.3],.5,.75)})}else mPrev=[null,null];
+ if(!G.dead&&!G.air&&a>.7&&G.v>9&&dt&&Math.random()<dt*75*(1-WX.rain*.8)){sk.gloves[1].getWorldPosition(wp);if(wp.y-Y<.2)puff({x:wp.x,y:wp.y-.03,z:wp.z},[sin(hd)*G.v*.55+(Math.random()-.5)*2,.4+Math.random()*1.3,-cos(hd)*G.v*.55+(Math.random()-.5)*2],[5,2.6,.7,1],.085,.34,9)} // 磨塊撐地的火花
  if(G.scr>0&&dt)for(let i=0;i<2;i++)puff({x:X+rx*Math.sign(G.x)*.4,y:Y+.5,z:Z+rz*Math.sign(G.x)*.4},[(Math.random()-.5)*4+sin(hd)*G.v*.6,Math.random()*3,(Math.random()-.5)*4-cos(hd)*G.v*.6],[4,2,.6,1],.07,.4,9);
  fx(dt);
  // 鏡頭
