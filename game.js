@@ -359,6 +359,20 @@ const TUNE={
   divRearFastBlockGap:16,     // 距離玩家多近才開始累計被擋時間（m）
   divRearFastChargeAdd:14,    // 往前衝時比玩家快的量（m/s）
   divRearFastChargeAcc:16,    // 往前衝時的加速度（m/s²）
+  rbStartS:300,               // 滑過此距離後才會出現公路車隊（m，依難度起算）
+  rbGapMin:340,               // 公路車隊最小出現間隔（m）
+  rbGapMax:760,               // 公路車隊最大出現間隔（m）
+  rbOppChance:.32,            // 公路車隊出現在對向的機率
+  rbRowGap:2.7,               // 公路車隊前後排間距（m）
+  rbV:9.6,                    // 公路車隊車速（m/s，約時速 35 公里）
+  pileChance:.7,              // 後方快車超過玩家後，煞不住追撞前車、變成路障的機率
+  pileWaitS:50,               // 準備追撞的快車最多等玩家再滑多遠，等不到合適前車就改成一般快車（m）
+  pileSpeedAdd:14,            // 準備追撞的快車比玩家快的量（m/s）
+  pileSeekS:190,              // 快車超前多遠以內還會找追撞對象（m）
+  pileMinAhead:34,            // 撞擊點至少在玩家前方多遠（m）
+  pileReactT:2.0,             // 撞擊後留給玩家的反應時間（秒，乘上玩家車速）
+  pileLane:1.85,              // 事故車橫向佔用的半寬上限（m，另一條車道一定留得出來）
+  pileBike:.35,               // 四車道路段同向機車換成單台重機的機率
   divRearFastClear:70,        // 後方快車超過玩家多遠後，才降回一般車速（m）
   divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
   divRearFastOutX:-4.9,       // 玩家跨到雙黃線另一側（x 小於此值）時，不算擋住內側快車
@@ -3115,6 +3129,7 @@ function mixVehicle(kind,v){
  return[kind,v];
 }
 function vehicles(){
+ VT.rbike={hw:.27,hl:.88}; // 公路自行車
  VT.obike={hw:.5,hl:1.12}; // 對向重機：模型共用車隊重機，走一般車流邏輯
  M.vehBody=litStd({vertexColors:true,roughness:.36,metalness:.14,side:T.DoubleSide});
  // 外部車輛弧面多，陰影改由背面投射，避免車身出現細條紋
@@ -3323,7 +3338,7 @@ function addCar(k,s,x,v,extra){
   cars.push(c);
   return c;
  }
- const m=k==='obike'?getBikeMesh(floor(Math.random()*BIKE_VARS.length)):getVehMesh(k);scene.add(m);
+ const m=k==='rbike'?new T.Object3D():k==='obike'?getBikeMesh(floor(Math.random()*BIKE_VARS.length)):getVehMesh(k);scene.add(m);
  const c={k,s,x,cx:x,v,spd:v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0,braking:false,dx:0};
  if(v<0){
   const slowDef=k==='bus'||k==='citybus'||k==='truck'||k==='dump'||k==='tractor'||isTwo(k);
@@ -3335,14 +3350,14 @@ function addCar(k,s,x,v,extra){
   c.cx=oppLateralAt(c,s);
  }else if(v>0){
   c.sameLane=extra?.sameLane!==undefined?extra.sameLane:(divFullSeg(s)&&x<0?1:0);
-  if(extra?.rearFast){c.rearFast=true;c.honked=false;c.passed=false}
+  if(extra?.rearFast){c.rearFast=true;c.honked=false;c.passed=false;c.doomed=!!extra.doomed}
   c.merging=false;c.blinkerR=false;
  }
  if(isTwo(k)&&v>0&&Math.random()<TUNE.wildChance)c.wild={n:0,wait:0,pole:Math.random()<TUNE.poleChance};
  cars.push(c);return c;
 }
 function rmCar(i){
- const c=cars[i];scene.remove(c.m);c.gone=true;
+ const c=cars[i];scene.remove(c.m);c.gone=true;if(c.k==='rbike'){cars.splice(i,1);return}
  if(c.k==='bike'||c.k==='obike'){
   const u=c.m.userData;
   u.lean.rotation.set(0,0,0);u.head.rotation.set(0,0,0);u.armL.rotation.set(0,0,0);
@@ -3389,6 +3404,12 @@ function carLateralAt(c,s){
    x=lerp(x,tx,two?sm(13,3.2,d):sm(22,7,d));
   }
   if(inDiv)x=clamp(x,loLane,hiLane);
+  if(c.k==='rbike'){ // 雙排各走各的；遇到落石或大型障礙，整隊一起往左讓，不會擠成一團
+   let sh=0;const f=(hx,hw,hs)=>{if(hx>1.5)sh=max(sh,(3.45-hx+hw)*sm(20,7,abs(hs-s)))};
+   for(const o of cars)if(o.k==='rock')f(o.x,o.hw,o.s);
+   for(const h of hazards)if(h.blocking&&h.state!=='flying')f(h.x,h.hw,h.s);
+   x=c.x-min(sh,2.6);
+  }
  }
  return x+(c.dx||0);
 }
@@ -3556,6 +3577,107 @@ const THREAT_ALL=['same','opp','road','debris'];
 const ROAD_HAZARD_SET=new Set(['pothole','gravel','bump','puddle','plate']);
 let threatSlots=['same','road'],threatRetire=null,threatEnter=null,nextThreatRotS=460,threatRotCursor=0;
 function maxThreatTypes(s){return run(s)<TUNE.hazardDenseS?TUNE.maxThreatsEarly:TUNE.maxThreatsLate}
+/* ---------- 公路自行車隊（roadbikes.js，由使用者提供的 GLB 減面而來） ---------- */
+const RB_KINDS=['aero','climb','tt','gravel','classic'];
+const RB_LOOK={ // 車衣、袖口／下擺、安全帽；bh 為握把半寬、tt 為計時車趴姿
+ aero:{a:'#e9e6df',b:'#c3252b',h:'#c3252b',bh:.205},climb:{a:'#2467c4',b:'#f2f2ee',h:'#f2f2ee',bh:.205},
+ tt:{a:'#f2c21b',b:'#1d1f24',h:'#1d1f24',bh:.075,tt:1},gravel:{a:'#e2702a',b:'#39434d',h:'#4b5a3a',bh:.228},classic:{a:'#1f8a5a',b:'#f4efe0',h:'#f4efe0',bh:.205}};
+function rbLimb(g,a,b,r0,r1,k,n=7){ // 兩端粗細不同的肢體
+ const d=[b[0]-a[0],b[1]-a[1],b[2]-a[2]],L=Math.hypot(...d),F=d.map(v=>v/L);let R=[-F[2],0,F[0]];const l=Math.hypot(...R);R=l<.01?[1,0,0]:R.map(v=>v/l);
+ const V=[R[1]*F[2]-R[2]*F[1],R[2]*F[0]-R[0]*F[2],R[0]*F[1]-R[1]*F[0]],p=(o,q,rr)=>[0,1,2].map(i=>o[i]+(R[i]*cos(q)+V[i]*sin(q))*rr);
+ for(let i=0;i<n;i++){const q=i/n*2*PI,w=(i+1)/n*2*PI;g.quad(p(a,q,r0),p(a,w,r0),p(b,w,r1),p(b,q,r1),k)}
+}
+function rbRider(g,L){
+ const f=idf,A=col(L.a),B=col(L.b),H=col(L.h),SK=col('#c98f68'),BK=col('#16181c'),t=L.tt?1:0;
+ const hip=[0,.985,.225],sh=[0,t?1.24:1.36,t?-.24:-.17];
+ g.blob(f,0,.97,.235,.165,.13,.17,BK,1,0); // 車褲
+ rbLimb(g,[0,.99,.2],[0,(hip[1]+sh[1])/2+.035,(hip[2]+sh[2])/2],.145,.165,A,9);rbLimb(g,[0,(hip[1]+sh[1])/2+.035,(hip[2]+sh[2])/2],[0,sh[1]-.01,sh[2]-.02],.165,.14,A,9);
+ g.blob(f,0,sh[1]-.02,sh[2]-.01,.2,.115,.13,A,1,0);
+ g.chamferBox(f,0,1.13,.07,.2,.09,.09,B,.02); // 車衣後口袋
+ for(const s of[-1,1]){
+  const S=[s*.175,sh[1]-.02,sh[2]-.02],hd=t?[s*.075,1.02,-.78]:[s*L.bh,.985,-.545],el=t?[s*.13,.99,-.46]:[s*(L.bh+.035),1.125,-.36],m=[0,1,2].map(i=>lerp(S[i],el[i],.55));
+  rbLimb(g,S,m,.056,.052,B);rbLimb(g,m,el,.047,.042,SK);rbLimb(g,el,hd,.042,.034,SK);g.blob(f,...hd,.042,.036,.055,BK,1,0);
+ }
+ const hy=sh[1]+(t?.1:.15),hz=sh[2]-(t?.17:.15);
+ rbLimb(g,[0,sh[1]+.03,sh[2]-.06],[0,hy-.02,hz+.03],.058,.055,SK);
+ g.blob(f,0,hy,hz,.082,.1,.095,SK,1,0);g.blob(f,0,hy+.055,hz+.02,.108,.088,t?.2:.145,H,1,0);
+ g.chamferBox(f,0,hy-.005,hz-.085,.15,.045,.035,BK,.012); // 風鏡
+}
+function rbLegs(g,ph){ // 曲柄轉到 ph 角度時的兩腿、曲柄與踏板
+ const f=idf,SK=col('#c98f68'),BK=col('#16181c'),CR=col('#2a2c31'),SO=col('#f1f1ee'),bb=[.282,.082],T=.445,C=.44;
+ for(const s of[-1,1]){
+  const q=ph+(s>0?0:PI),py=bb[0]-cos(q)*.158,pz=bb[1]-sin(q)*.158,x=s*.115;
+  rbLimb(g,[s*.07,bb[0],bb[1]],[s*.088,py,pz],.016,.014,CR,5);g.box(f,s*.125,py-.012,pz,.09,.024,.08,BK);
+  const ay=py+.085,az=pz+.075,hy=.955,hz=.215; // 腳踝、髖
+  let dy=ay-hy,dz=az-hz,D=min(Math.hypot(dy,dz),T+C-.004);const a=Math.acos(clamp((T*T+D*D-C*C)/(2*T*D),-1,1)),b=Math.atan2(dz,dy),k1=[hy+cos(b+a)*T,hz+sin(b+a)*T],k2=[hy+cos(b-a)*T,hz+sin(b-a)*T],k=k1[1]<k2[1]?k1:k2;
+  const Hp=[s*.095,hy,hz],K_=[x,k[0],k[1]],M_=[0,1,2].map(i=>lerp(Hp[i],K_[i],.62));
+  rbLimb(g,Hp,M_,.092,.072,BK);rbLimb(g,M_,K_,.066,.05,SK);g.blob(f,...K_,.054,.056,.056,SK,1,0);
+  const An=[x,ay,az],Cf=[0,1,2].map(i=>lerp(K_[i],An[i],.4));rbLimb(g,K_,Cf,.05,.056,SK);rbLimb(g,Cf,An,.056,.034,SK);rbLimb(g,[0,1,2].map(i=>lerp(K_[i],An[i],.78)),An,.04,.038,SO);
+  g.chamferBox(f,x,py+.012,pz+.01,.085,.075,.25,SO,.022,.9,.8);
+ }
+}
+const rbSys={
+ on:false,body:[],legs:[],m4:new T.Matrix4(),
+ init(){
+  const D=window.RBDATA;if(!D)return;this.on=true;
+  const inst=(geo,cap,sh)=>{const m=new T.InstancedMesh(geo,M.obj,cap);m.count=0;m.visible=false;m.castShadow=sh;m.receiveShadow=true;m.frustumCulled=false;scene.add(m);return m};
+  for(const k of RB_KINDS){const v=D.v[k],g=new Geo();rbRider(g,RB_LOOK[k]);this.body.push(inst(packGeo(v.g,v.q,D.pal,g),24,true))}
+  for(let i=0;i<8;i++){const g=new Geo();rbLegs(g,i/8*2*PI);this.legs.push(inst(g.make(),40,false))}
+ },
+ draw(dt){
+  if(!this.on)return;const nb=this.body.map(()=>0),nl=this.legs.map(()=>0);
+  for(const c of cars){
+   if(c.k!=='rbike')continue;const d=c.s-G.s;if(d<-12||d>330)continue;
+   c.ped=(c.ped+abs(c.spd)*dt*.92)%(2*PI);at(c.s,Q);
+   c.m.rotation.z=clamp(-Q.k*c.spd*abs(c.spd)/9.81,-.35,.35)+sin(c.ped)*.03;c.m.updateMatrix();
+   const b=this.body[c.rb];if(nb[c.rb]<24)b.setMatrixAt(nb[c.rb]++,c.m.matrix);
+   const p=floor(c.ped/(2*PI)*8)%8;if(d<150&&nl[p]<40)this.legs[p].setMatrixAt(nl[p]++,c.m.matrix);
+   else if(d>=150&&nl[0]<40)this.legs[0].setMatrixAt(nl[0]++,c.m.matrix);
+  }
+  this.body.forEach((m,i)=>{m.count=nb[i];m.visible=nb[i]>0;m.instanceMatrix.needsUpdate=true});
+  this.legs.forEach((m,i)=>{m.count=nl[i];m.visible=nl[i]>0;m.instanceMatrix.needsUpdate=true});
+ }
+};
+// 車隊：雙排並行佔住一條車道，同向或對向都有。整隊共用車速
+const rbGroups=[];let nextRB=1e9,rbOpp=null,rbWait=0;
+function resetRB(auto,s0){rbOpp=null;rbGroups.length=0;nextRB=auto?1e9:s0+TUNE.rbStartS*(.8+Math.random()*.6)}
+function trySpawnRB(){
+ if(!rbSys.on||G.auto||G.dead||G.s<nextRB||run(G.s)<TUNE.rbStartS)return;
+ if(rbOpp===null){rbOpp=Math.random()<TUNE.rbOppChance;rbWait=G.s+260}
+ if(G.s>rbWait){rbOpp=!rbOpp;rbWait=G.s+260} // 等太久就換方向
+ const opp=rbOpp,rows=EZ.on?3:3+floor(Math.random()*3),len=(rows-1)*TUNE.rbRowGap,s=G.s+325;
+ const busy=cars.some(o=>o.k!=='rock'&&(o.v>0)!==opp&&o.v!==0&&o.s+o.hl>s-14&&o.s-o.hl<s+len+14)||rbGroups.length>1||passPair
+  ||(opp?willOncomingHitPack(s,-TUNE.rbV,true):bikePacks.some(pk=>pk.sHead>s-190&&pk.sTail<s+len+190)||wantBikePackSoon()||reservedForUpcomingPack(s,false)||cars.some(o=>o.rearFast||o.pileT));
+ if(busy){if(opp)nextOpp=max(nextOpp,s+len+20);else nextCar=max(nextCar,s+len+20);nextRB=G.s+3;return} // 先讓出空位
+ rbOpp=null;
+ const gp={v:TUNE.rbV+(Math.random()-.5)*1.6,spd:0,sg:opp?-1:1,list:[],scored:false};gp.spd=gp.v;
+ const inner=opp&&Math.random()<.5,mid=opp?-2.15:2.2,dm=OPP_FULL_MID+(inner?1:-1)*TUNE.divOppW*.25,cols=EZ.on?[.7]:[-.8,.8];
+ for(let i=0;i<rows;i++)for(const cx of cols){
+  if(i===rows-1&&cols.length>1&&cx<0&&Math.random()<.4)continue; // 最後一排有時只有一個人
+  const jx=(Math.random()-.5)*.24,js=(Math.random()-.5)*.6;
+  const c=addCar('rbike',s+i*TUNE.rbRowGap+js,mid+cx+jx,gp.sg*gp.v,opp?{oppLane:inner?0:1,divX:dm+cx+jx}:{sameLane:0});
+  c.rb=floor(Math.random()*RB_KINDS.length);c.ped=Math.random()*2*PI;c.grp=gp;c.col=cx<0?-1:1;gp.list.push(c);
+ }
+ rbGroups.push(gp);nextRB=G.s+lerp(TUNE.rbGapMin,TUNE.rbGapMax,Math.random())*EZ.gap;
+ if(opp)nextOpp=max(nextOpp,s+len+30);else nextCar=max(nextCar,s+len+30);
+}
+// 整隊一起減速；後面的車跟在車隊後面，不會穿過去
+function limitRB(tMag,dt){
+ for(let gi=rbGroups.length-1;gi>=0;gi--){
+  const gp=rbGroups[gi],sg=gp.sg;gp.list=gp.list.filter(c=>!c.gone);if(!gp.list.length){rbGroups.splice(gi,1);continue}
+  let hd=-1e9,tl=1e9,x0=1e9,x1=-1e9;for(const c of gp.list){const u=c.s*sg,x=c.cx??c.x;hd=max(hd,u);tl=min(tl,u);x0=min(x0,x);x1=max(x1,x)}
+  let m=gp.v;
+  for(let i=0;i<cars.length;i++){
+   const o=cars[i];if(o.grp===gp||o.k==='bike'||o.k==='rock'||o.v*sg<0)continue;const ox=o.cx??o.x;if(ox+o.hw<x0-.45||ox-o.hw>x1+.45)continue;
+   const u=o.s*sg,ov=abs(o.spd);
+   if(u>hd){const q=u-o.hl-hd-4.5;if(q<70)m=min(m,q<=0?ov:sqrt(ov*ov+2*2.5*q))}
+   else if(u<tl&&o.v!==0){const q=tl-1-u-o.hl-3.5;if(q<150)tMag[i]=min(tMag[i],q<=0?max(0,gp.spd-1):sqrt(gp.spd*gp.spd+2*TUNE.staggerPlanDecel*q))}
+  }
+  if(sg>0)for(const pk of bikePacks)if(pk.sTail>hd){const q=pk.sTail-hd-8;if(q<60)m=min(m,q<=0?pk.spd:sqrt(pk.spd*pk.spd+5*q))}
+  gp.spd=max(0,gp.spd+clamp(m-gp.spd,-6*dt,2*dt));
+  for(let i=0;i<cars.length;i++)if(cars[i].grp===gp){tMag[i]=gp.spd;cars[i].spd=sg*gp.spd}
+ }
+}
 function threatKindOfCar(c){return c.k==='bike'?'pack':c.k==='rock'?'debris':c.v<0?'opp':'same'}
 function threatKindOfHazard(h){return ROAD_HAZARD_SET.has(h.kind)?'road':'debris'}
 function getThreatsAhead(lo=G.s,hi=1e9){
@@ -4142,6 +4264,66 @@ function updatePanic(c,dt){
  }
  if(hit){c.panicked=true;c.panic=1.25;sfx.squeal(near01(c)*.9);if(Math.random()<.5)sfx.horn(.25*near01(c))}
 }
+// 追撞事故：快車超過玩家後鎖定前方第一台同向車，煞車不及撞上去，兩台滑行後停成路障
+function pickPile(c){
+ if(G.dead||G.auto||c.s-G.s<8)return;
+ let o=null;
+ for(const q of cars){if(q===c||q.v<=0||q.k==='bike')continue;if(q.k==='rbike'&&q.s>c.s&&q.s<c.s+190){c.doomed=false;return} // 前面有自行車隊，不追撞
+  if(q.s>G.s+2&&q.s<c.s)return; // 玩家和快車之間還有別的車，會一起堵住
+  if(q.s>c.s&&(!o||q.s<o.s))o=q}
+ if(!o)return;
+ const gap=o.s-c.s-o.hl-c.hl,vf=max(28,c.spd),rel=vf-abs(o.spd);
+ if(gap<48){c.doomed=false;return} // 太近了還沒鎖定：放棄追撞，改回正常跟車，留足煞車距離
+ if(o.merging||o.passing||o.wild?.crash||o.panic>0||gap>170||rel<8)return;
+ const t=gap/rel,hs=o.s+o.spd*t,ahead=hs-G.s-G.v*t,seg=divFullSeg(hs);
+ if(ahead<max(TUNE.pileMinAhead,G.v*TUNE.pileReactT)||ahead>150||!seg||hs>seg.b-35||hs<seg.a+5)return;
+ if(bikePacks.some(pk=>pk.sHead>G.s-60&&pk.sTail<hs+80))return;
+ const bx=o.cx??o.x,mid=bx<0?TUNE.divSameInnerX:TUNE.divSameOuterX;
+ c.pileT=o;c.sameLane=o.sameLane||0;c.x=clamp(bx,mid-.5,mid+.5);o.wild=null;o.dx=0;o.panicked=true;o.dropped=true;o.pileBy=c;
+}
+function makePile(q,v,dec,sgn,side,mid){
+  const two=isTwo(q.k)||q.k==='obike',ymax=two?1.15:Math.asin(clamp((TUNE.pileLane-q.hw*.94)/q.hl,.06,.6));
+  q.x=q.cx??q.x;q.dx=0;q.v=0;q.spd=0;q.braking=true;q.hazard=!two;q.blinkerR=false;q.merging=false;q.wild=null;q.panic=0;q.rearFast=false;q.pileT=null;
+  const yaw=ymax*(.75+Math.random()*.25)*sgn;
+  q.pile={v,dec,v0:v,yaw,two,x0:q.x,x1:mid+(two?side*.5:side*.12),hw0:q.hw,hl0:q.hl,t:0};q.wreck={y:0,rx:0,ry:0,rz:0};
+}
+function startPile(c,o){
+ const vm=isTwo(o.k)||o.k==='obike'?.25:o.hl>3?1.6:1,vc=(c.spd+vm*o.spd)/(1+vm);
+ const mid=(o.cx??o.x)<0?TUNE.divSameInnerX:TUNE.divSameOuterX; // 兩台都停在被撞車那條車道，另一條一定留空
+ const sg=Math.random()<.5?-1:1;
+ makePile(o,min(vc*1.05+1,24),isTwo(o.k)||o.k==='obike'?9:11,-sg,-sg,mid);makePile(c,vc*.82,14,sg,sg,mid);
+ pileFx(c);
+ if(!G.dead)pop('前方追撞事故','快閃開！');
+}
+function joinPile(c,o){
+ const sg=Math.random()<.5?-1:1;makePile(c,min(max(1,o.pile.v*.8),c.spd*.5),14,sg,sg,o.pile.x1<0?TUNE.divSameInnerX:TUNE.divSameOuterX);
+ o.pile.v=max(o.pile.v,.1);pileFx(c);
+}
+function pileFx(c){
+ const p=carWorld(c,c.x,.7);sfx.hit(700,60,.5,.75*max(.35,near01(c)));sfx.thud(.9*max(.3,near01(c)));
+ for(let i=0;i<22;i++)puff(p,[(Math.random()-.5)*8,Math.random()*5,(Math.random()-.5)*8],[.75,.72,.68,.6],.4,.9);
+}
+// 連環追撞：後面的同向車煞不住，也撞進事故裡
+function chainPile(){
+ for(let i=cars.length-1;i>=0;i--){
+  const c=cars[i];if(c.v<=0||c.k==='bike'||c.k==='rbike')continue;
+  for(const o of cars){
+   if(o===c||o.k==='bike'||o.k==='rbike'||o.k==='rock'||o.s<c.s||!(o.pile||c.doomed&&c.passed&&o.v>0))continue;
+   if(o.s-c.s<o.hl+c.hl+.05&&abs((o.cx??o.x)-(c.cx??c.x))<o.hw+c.hw-.1){c.s=min(c.s,o.s-o.hl-c.hl-.05);if(o.pile)joinPile(c,o);else startPile(c,o);break}
+  }
+ }
+}
+function updatePile(c,dt){
+ const w=c.pile;w.t+=dt;
+ w.v=max(0,w.v-w.dec*dt);c.s+=w.v*dt;
+ const u=1-w.v/w.v0,e=u*u*(3-2*u),y=abs(w.yaw)*e;
+ c.x=lerp(w.x0,w.x1,sm(0,.6,u));
+ c.wreck.ry=w.yaw*e;c.wreck.rz=w.two?Math.sign(w.yaw)*1.38*sm(0,.35,u):0;c.wreck.y=w.two?.24*sm(0,.35,u):0;
+ c.hw=w.two?max(w.hw0,w.hl0*sin(y)+.3):w.hw0*cos(y)+w.hl0*sin(y);c.hl=w.hl0*cos(y)+w.hw0*sin(y); // 打橫後佔用的範圍
+ const d=c.s-G.s;if(d<-8||d>130||!dt)return;
+ if(w.v>2&&Math.random()<dt*26)puff(carWorld(c,c.x,.15),[(Math.random()-.5)*2,1,(Math.random()-.5)*2],[.88,.88,.86,.5],.5,.9);
+ else if(!w.two&&w.v<=2&&Math.random()<dt*6)puff(carWorld(c,c.x+(Math.random()-.5)*.5,.95),[(Math.random()-.5)*.5,1.5+Math.random(),(Math.random()-.5)*.5],[.62,.62,.62,.42],.55,1.7); // 引擎蓋冒煙
+}
 function animRockFall(c,dt){ // 從右側山壁滾落到定點
  c.fall=max(0,c.fall-dt/.75);const f=c.fall,x=c.x+f*4.2,y=f>0?abs(sin((1-f)*PI*1.5))*1.1*f+f*f*3.4:0;
  at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02+y,Q.z+sin(Q.h)*x);c.m.rotation.z=f*7;
@@ -4150,7 +4332,7 @@ function animRockFall(c,dt){ // 從右側山壁滾落到定點
 function updateActs(dt){
  if(G.auto)return;
  trySpawnPass();updatePass(dt);
- for(let i=cars.length-1;i>=0;i--){const c=cars[i];if(c.v<=0||c.k==='bike')continue;if(c.wild)updateWild(c,dt);else updatePanic(c,dt)}
+ for(let i=cars.length-1;i>=0;i--){const c=cars[i];if(c.v<=0||c.k==='bike'||c.k==='rbike')continue;if(c.wild)updateWild(c,dt);else updatePanic(c,dt)}
 }
 // 對向車流：獨立排程，車種與同向相同；只避開會撞上重機車隊的時機
 let nextOpp=1e9,oppHoldT=0,packWaitS=0;
@@ -4176,34 +4358,51 @@ function spawnOncoming(){
  }
 }
 // 階段 7B：後方快車排程與視覺效果（右轉方向燈、閃大燈與地面投射光暈）
+let rfPile=null; // 下一台後方快車是否要追撞前車（null 為還沒決定）
 let nextRearFastS=1e9,lastRearFastS=-1e9,rearFlashM=null,rearGlowM=null,blinkerM=null;
 const BLINK_OBJ=new T.Object3D();
 function resetDivTraffic(auto){
  nextRearFastS=auto?1e9:runOff+TUNE.divRearFastStartS;
- lastRearFastS=-1e9;
+ lastRearFastS=-1e9;rfPile=null;
  if(rearFlashM)rearFlashM.visible=false;
  if(rearGlowM)rearGlowM.visible=false;
  if(blinkerM){blinkerM.count=0;blinkerM.visible=false}
+}
+// 出場前先算：以目前速度，快車會在哪裡追上前方第一台車；位置和距離都合適才出場
+function canPlanPile(s,seg){
+ let o=null;
+ for(const q of cars){if(q.k==='rbike'&&q.v>0&&q.s>s)return false;if(q.v<=0||q.k==='bike'||q.s<s-20||(q.s<G.s-4&&!q.sameLane&&!q.merging))continue; // 玩家剛超過的外側慢車不影響
+  if(q.s<=G.s+30)return false;if(!o||q.s<o.s)o=q}
+ if(!o||o.passing)return false;
+ const vf=clamp(G.v+TUNE.pileSpeedAdd,30,40),vo=abs(o.spd),t=(o.s-s-o.hl-2.2)/max(4,vf-vo),hs=o.s+vo*t,ahead=hs-G.s-G.v*t;
+ return ahead>max(TUNE.pileMinAhead,G.v*TUNE.pileReactT)+6&&ahead<125&&hs<seg.b-45;
 }
 function trySpawnRearFast(){
  if(G.auto||G.dead||EZ.on)return;
  const seg=divFullSeg(G.s);
  if(!seg||G.s>seg.b-TUNE.divMergeNoSpawn-15)return;
  if(G.s-G.d0<TUNE.divRearFastStartS||G.s<nextRearFastS||G.s-lastRearFastS<TUNE.divRearFastGap)return;
- if(cars.some(c=>c.rearFast&&!c.passed))return;
+ if(cars.some(c=>c.rearFast&&!c.passed||c.k==='rbike'&&c.v>0&&c.s>G.s-70&&c.s<G.s+170||c.pile&&c.s>G.s-TUNE.divRearFastSpawnBack-20&&c.s<G.s+220||c.pileT))return; // 前面有事故時不再來一台
  if(bikePacks.some(pk=>pk.sHead>=G.s-TUNE.divRearFastPackMargin&&pk.sTail<=G.s+TUNE.divRearFastPackMargin))return; // 車隊在玩家前後 150m 內時，不生成後方快車
  const s=G.s-TUNE.divRearFastSpawnBack;
  if(s<seg.a+5||!inDivInnerSpawn(s))return;
+ if(rfPile===null)rfPile=Math.random()<TUNE.pileChance;
+ let doomed=false;
+ if(rfPile){
+  doomed=canPlanPile(s,seg);
+  if(!doomed){if(G.s-max(nextRearFastS,seg.a+TUNE.divRearFastSpawnBack+5)<TUNE.pileWaitS&&G.s<seg.b-250)return;rfPile=false} // 等前方出現合適的車
+ }
  // 確認內側無其他車阻擋且外側車道前後錯開，避免兩車道同時被堵
  for(const o of cars){
   if(o.v<=0||o.k==='bike'||o.k==='rock')continue;
+  if(doomed)break; // 追撞用的快車已在 canPlanPile 檢查過
   if((o.sameLane||0)===1&&o.s>s-20&&o.s<G.s+130)return;
   if((o.sameLane||0)===0&&o.s>s-TUNE.divLaneStagger&&o.s<G.s+55)return;
  }
  const cands=['car','taxi','suv','sports','taxi2'].filter(k=>VT[k]);
  const kind=cands.length?cands[floor(Math.random()*cands.length)]:'car';
- const v=clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV);
- addCar(kind,s,TUNE.divSameInnerX,v,{sameLane:1,rearFast:true});
+ const v=doomed?clamp(G.v+TUNE.pileSpeedAdd,30,40):clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV);
+ addCar(kind,s,TUNE.divSameInnerX,v,{sameLane:1,rearFast:true,doomed});rfPile=null;
  lastRearFastS=G.s;
  nextRearFastS=G.s+TUNE.divRearFastGap;
 }
@@ -4272,19 +4471,23 @@ function updateBlinkers(){
  let n=0;
  if(blinkOn){
   for(let i=0;i<cars.length&&n<12;i++){
-   const c=cars[i];if(!c.blinkerR)continue;
+   const c=cars[i];if(!c.blinkerR&&!c.hazard)continue;
    if(!blinkerM){
     const g=new T.BoxGeometry(.15,.11,.08);
     blinkerM=new T.InstancedMesh(g,new T.MeshBasicMaterial({color:new T.Color(2.0,.98,.08),fog:false,toneMapped:false}),12);
     blinkerM.frustumCulled=false;scene.add(blinkerM);
    }
-   const bx=(c.cx??c.x)+c.hw*.68;
-   at(c.s-c.hl-.03,Q);
-   BLINK_OBJ.position.set(Q.x+cos(Q.h)*bx,Q.y+.68,Q.z+sin(Q.h)*bx);
-   BLINK_OBJ.rotation.set(0,-Q.h,0);
-   BLINK_OBJ.scale.set(1,1,1);
-   BLINK_OBJ.updateMatrix();
-   blinkerM.setMatrixAt(n++,BLINK_OBJ.matrix);
+   const W=c.pile?c.pile.hw0:c.hw,H=c.pile?c.pile.hl0:c.hl,yw=c.pile?c.wreck.ry:0;
+   for(const e of c.hazard?[-1,1]:[1]){ // 事故車左右一起閃
+    if(n>=12)break;
+    const lx=e*W*.68,lz=H+.03; // 車身座標：右、後
+    at(c.s,Q);const a=-Q.h+yw,ca=cos(a),sa=sin(a),x0=(c.cx??c.x);
+    BLINK_OBJ.position.set(Q.x+cos(Q.h)*x0+lx*ca+lz*sa,Q.y+.68+(c.wreck?0:-Q.g*lz),Q.z+sin(Q.h)*x0-lx*sa+lz*ca);
+    BLINK_OBJ.rotation.set(0,a,0);
+    BLINK_OBJ.scale.set(1,1,1);
+    BLINK_OBJ.updateMatrix();
+    blinkerM.setMatrixAt(n++,BLINK_OBJ.matrix);
+   }
   }
  }
  if(blinkerM){blinkerM.count=n;blinkerM.visible=n>0;if(n>0)blinkerM.instanceMatrix.needsUpdate=true}
@@ -4302,7 +4505,7 @@ function divSameCanSpawn(s,lane,hw,hl){
  return true;
 }
 function traffic(dt){
- updateThreatSched();spawnOncoming();trySpawnRearFast();
+ updateThreatSched();spawnOncoming();trySpawnRearFast();trySpawnRB();
  updateBikePacksSpawn();
  const packPending=wantBikePackSoon();
  if(packPending)nextCar=max(nextCar,G.s+330);
@@ -4322,6 +4525,7 @@ function traffic(dt){
    else if(tType==='same'){const t=Math.random();if(t<(isIntro?.48:.36)){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<(isIntro?.78:.7)){kind='truck';x=2.15;v=11}else if(t<(isIntro?1:.85)){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
    if(kind&&kind!=='rock')[kind,v]=mixVehicle(kind,v);
    if(kind&&v>0&&inDivSpawn){
+    if(isTwo(kind)&&Math.random()<TUNE.pileBike){kind='obike';v=14}
     const canInner=inDivInnerSpawn(s);
     const wantInner=canInner&&Math.random()<TUNE.divSameInnerChance;
     const hw=VT[kind].hw,hl=VT[kind].hl;
@@ -4351,9 +4555,9 @@ function traffic(dt){
  // 更新一般車輛基準巡航速度上限（重機車隊不參與單台跟車限速以免隊形散掉）
  for(let i=0;i<cars.length;i++){
   const c=cars[i];
-  if(c.k==='bike')continue;
+  if(c.k==='bike'||c.k==='rbike')continue;
   if(c.spd===undefined)c.spd=c.v;
-  if(c.v>0&&!c.rearFast)for(const o of cars)if(o!==c&&o.k!=='bike'&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+10&&!(divA(c.s)>0&&(c.sameLane||0)!==(o.sameLane||0)))c.v=min(c.v,o.v);
+  if(c.v>0&&!c.rearFast)for(const o of cars)if(o!==c&&o.k!=='bike'&&o.k!=='rbike'&&(o.v>0||(o.k==='rock'&&c.k==='rock'))&&o.s>c.s&&o.s-c.s<c.hl+o.hl+10&&!(divA(c.s)>0&&(c.sameLane||0)!==(o.sameLane||0)))c.v=min(c.v,o.v);
   c.cx=c.px??carLateralAt(c,c.s);
  }
 
@@ -4363,6 +4567,7 @@ function traffic(dt){
  const n=cars.length,targetMag=new Float32Array(n);
  const carBaseMag=c=>{
   if(c.rearFast&&c.charge&&!c.passed)return max(32,G.v+TUNE.divRearFastChargeAdd);
+  if(c.rearFast&&c.doomed)return clamp(G.v+TUNE.pileSpeedAdd,30,40);
   if(c.rearFast)return max(abs(c.v),clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV));
   return abs(c.v)*(c.v<0&&divA(c.s)>.55?(c.oppLane?TUNE.divOppSlowMult:TUNE.divOppFastMult):1);
  };
@@ -4371,11 +4576,11 @@ function traffic(dt){
  for(const z of zones){
   const zItems=z.items;
   for(let ai=0;ai<n;ai++){
-   const a=cars[ai];if(a.v<=0||a.k==='bike')continue;
+   const a=cars[ai];if(a.v<=0||a.k==='bike'||a.k==='rbike')continue;
    const aLo=z.lo-a.hl,aHi=z.hi+a.hl;
    if(a.s>aHi||a.s<aLo-TUNE.staggerLookahead)continue;
    for(let bi=0;bi<n;bi++){
-    const b=cars[bi];if(b.v>=0)continue;
+    const b=cars[bi];if(b.v>=0||b.k==='rbike')continue;
     const bLo=z.lo-b.hl,bHi=z.hi+b.hl;
     if(b.s<bLo||b.s>bHi+TUNE.staggerLookahead)continue;
     let narrow=false;
@@ -4469,7 +4674,7 @@ function traffic(dt){
  const sameIdx=[],oppIdx=[];
  for(let i=0;i<m;i++){
   const c=cars[i];
-  if(c.k==='bike')continue;
+  if(c.k==='bike'||c.k==='rbike')continue;
   if(c.v>0){
    sameIdx.push(i);
    for(const pk of bikePacks){
@@ -4518,7 +4723,7 @@ function traffic(dt){
  }
  // 分向路段內側車併回外側（先檢查外側車與玩家前後 12m，有車就減速讓車）
  for(let i=0;i<m;i++){
-  const c=cars[i];if(c.v<=0||c.k==='bike')continue;
+  const c=cars[i];if(c.v<=0||c.k==='bike'||c.k==='rbike')continue;
   const seg=divFullSeg(c.s);
   const needMerge=!!seg&&c.s>=seg.b-TUNE.divMergeLead&&(c.sameLane===1||c.x<0||(c.px!==undefined&&c.px<0));
   if(needMerge){
@@ -4560,6 +4765,7 @@ function traffic(dt){
 
  const maxDec=TUNE.staggerMaxDecel*dt,maxAcc=TUNE.staggerMaxAccel*dt;
  for(let i=0;i<m;i++)if(cars[i].panic>0)tMag[i]=min(tMag[i],2.5);
+ limitRB(tMag,dt);
  for(let i=m-1;i>=0;i--){
   const c=cars[i];
   const a=c.s-G.s;
@@ -4571,10 +4777,13 @@ function traffic(dt){
   }
   if(c.rearFast){
    if(!c.passed&&a>c.hl*.6)c.passed=true;
-   if(c.passed&&a>TUNE.divRearFastClear){c.rearFast=false;c.v=min(c.v,16)} // 拉開距離後才變回一般車，不會卡在玩家旁邊
+   if(c.passed&&c.doomed&&!c.pileT)pickPile(c);
+   if(c.pileT){if(c.pileT.gone||c.pileT.pile||c.pileT.v<=0){c.pileT=null;c.doomed=false}}
+   else if(c.passed&&a>(c.doomed?TUNE.pileSeekS:TUNE.divRearFastClear)){c.rearFast=false;c.doomed=false;c.v=min(c.v,16)} // 拉開距離後才變回一般車，不會卡在玩家旁邊
    else if(!c.passed){const q=divFullSeg(c.s);if(!q||c.s>q.b-(c.warned?60:TUNE.divMergeLead)){c.rearFast=false;c.charge=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}} // 路段快結束還沒超過去就放棄，退到後面
   }
   const prevS=c.s;
+  if(c.pile)updatePile(c,dt);
   if(c.v!==0){
    const sg=Math.sign(c.v);
    // 後方快車被擋太久：先長按喇叭警告，再不讓就往前衝，這時真的會撞上
@@ -4587,7 +4796,7 @@ function traffic(dt){
    const isRF=!!(c.rearFast&&!c.passed&&!c.charge);
    const maxMag=carBaseMag(c);
    const curMag=max(0,c.spd*sg);
-   let want=clamp(tMag[i],0,maxMag);
+   let want=c.rearFast&&c.doomed?maxMag:clamp(tMag[i],0,maxMag); // 準備追撞的快車不保持車距
    let forceBrake=false;
    if(isRF&&!G.dead&&G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&prevS<G.s+c.hl+.45){
     const safeMaxS=G.s-c.hl-TUNE.divRearFastKeepGap;
@@ -4600,6 +4809,10 @@ function traffic(dt){
    }
    // 後方快車接近前方慢車時加強減速，避免超車後追撞
    if((c.rearFast||c.gaveUp)&&want<curMag-1)forceBrake=true;
+   if(c.pileT){ // 煞車不及：最後幾公尺才踩煞車
+    const o=c.pileT,gp=o.s-o.hl-c.s-c.hl;want=gp<9?0:max(28,maxMag);forceBrake=gp<9;
+    if(gp<16&&!c.skid){c.skid=true;sfx.squeal(max(.35,near01(c)))}
+   }
    const decStep=forceBrake?TUNE.divRearFastBrake*dt:(c.panic>0?TUNE.panicDecel*dt:maxDec);
    const accStep=c.charge&&!c.passed?TUNE.divRearFastChargeAcc*dt:(c.passing||isRF)?maxAcc*1.7:maxAcc;
    const nextMag=max(0,curMag+clamp(want-curMag,-decStep,accStep));
@@ -4607,6 +4820,7 @@ function traffic(dt){
    c.braking=(decel>TUNE.vehBrakeDecelThresh)||(nextMag<maxMag-TUNE.vehBrakeSpeedDrop);
    c.spd=sg*nextMag;
    c.s+=c.spd*dt;
+   if(c.pileT){const o=c.pileT;if(o.s-o.hl-c.s-c.hl<=.05){c.s=o.s-o.hl-c.hl-.05;startPile(c,o)}}
    // 硬性安全下界：玩家待在內側時後方快車絕對不會從後面追撞
    if((isRF||c.gaveUp)&&!G.dead&&(G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&isRF||abs((c.cx??c.x)-G.x)<c.hw+.7)&&prevS<G.s-c.hl*.3){
     const hardMax=G.s-c.hl-1.15;
@@ -4672,6 +4886,8 @@ function traffic(dt){
    }
   }
  }
+ chainPile();
+ rbSys.draw(dt);
  updateRearFlash();
  updateBlinkers();
 }
@@ -6614,7 +6830,7 @@ function world(){
  {const p=[],ix=[],N=30;for(let i=0;i<=N;i++){const t=i/N,x=(t-.5)*620,y=sm(0,.25,t)*sm(1,.65,t)*(62+45*noise(t*5,3)+40*exp(-Math.pow((t-.42)*7,2)));p.push(x,-60,0,x,y,0);if(i<N){const b=i*2;ix.push(b,b+1,b+3,b,b+3,b+2)}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(ix);isle=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));isle.frustumCulled=false;scene.add(isle)}
  for(let i=0;i<4;i++){const g=new Geo();g.box(idf,0,-.6,0,3,2.2,12,K.white,1.25,1.12);g.box(idf,0,1.6,0,3.7,.3,13.2,K.blue);g.box(idf,0,1.8,2,2.6,2.6,3.4,K.white);g.box(idf,0,2.8,.28,2.3,.9,.1,K.glass);g.cyl(idf,0,4,3,.1,.06,4.5,5,K.post);for(let u=-3;u<4;u++)g.blob(idf,u%2?1.4:-1.4,2.6,-u*1.4-1,.32,.4,.32,[2.6,2.2,1.4],0,0);const m=new T.Mesh(g.make(),M.obj);m.userData={dx:-150-i*95,dz:i*260,v:2+i*.7,r:i};m.scale.setScalar(1.5);scene.add(m);boats.push(m)}
  const gc=document.createElement('canvas');gc.width=gc.height=128;const q=gc.getContext('2d'),gr=q.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(.18,'#fff8');gr.addColorStop(.5,'#fff2');gr.addColorStop(1,'#fff0');q.fillStyle=gr;q.fillRect(0,0,128,128);glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(gc),blending:T.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true}));glow.scale.setScalar(70);glow.renderOrder=9;scene.add(glow);
- vehicles();initHazards();plantSys.init();propSys.init();lmSys.init();skater();fxInit();initRain();initPosts()}
+ vehicles();initHazards();plantSys.init();propSys.init();lmSys.init();rbSys.init();skater();fxInit();initRain();initPosts()}
 const tc=new T.Color();
 /* ---------- 隨機天氣：每局重新安排下雨、起霧、雨霧路段 ---------- */
 const WX={rain:0,fog:0,segs:[],force:null,said:null,shed:0},WXC={rTop:new T.Color('#5d6b78'),rHor:new T.Color('#9ba7ae'),rFog:new T.Color('#8f9ca4'),fTop:new T.Color('#aab6bd'),fFog:new T.Color('#c3ccd0'),deep:new T.Color('#34515f'),turq:new T.Color('#55757c')};
@@ -6727,7 +6943,7 @@ function viewWeather(dt,p){
  if(lampP.visible){
   const P=lampP.geometry.attributes.position,C=lampP.geometry.attributes.color;let n=0;
   for(const c of cars){
-   if(c.k==='rock'||c.wreck||n>62)continue;const d=c.s-G.s;if(d<-4||d>260)continue;
+   if(c.k==='rock'||c.k==='rbike'||c.wreck||n>62)continue;const d=c.s-G.s;if(d<-4||d>260)continue;
    const opp=c.v<0,two=c.k==='bike'||c.k==='obike'||isTwo(c.k),I=g*(opp?1:c.braking?1.1:.6)*lerp(1,.35,clamp((d-90)/150,0,1));
    at(c.s-c.hl-.1,Q);
    for(const o of two?[0]:[-c.hw*.68,c.hw*.68]){const x=(c.cx??c.x)+o;P.setXYZ(n,Q.x+cos(Q.h)*x,Q.y+(two?.8:.78),Q.z+sin(Q.h)*x);if(opp)C.setXYZ(n,I,I*.95,I*.8);else C.setXYZ(n,I,I*.1,I*.06);n++}
@@ -6752,7 +6968,7 @@ function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
  const st0=auto?0:clamp(startIdx,0,MAX_START);
  const s0=auto?90:(st0===0?20:ROUTE[st0].s-TUNE.startBackS);
  runOff=auto||st0===0?0:s0-20;
- bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();resetDivTraffic(auto);postBend.clear();planWeather(auto);
+ bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();resetDivTraffic(auto);resetRB(auto,s0);postBend.clear();planWeather(auto);
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
@@ -6770,6 +6986,7 @@ function pilot(p){const wg=min(1.25,11/max(G.v,1));at(G.s+G.v*.55,P1);const need
   inp.t=clamp((tx-G.x)*.42-G.phi*3+need,-1,1);inp.slide=abs(P1.k)*G.v>.47&&G.v>15?1:0}
 // 擦身計分：依最近距離分級，甩尾飄過再加成
 function nearMiss(c){
+ if(c.k==='rbike'){if(!c.grp.scored&&(c.mg??9)<1.1){c.grp.scored=true;G.near++;gain(260,'閃過公路車隊');sfx.whoosh()}return}
  const opp=c.v<0,rock=c.k==='rock',bike=c.k==='bike',gap=c.mg??9;
  if(c.wreck||gap>(opp?TUNE.nearOppGap:rock||bike?1.15:TUNE.nearSameGap))return;
  const close=!rock&&!bike&&gap<TUNE.nearCloseGap,drift=!rock&&!!c.mgS;
@@ -6875,7 +7092,7 @@ function step(dt){
    if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
    if(c.k!=='rock'&&overJump(vehTop(c.k))){jumped(c,'飛越車輛',400);c.seen=1;continue} // 從跳台飛得夠高才過得去
    if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
-   if(!safe()){crash(c.charge&&!c.passed?'被後方快車撞上':c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
+   if(!safe()){crash(c.k==='rbike'?'撞進公路車隊':c.pile?'撞上追撞事故':c.charge&&!c.passed?'被後方快車撞上':c.k==='obike'&&c.v>0?'追撞重機':c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
   if(!c.seen&&abs(d)<c.hl+1){c.mg=min(c.mg??9,e-c.hw);if(G.on||abs(G.sl)>.4)c.mgS=1} // 記錄整段錯車過程的最近距離
   if(c.rearFast){
    if(d>c.hl*.6){c.passed=true;if(!c.seen){c.seen=1;nearMiss(c)}}}
