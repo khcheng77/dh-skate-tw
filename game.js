@@ -3727,7 +3727,7 @@ function trySpawnRB(){
  if(G.s>rbWait){rbOpp=!rbOpp;rbWait=G.s+260} // 等太久就換方向
  const opp=rbOpp,rows=EZ.on?3:3+floor(Math.random()*3),len=(rows-1)*TUNE.rbRowGap,s=G.s+325;
  const busy=cars.some(o=>o.k!=='rock'&&(o.v>0)!==opp&&o.v!==0&&o.s+o.hl>s-14&&o.s-o.hl<s+len+14)||rbGroups.length>1||passPair||workSys.zones.some(z=>rbMeetsWork(s,opp?-1:1,z.s-6,z.end)||rbMeetsWork(s+len,opp?-1:1,z.s-6,z.end))
-  ||(opp?willOncomingHitPack(s,-TUNE.rbV,true):bikePacks.some(pk=>pk.sHead>s-190&&pk.sTail<s+len+190)||wantBikePackSoon()||reservedForUpcomingPack(s,false)||cars.some(o=>o.rearFast||o.pileT));
+  ||(opp?willOncomingHitPack(s,-TUNE.rbV,true)||cars.some(o=>o.rearFast&&!o.passed||o.gaveUp&&o.s>G.s-40):bikePacks.some(pk=>pk.sHead>s-190&&pk.sTail<s+len+190)||wantBikePackSoon()||reservedForUpcomingPack(s,false)||cars.some(o=>o.rearFast||o.pileT));
  if(busy){if(opp)nextOpp=max(nextOpp,s+len+20);else nextCar=max(nextCar,s+len+20);nextRB=G.s+3;return} // 先讓出空位
  rbOpp=null;
  const gp={v:TUNE.rbV+(Math.random()-.5)*1.6,spd:0,sg:opp?-1:1,list:[],scored:false};gp.spd=gp.v;
@@ -4534,6 +4534,8 @@ function canPlanPile(s,seg){
  return ahead>max(TUNE.pileMinAhead,G.v*TUNE.pileReactT)+6&&ahead<125&&(seg?hs<seg.b-45:!overlapsDiv(hs-40,hs+60));
 }
 // 玩家是否擋住後方快車。四車道看內側車道，一般路段看是否佔住車道中間
+// 前方很快會遇到對向公路車隊或施工處時，不安排逼車：玩家沒有地方可以讓
+const noRoomToYield=()=>rbGroups.some(gp=>gp.sg<0&&gp.list.some(c=>!c.gone&&c.s>G.s-15))||workSys.zones.some(z=>z.end>G.s-5&&z.s-G.s<max(160,G.v*10));
 const rfBlocks=c=>c.road?G.x<TUNE.tailYieldR&&G.x>TUNE.tailYieldL:G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX;
 // 一般路段的逼車：全程隨機出現
 function trySpawnTail(){
@@ -4567,6 +4569,7 @@ function trySpawnRearFast(){
  if(G.auto||G.dead||EZ.on)return;
  const seg=divFullSeg(G.s);
  if(seg&&G.s>seg.b-TUNE.divMergeNoSpawn-15)return;
+ if(noRoomToYield())return;
  if(G.s-G.d0<TUNE.divRearFastStartS||G.s<nextRearFastS||G.s-lastRearFastS<TUNE.divRearFastGap)return;
  if(cars.some(c=>c.rearFast&&!c.passed||c.k==='rbike'&&c.v>0&&c.s>G.s-70&&c.s<G.s+170||c.pile&&c.s>G.s-TUNE.divRearFastSpawnBack-20&&c.s<G.s+220||c.pileT))return; // 前面有事故時不再來一台
  if(bikePacks.some(pk=>pk.sHead>=G.s-TUNE.divRearFastPackMargin&&pk.sTail<=G.s+TUNE.divRearFastPackMargin))return; // 車隊在玩家前後 150m 內時，不生成後方快車
