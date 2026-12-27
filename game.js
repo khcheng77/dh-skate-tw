@@ -132,8 +132,6 @@ const TUNE={
   plantClearScan:56,          // 植物淨空沿線檢查半寬（m，涵蓋急彎內側大型樹冠）
   // 階段 3 第 2 批：人物、車輛、重機細緻化與防穿模
   clothWindSpeedRef:24,       // 衣物下襬與袖口受風吹動達滿幅的參考速度（m/s）
-  clothHemFlutter:0.032,      // 高速時上衣下襬最大波浪擺幅（m）
-  clothCuffFlutter:0.015,     // 高速時袖口最大波浪擺幅（m）
   clothWindFreq:22,           // 衣物風吹抖動頻率（rad/s）
   vehBrakeDecelThresh:0.42,   // 車輛煞車燈亮起的減速度門檻（m/s^2）
   vehBrakeSpeedDrop:0.45,     // 車輛低於巡航速度此值時亮煞車燈（m/s）
@@ -150,8 +148,6 @@ const TUNE={
   riderArmMax:.13,            // 手部落後的最大距離（m）
   riderSway:.02,              // 身體自然晃動的幅度（m）
   riderFlinchT:.5,            // 驚險閃過時縮身的時間（秒）
-  riderHemLoose:.022,         // 上衣下襬放寬量（m）
-  clothHemFlutter3:0.012,     // 修正後上衣下襬微幅受風抖動（貼合臀部不張開成空桶）
   glassBaseTint:0.78,         // 車窗天空反射強度倍率（保留深色玻璃質感不變灰米色）
   glassFresMin:0.09,          // 車窗正面基礎反射率
   glassFresRange:0.34,        // 車窗掠射角額外反射率上限（避免側面全變天空色）
@@ -6491,6 +6487,113 @@ function makeSlideGlove(ma){
  return grp;
 }
 
+/* ---------- 主角身體：上衣（連袖）、褲子（連骨盆與雙腿）、手臂各是一整片連續曲面 ----------
+   開機時用距離場捏出立體形狀（肩背、腰身、膝蓋、褲管堆疊與衣摺），再由骨骼帶動變形。
+   身體座標：X 指向前腳側肩膀、Y 沿背脊往上、Z 指向胸口；原點在髖部中心。 */
+const RB_BIND=(()=>{const n=(x,y,z)=>new V3(x,y,z).normalize(),B={sh:[],el:[],ha:[],th:[],kn:[],an:[],dU:[],dF:[],dT:[],dS:[]};
+ for(const s of[1,-1]){
+  const sh=new V3(.185*s,.49,-.005),dU=n(.66*s,-.75,.05),dF=n(.6*s,-.72,.34),el=sh.clone().addScaledVector(dU,.31),ha=el.clone().addScaledVector(dF,.285);
+  const th=new V3(.082*s,-.03,0),dT=n(.2*s,-.76,.62),dS=n(.04*s,-.92,-.38),kn=th.clone().addScaledVector(dT,.44),an=kn.clone().addScaledVector(dS,.385);
+  B.sh.push(sh);B.el.push(el);B.ha.push(ha);B.th.push(th);B.kn.push(kn);B.an.push(an);B.dU.push(dU);B.dF.push(dF);B.dT.push(dT);B.dS.push(dS)}
+ return B})();
+function bodyGeos(){
+ const B=RB_BIND,smin=(a,b,k)=>{const h=max(k-abs(a-b),0)/k;return min(a,b)-h*h*k*.25},smax=(a,b,k)=>-smin(-a,-b,k);
+ const crv=(T_,x)=>{let i=1;while(i<T_.length-1&&x>T_[i][0])i++;const a=T_[i-1],b=T_[i],t=sm(a[0],b[0],x);return a.map((v,q)=>lerp(v,b[q],t))};
+ const o={t:0,d:0,x:0,y:0,z:0};
+ const seg=(x,y,z,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,L=dx*dx+dy*dy+dz*dz,u=((x-a.x)*dx+(y-a.y)*dy+(z-a.z)*dz)/L,t=clamp(u,0,1);o.u=u;o.t=t;o.x=x-a.x-dx*t;o.y=y-a.y-dy*t;o.z=z-a.z-dz*t;return o.d=Math.hypot(o.x,o.y,o.z)};
+ const ell=(x,y,z,cx,cy,cz,rx,ry,rz)=>{const a=(x-cx)/rx,b=(y-cy)/ry,c=(z-cz)/rz;return(sqrt(a*a+b*b+c*c)-1)*min(rx,ry,rz)};
+ const fold=v=>{const s=1-abs(sin(v));return s*s}; // 尖谷圓峰，像布料的摺
+ // 軀幹各高度：[y, 半寬, 前厚, 後厚]
+ const TOR=[[-.13,.212,.172,.208],[-.03,.204,.166,.19],[.09,.176,.144,.142],[.22,.176,.142,.122],[.34,.196,.145,.13],[.43,.186,.118,.122],[.5,.13,.088,.1],[.56,.078,.076,.08],[.62,.068,.07,.072]];
+ const SLV=[[0,.092],[.35,.086],[.7,.079],[1,.087]],SL=.95;
+ const torso=(x,y,z)=>{const r=crv(TOR,y),zz=z>0?z/r[2]:z/r[3],e=z>0?2.2:2.7,q=(abs(x/r[1])**e+abs(zz)**e)**(1/e);
+  let d=(q-1)*min(r[1],r[2],r[3])*.92;
+  for(const s of[1,-1])d=smin(d,ell(x,y,z,.09*s,.385,-.082,.075,.105,.062),.05); // 肩胛
+  const a=Math.atan2(x,z),h=sm(.16,-.08,y);
+  d+=.013*h*(fold(a*2.5+.8+y*3)-.35)+.011*sm(.02,.1,y)*sm(.33,.2,y)*(fold(y*24+abs(x)*9+noise(x*7+3,z*7)*3.2)-.4)*(z<0?1:.8);
+  d+=.007*sm(.25,.38,y)*(fold(abs(x)*17-y*15+noise(y*6,z*5+9)*2)-.4);
+  return d};
+ const sleeve=(x,y,z,i)=>{const d=seg(x,y,z,B.sh[i],B.el[i]),t=clamp(o.u,0,1);return d-crv(SLV,t/SL)[1]+.012*sm(.2,.45,t)*sm(1,.84,t)*(fold(t*9.5+Math.atan2(o.z,o.y)*.9+i)-.4)};
+ const shirt=(x,y,z)=>{const i=x>0?0:1,t=torso(x,y,z);let s=sleeve(x,y,z,i);const cu=((x-B.sh[i].x)*B.dU[i].x+(y-B.sh[i].y)*B.dU[i].y+(z-B.sh[i].z)*B.dU[i].z)-.31*SL;s=smax(s,cu,.012);
+  return smax(smax(smin(t,s,.075),-.115-y,.012),y-.585,.012)};
+ const THI=[[0,.112],[.3,.103],[.7,.083],[.92,.074],[1,.072]],SHI=[[0,.072],[.12,.069],[.34,.075],[.65,.062],[.86,.06],[1,.069]];
+ const leg=(x,y,z,i)=>{const a=seg(x,y,z,B.th[i],B.kn[i])-crv(THI,o.t)[1]+.011*(sm(.72,.95,o.t)*(o.z<0?1:.25)*(fold(o.t*22)-.4)+sm(.45,.05,o.t)*(fold(o.t*10+abs(x)*22)-.4));
+  const b=seg(x,y,z,B.kn[i],B.an[i])-crv(SHI,o.t)[1]+.012*(sm(.62,.9,o.t)*(fold(o.t*19+Math.atan2(o.x,o.z)*.7)-.4)+sm(.3,.08,o.t)*(o.z<0?1:.1)*(fold(o.t*21)-.4));
+  let d=smin(a,b,.035);d=smin(d,ell(x,y,z,B.kn[i].x,B.kn[i].y+.012,B.kn[i].z+.016,.052,.058,.056),.03);
+  const e=(x-B.an[i].x)*B.dS[i].x+(y-B.an[i].y)*B.dS[i].y+(z-B.an[i].z)*B.dS[i].z;return smax(d,e-.012,.012)};
+ const pants=(x,y,z)=>{let d=ell(x,y,z,0,.0,-.005,.172,.15,.138);for(const s of[1,-1])d=smin(d,ell(x,y,z,.076*s,-.06,-.062,.09,.1,.086),.045);
+  return smax(smin(d,smin(leg(x,y,z,0),leg(x,y,z,1),.022),.06)+.03*sm(-.12,-.05,y)*(z<.06?1:.3),y-.1,.012)};
+ const ARM=[[0,.053],[.6,.048],[.92,.041],[1,.042]],FOR=[[0,.042],[.28,.049],[.6,.04],[.88,.03],[1,.031]];
+ const arm=(x,y,z)=>{const i=x>0?0:1,a=seg(x,y,z,B.sh[i],B.el[i])-crv(ARM,o.t)[1],u=o.u,b=seg(x,y,z,B.el[i],B.ha[i])-crv(FOR,o.t)[1]*(1+.1*Math.sign(o.x*B.dF[i].z)*0);
+  return smax(smin(a,b,.03),(.55-u)*.31,.01)};
+ // 蒙皮權重：骨頭 0 骨盆 1 胸 2,3 上臂 4,5 前臂 6,7 大腿 8,9 小腿 10 衣襬
+ const pr=(x,y,z,a,d)=>(x-a.x)*d.x+(y-a.y)*d.y+(z-a.z)*d.z;
+ const wShirt=(x,y,z)=>{const i=x>0?0:1,A=sm(-.035,.035,torso(x,y,z)-sleeve(x,y,z,i))*sm(-.09,.09,pr(x,y,z,B.sh[i],B.dU[i])),c=sm(.04,.36,y),h=sm(.06,-.08,y)*.85;
+  return[[0,(1-A)*(1-c)*(1-h)],[1,(1-A)*c],[2+i,A],[10,(1-A)*(1-c)*h]]};
+ const wPants=(x,y,z)=>{const T_=[0,1].map(i=>min(seg(x,y,z,B.th[i],B.kn[i])-.1,seg(x,y,z,B.kn[i],B.an[i])-.08)),f=sm(-.03,.03,T_[1]-T_[0]),W=[];let s=0;
+  for(const i of[0,1]){const q=(i?1-f:f)*sm(-.05,.13,pr(x,y,z,B.th[i],B.dT[i])+.02),k=sm(-.065,.065,(pr(x,y,z,B.kn[i],B.dS[i])+pr(x,y,z,B.kn[i],B.dT[i]))*.5);W.push([6+i,q*(1-k)],[8+i,q*k]);s+=q}
+  W.push([0,1-s]);return W};
+ const wArm=(x,y,z)=>{const i=x>0?0:1,k=sm(-.035,.035,(pr(x,y,z,B.el[i],B.dU[i])+pr(x,y,z,B.el[i],B.dF[i]))*.5);return[[2+i,1-k],[4+i,k]]};
+ // 距離場 → 網格（每格一個頂點，再貼回表面）
+ const mesh=(f,lo,hi,h,wf,tint)=>{
+  const n=[0,1,2].map(i=>Math.ceil((hi[i]-lo[i])/h)+1),X=n[0],Y=n[1],Z=n[2],D=new Float32Array(X*Y*Z),id=(i,j,k)=>i+X*(j+Y*k);
+  for(let k=0;k<Z;k++)for(let j=0;j<Y;j++){let skip=0;for(let i=0;i<X;i++){if(skip>0){skip--;D[id(i,j,k)]=1;continue}const d=f(lo[0]+i*h,lo[1]+j*h,lo[2]+k*h);D[id(i,j,k)]=d;if(d>h*5)skip=floor(d/h*.5)-1}}
+  const V=new Int32Array(X*Y*Z).fill(-1),P=[],I=[];
+  for(let k=0;k<Z-1;k++)for(let j=0;j<Y-1;j++)for(let i=0;i<X-1;i++){
+   let c=0,x=0,y=0,z=0;const e=(a,b)=>{const p=D[id(i+(a&1),j+(a>>1&1),k+(a>>2))],q=D[id(i+(b&1),j+(b>>1&1),k+(b>>2))];if(p<0===q<0)return;const t=p/(p-q);x+=lerp(a&1,b&1,t);y+=lerp(a>>1&1,b>>1&1,t);z+=lerp(a>>2,b>>2,t);c++};
+   for(let a=0;a<8;a++)for(const m of[1,2,4])if(!(a&m))e(a,a|m);
+   if(c){V[id(i,j,k)]=P.length/3;P.push(lo[0]+(i+x/c)*h,lo[1]+(j+y/c)*h,lo[2]+(k+z/c)*h)}}
+  const q=(a,b,c,d,s)=>{if(a<0||b<0||c<0||d<0)return;s?I.push(a,b,c,a,c,d):I.push(a,c,b,a,d,c)};
+  for(let k=1;k<Z-1;k++)for(let j=1;j<Y-1;j++)for(let i=1;i<X-1;i++){const s=D[id(i,j,k)]<0;
+   if(s!==D[id(i+1,j,k)]<0)q(V[id(i,j-1,k-1)],V[id(i,j,k-1)],V[id(i,j,k)],V[id(i,j-1,k)],s);
+   if(s!==D[id(i,j+1,k)]<0)q(V[id(i-1,j,k-1)],V[id(i-1,j,k)],V[id(i,j,k)],V[id(i,j,k-1)],s);
+   if(s!==D[id(i,j,k+1)]<0)q(V[id(i-1,j-1,k)],V[id(i,j-1,k)],V[id(i,j,k)],V[id(i-1,j,k)],s)}
+  const N=[],C=[],SI=[],SW=[],g=[0,0,0],e=.004;
+  const grad=(x,y,z)=>{g[0]=f(x+e,y,z)-f(x-e,y,z);g[1]=f(x,y+e,z)-f(x,y-e,z);g[2]=f(x,y,z+e)-f(x,y,z-e);const l=Math.hypot(...g)||1;g[0]/=l;g[1]/=l;g[2]/=l;return l/(2*e)};
+  for(let v=0;v<P.length;v+=3){
+   let x=P[v],y=P[v+1],z=P[v+2],l=grad(x,y,z);const d=clamp(f(x,y,z)/max(l,.5),-h*.6,h*.6);x-=g[0]*d;y-=g[1]*d;z-=g[2]*d;P[v]=x;P[v+1]=y;P[v+2]=z;grad(x,y,z);N.push(...g);
+   const ao=clamp(f(x+g[0]*.03,y+g[1]*.03,z+g[2]*.03)/.03,0,1)*.6+clamp(f(x+g[0]*.09,y+g[1]*.09,z+g[2]*.09)/.09,0,1)*.4;C.push(...tint(x,y,z,g,lerp(.42,1,clamp(ao*1.15-.1,0,1))));
+   const W=wf(x,y,z).sort((a,b)=>b[1]-a[1]).slice(0,4),s=W.reduce((a,b)=>a+b[1],0)||1;for(let i=0;i<4;i++){SI.push(W[i]?W[i][0]:0);SW.push(W[i]?W[i][1]/s:0)}}
+  const G_=new T.BufferGeometry(),A=(k,a,s,U)=>G_.setAttribute(k,U?new T.Uint16BufferAttribute(a,s):new T.Float32BufferAttribute(a,s));
+  A('position',P,3);A('normal',N,3);A('color',C,3);A('skinIndex',SI,4,1);A('skinWeight',SW,4);G_.setIndex(I);return G_};
+ const mix=(c,k)=>[c[0]*k,c[1]*k,c[2]*k],cS=new T.Color('#f0563a').toArray(),cT=new T.Color('#c8392a').toArray(),cP=new T.Color('#3f68ad').toArray(),cK=new T.Color('#d99a72').toArray(),cH=new T.Color('#b8683f').toArray();
+ const tS=(x,y,z,g_,k)=>{const i=x>0?0:1,nr=seg(x,y,z,B.sh[i],B.el[i])<.13,u=nr?pr(x,y,z,B.sh[i],B.dU[i]):0,cu=u>.31*SL-.004&&g_[0]*B.dU[i].x+g_[1]*B.dU[i].y+g_[2]*B.dU[i].z>.75,trim=(u>.31*SL-.03&&torso(x,y,z)>.02)||y>.545||y<-.095;
+  return mix(trim?cT:cS,cu||y<-.105&&g_[1]<-.75?.22:k*(.94+.1*noise(x*16+5,y*16+z*9)))};
+ const tP=(x,y,z,g_,k)=>{let f=.88+.2*noise(x*12+2,y*12+z*8);for(const i of[0,1])f+=.16*sm(.1,0,Math.hypot(x-B.kn[i].x,y-B.kn[i].y,z-B.kn[i].z-.07));return mix(cP,k*f)};
+ const tA=(x,y,z,g_,k)=>{const i=x>0?0:1,q=sm(.05,.0,Math.hypot(x-B.el[i].x,y-B.el[i].y,z-B.el[i].z+.04));return cK.map((v,n)=>lerp(v,cH[n],q*.5)*k*(1-.1*sm(.2,-.6,g_[1])))};
+ return{shirt:mesh(shirt,[-.46,-.15,-.25],[.46,.62,.24],.0185,wShirt,tS),pants:mesh(pants,[-.32,-.78,-.21],[.32,.13,.42],.0205,wPants,tP),arms:mesh(arm,[-.68,-.04,-.12],[.68,.42,.22],.0155,wArm,tA)};
+}
+function makeBody(fig,ma){
+ const g=bodyGeos(),bones=[];for(let i=0;i<11;i++){const b=new T.Bone();b.matrixAutoUpdate=false;fig.add(b);bones.push(b)}
+ const sk_=new T.Skeleton(bones,bones.map(()=>new T.Matrix4())),out={bones};
+ for(const k of['shirt','pants','arms']){const m=new T.SkinnedMesh(g[k],ma[k]);m.castShadow=m.receiveShadow=true;m.frustumCulled=false;fig.add(m);m.bind(sk_,new T.Matrix4());out[k]=m}
+ return out;
+}
+const _bq=[0,1,2,3,4,5].map(()=>new T.Quaternion()),_bM=new T.Matrix4(),_bS=new T.Matrix4(),_bX=new V3(),_bY=new V3(),_bZ=new V3(),_bA=new V3(),_bB=new V3(),_bC=new V3(),_bD=new V3(),_bE=new V3(),_bW=new V3(),_bQ=new T.Quaternion();
+// 骨頭 b：由身體座標的 o0（方向 d0、長 L0）對到目前的 o1→e1；骨長不同時只沿骨頭方向伸縮。qp 是上一節的旋轉，結果寫回 q
+function setLimb(b,o0,d0,L0,o1,e1,qp,q){
+ _bC.subVectors(e1,o1);const L=_bC.length()||1;_bC.divideScalar(L);_bD.copy(d0).applyQuaternion(qp);_bQ.setFromUnitVectors(_bD,_bC);q.copy(_bQ).multiply(qp);
+ const s=L/L0-1,{x,y,z}=d0,m=b.matrix;
+ _bS.set(1+s*x*x,s*x*y,s*x*z,0,s*x*y,1+s*y*y,s*y*z,0,s*x*z,s*y*z,1+s*z*z,0,0,0,0,1);
+ m.makeRotationFromQuaternion(q).multiply(_bS);_bE.copy(o0).negate().applyMatrix4(m);m.setPosition(_bE.x+o1.x,_bE.y+o1.y,_bE.z+o1.z);
+}
+function setRigid(b,q,o0,o1){const m=b.matrix;m.makeRotationFromQuaternion(q);_bE.copy(o0).negate().applyMatrix4(m);m.setPosition(_bE.x+o1.x,_bE.y+o1.y,_bE.z+o1.z)}
+const _bO=new V3(),_bCh=new V3(0,.5,0),_bHm=new V3(0,.04,0);
+function poseBody(J,shMid,ax,wind){
+ const B=RB_BIND,b=sk.body.bones,[fF,fB,kF,kB,hip,,,sF,sB,eF,eB,hF,hB]=J,qC=_bq[0],qP=_bq[1],qA=_bq[2],qB=_bq[3];
+ // 胸：肩線與背脊；骨盆：肩線與兩腳連線的平均，背脊與垂直的平均
+ _bY.subVectors(shMid,hip).normalize();_bX.copy(ax).addScaledVector(_bY,-ax.dot(_bY)).normalize();_bZ.crossVectors(_bX,_bY);qC.setFromRotationMatrix(_bM.makeBasis(_bX,_bY,_bZ));
+ _bW.subVectors(fF,fB).normalize().add(ax);_bY.lerp(UP,.45).normalize();_bX.copy(_bW).addScaledVector(_bY,-_bW.dot(_bY)).normalize();_bZ.crossVectors(_bX,_bY);qP.setFromRotationMatrix(_bM.makeBasis(_bX,_bY,_bZ));
+ setRigid(b[0],qP,_bO,hip);setRigid(b[1],qC,_bCh,shMid);
+ // 衣襬被風帶著輕輕擺
+ const t=sk.mo.tm;_bQ.setFromAxisAngle(_bA.set(1,0,0),(.05+.045*sin(t*TUNE.clothWindFreq*.6)+.03*sin(t*TUNE.clothWindFreq*.93+1))*wind);_bB.copy(_bHm).applyQuaternion(qP).add(hip);qA.copy(qP).multiply(_bQ);setRigid(b[10],qA,_bHm,_bB);
+ for(let i=0;i<2;i++){
+  const S=i?sB:sF,E=i?eB:eF,H=i?hB:hF,K=i?kB:kF,F=i?fB:fF;
+  setLimb(b[2+i],B.sh[i],B.dU[i],.31,S,E,qC,qA);setLimb(b[4+i],B.el[i],B.dF[i],.285,E,H,qA,qB);
+  _bA.copy(B.th[i]).applyQuaternion(qP).add(hip);_bW.copy(F).addScaledVector(UP,.022);
+  setLimb(b[6+i],B.th[i],B.dT[i],.44,_bA,K,qP,qA);setLimb(b[8+i],B.kn[i],B.dS[i],.385,K,_bW,qA,qB);
+ }
+}
 // 安全帽下緣露出的頭髮：後腦與兩側，下緣長短不一
 function makeHairGeo(){
  const N=22,M_=4,P=[],I=[],r=rng(515);
@@ -6517,7 +6620,7 @@ function makePack(ma){
  add(new T.BoxGeometry(.15,.014,.012),ma.refl,0,-.035,.187);
  add(new T.TorusGeometry(.026,.007,5,10,PI),ma.blk,0,.215,.05);
  for(const x of[-.085,.085]){
-  const c=new T.CatmullRomCurve3([[x,.15,.02],[x*1.12,.2,-.07],[x*1.18,.15,-.215],[x*1.3,.0,-.295],[x*2.15,-.1,-.25],[x*2.5,-.155,-.12],[x*1.35,-.165,.04]].map(v=>new V3(...v)));
+  const c=new T.CatmullRomCurve3([[x,.19,.02],[x*1.05,.262,-.1],[x*1.1,.205,-.232],[x*1.18,.09,-.283],[x*1.3,-.01,-.297],[x*2.15,-.1,-.25],[x*2.5,-.155,-.12],[x*1.35,-.165,.04]].map(v=>new V3(...v)));
   const q=new T.TubeGeometry(c,18,.017,5),e=new T.Mesh(q,ma.blk);e.castShadow=true;o.add(e);
  }
  return o;
@@ -6638,16 +6741,9 @@ function skater(){
   }
  }
  // 連續平滑人體曲面（完全取代舊分段圓柱與球體）
- const torso=makeLoftMesh(10,26,ma.shirt,true,true);
- const pelvis=makeLoftMesh(10,16,ma.pant,true,true);
- const legF=makeLoftMesh(15,12,ma.pant,true,true);
- const legB=makeLoftMesh(15,12,ma.pant,true,true);
- const slvF=makeLoftMesh(7,12,ma.shirt,true,false);
- const slvB=makeLoftMesh(7,12,ma.shirt,true,false);
- const armF=makeLoftMesh(7,10,ma.skin,true,true);
- const armB=makeLoftMesh(7,10,ma.skin,true,true);
+ const body=makeBody(fig,{shirt:litStd({vertexColors:true,roughness:.84,metalness:0}),pants:litStd({vertexColors:true,roughness:.86,metalness:0}),arms:litStd({vertexColors:true,roughness:.62,metalness:0})});
  const neck=makeLoftMesh(5,10,ma.skin,true,true);
- fig.add(torso,pelvis,legF,legB,slvF,slvB,armF,armB,neck);
+ fig.add(neck);
  // 滑板鞋與下坡磨塊手套
  const shoes=[makeSkateShoe(ma),makeSkateShoe(ma)];
  shoes[0].userData={a:0};shoes[1].userData={a:1};
@@ -6670,132 +6766,10 @@ function skater(){
  // 下巴扣帶
  const chin=new T.Mesh(new T.TorusGeometry(.088,.007,6,14,PI),ma.blk);chin.rotation.z=PI;chin.position.set(0,-.028,-.01);head.add(chin);
  scene.add(g);
- sk={g,tilt,lean,fig,deck,wheels,torso,pelvis,legF,legB,slvF,slvB,armF,armB,neck,shoes,gloves,head,pack,mo:newMo(),j:POSE.carve.slice()};
+ sk={g,tilt,lean,fig,deck,wheels,body,neck,shoes,gloves,head,pack,mo:newMo(),j:POSE.carve.slice()};
 }
 const va=new V3(),vb=new V3(),vc=new V3(),vd=new V3(),UP=new V3(0,1,0);
 const _lD1=new V3(),_lD2=new V3(),_lBnd=new V3(),_lA=new V3(),_lB=new V3();
-// 兩段式大腿＋小腿彎折管狀曲面：大腿較粗、膝蓋有明確彎折與髕骨輪廓、小腿較細帶腿肚弧度
-function updateLegLoft(mesh,hipPt,kneePt,ankPt,refAxis){
- const{rings,segs,capS,capE}=mesh.userData;
- const pos=mesh.geometry.attributes.position.array;
- _lD1.subVectors(kneePt,hipPt);const L1=_lD1.length();if(L1>1e-5)_lD1.divideScalar(L1);else _lD1.set(0,-1,0);
- _lD2.subVectors(ankPt,kneePt);const L2=_lD2.length();if(L2>1e-5)_lD2.divideScalar(L2);else _lD2.set(0,-1,0);
- const fil=min(.072,L1*.26,L2*.26);
- _lA.copy(kneePt).addScaledVector(_lD1,-fil);
- _lB.copy(kneePt).addScaledVector(_lD2,fil);
- _lBnd.subVectors(_lD1,_lD2);
- const bLen=_lBnd.length();if(bLen>1e-4)_lBnd.divideScalar(bLen);else _lBnd.set(1,0,0);
- let hasU=false;
- for(let ri=0;ri<rings;ri++){
-  const f=ri/max(1,rings-1);
-  if(f<.40){
-   const u=f/.40;
-   _pA.lerpVectors(hipPt,_lA,u);
-   _tV.copy(_lD1);
-  }else if(f<=.60){
-   const u=(f-.40)/.20;
-   evalQuadSpline(_pA,_lA,kneePt,_lB,u);
-   evalQuadTang(_tV,_lA,kneePt,_lB,u);
-  }else{
-   const u=(f-.60)/.40;
-   _pA.lerpVectors(_lB,ankPt,u);
-   _tV.copy(_lD2);
-  }
-  if(!hasU){
-   _uV.copy(refAxis).addScaledVector(_tV,-refAxis.dot(_tV));
-   if(_uV.lengthSq()<1e-5)_uV.set(1,0,0).addScaledVector(_tV,-_tV.x);
-   if(_uV.lengthSq()<1e-5)_uV.set(0,0,1).addScaledVector(_tV,-_tV.z);
-   _uV.normalize();hasU=true;
-  }else{
-   _uV.addScaledVector(_tV,-_uV.dot(_tV));
-   if(_uV.lengthSq()<1e-5)_uV.set(1,0,0);
-   _uV.normalize();
-  }
-  _vV.crossVectors(_tV,_uV).normalize();
-  // 大腿粗實（0.112→0.082）、膝蓋收斂略前凸（0.072）、小腿明顯較細（0.066→腿肚微隆0.071→腳踝0.055）
-  let rx,rz,kneeBias=0,calfBias=0;
-  if(f<.40){
-   const u=f/.40;
-   rx=lerp(.108,.078,Math.pow(u,1.15));
-   rz=lerp(.118,.082,Math.pow(u,1.15));
-  }else if(f<=.60){
-   const u=(f-.40)/.20,kMid=sin(u*PI);
-   rx=lerp(.078,.066,u)+.004*kMid;
-   rz=lerp(.082,.069,u)+.006*kMid;
-   kneeBias=.010*kMid;
-  }else{
-   const u=(f-.60)/.40,calf=sin(clamp(u/.72,0,1)*PI);
-   rx=lerp(.066,.054,u)+.006*calf;
-   rz=lerp(.068,.057,u)+.011*calf;
-   calfBias=-.009*calf;
-  }
-  for(let si=0;si<segs;si++){
-   const ang=si/segs*2*PI,ca=cos(ang),sa=sin(ang);
-   const dx=_uV.x*rx*ca+_vV.x*rz*sa,dy=_uV.y*rx*ca+_vV.y*rz*sa,dz=_uV.z*rx*ca+_vV.z*rz*sa;
-   const rLen=Math.hypot(dx,dy,dz)||1;
-   const fDot=(dx*_lBnd.x+dy*_lBnd.y+dz*_lBnd.z)/rLen;
-   const shift=(kneeBias*max(0,fDot))+(calfBias*max(0,-fDot));
-   const o=(ri*segs+si)*3;
-   pos[o]=_pA.x+dx+_lBnd.x*shift;
-   pos[o+1]=_pA.y+dy+_lBnd.y*shift;
-   pos[o+2]=_pA.z+dz+_lBnd.z*shift;
-  }
-  if(ri===0&&capS>=0){pos[capS*3]=_pA.x;pos[capS*3+1]=_pA.y;pos[capS*3+2]=_pA.z}
-  if(ri===rings-1&&capE>=0){pos[capE*3]=_pA.x;pos[capE*3+1]=_pA.y;pos[capE*3+2]=_pA.z}
- }
- mesh.geometry.attributes.position.needsUpdate=true;
- mesh.geometry.computeVertexNormals();
-}
-// 完整圓潤骨盆／臀部：向上銜接腰身藏入上衣下襬，向下圓滑包覆兩側大腿根部，絕無空洞圓管斷端
-function updateHipPelvis(mesh,pHip,pCh,pKF,pKB,shAxis){
- const{rings,segs,capS,capE}=mesh.userData;
- const pos=mesh.geometry.attributes.position.array;
- const km=_p2.copy(pKF).add(pKB).multiplyScalar(.5);
- _lBnd.subVectors(pHip,km);_lBnd.y*=.35;
- if(_lBnd.lengthSq()<1e-5)_lBnd.set(-1,0,0);else _lBnd.normalize();
- const pTop=_p0.copy(pHip).lerp(pCh,.26);
- const pMid=_p1.copy(pHip).addScaledVector(UP,-.035);
- const pBot=_lA.copy(pHip).addScaledVector(UP,-.155).lerp(km,.06);
- let hasU=false;
- for(let ri=0;ri<rings;ri++){
-  const f=ri/max(1,rings-1);
-  evalQuadSpline(_pA,pBot,pMid,pTop,f);
-  evalQuadTang(_tV,pBot,pMid,pTop,f);
-  if(!hasU){
-   _uV.copy(shAxis).addScaledVector(_tV,-shAxis.dot(_tV));
-   if(_uV.lengthSq()<1e-5)_uV.set(0,0,-1).addScaledVector(_tV,-_tV.z);
-   _uV.normalize();hasU=true;
-  }else{
-   _uV.addScaledVector(_tV,-_uV.dot(_tV));
-   if(_uV.lengthSq()<1e-5)_uV.set(0,0,-1);
-   _uV.normalize();
-  }
-  _vV.crossVectors(_tV,_uV).normalize();
-  // 底部平滑收圓成褲襠（無平底管口）→ 中段豐滿臀圍 → 上段收腰貼進紅上衣內
-  const dome=Math.pow(sin(clamp(f/.72,0,1)*PI*.5),.58);
-  const waistT=sm(.55,1,f);
-  const rx=lerp(lerp(.048,.172,dome),.152,waistT);
-  const rz=lerp(lerp(.042,.152,dome),.130,waistT);
-  const gluteAmt=sin(clamp((f-.06)/.78,0,1)*PI)*.032;
-  for(let si=0;si<segs;si++){
-   const ang=si/segs*2*PI,ca=cos(ang),sa=sin(ang);
-   let dx=_uV.x*rx*ca+_vV.x*rz*sa,dy=_uV.y*rx*ca+_vV.y*rz*sa,dz=_uV.z*rx*ca+_vV.z*rz*sa;
-   // 背面雙臀曲線微隆，從後方低蹲視角看更飽滿自然
-   const rLen=Math.hypot(dx,dy,dz)||1;
-   const bDot=max(0,(dx*_lBnd.x+dy*_lBnd.y+dz*_lBnd.z)/rLen);
-   const lobe=.72+.28*Math.cos(2*ang);
-   const push=gluteAmt*bDot*bDot*lobe;
-   const o=(ri*segs+si)*3;
-   pos[o]=_pA.x+dx+_lBnd.x*push;
-   pos[o+1]=_pA.y+dy+_lBnd.y*push;
-   pos[o+2]=_pA.z+dz+_lBnd.z*push;
-  }
-  if(ri===0&&capS>=0){pos[capS*3]=_pA.x;pos[capS*3+1]=_pA.y;pos[capS*3+2]=_pA.z}
-  if(ri===rings-1&&capE>=0){pos[capE*3]=_pA.x;pos[capE*3+1]=_pA.y;pos[capE*3+2]=_pA.z}
- }
- mesh.geometry.attributes.position.needsUpdate=true;
- mesh.geometry.computeVertexNormals();
-}
 function pose(tk,sl,wob,wobAmt=0,dt=0){
  const j=sk.j,S=sl>0?POSE.toe:POSE.heel,a=abs(sl);
  for(let i=0;i<j.length;i++)j[i]=lerp(lerp(POSE.carve[i],POSE.tuck[i],tk),S[i],a);
@@ -6819,45 +6793,9 @@ function pose(tk,sl,wob,wobAmt=0,dt=0){
  const shAxis=va.subVectors(pSF,pSB);
  if(shAxis.lengthSq()<1e-5)shAxis.set(0,0,-1);else shAxis.normalize();
  const shMid=vb.addVectors(pSF,pSB).multiplyScalar(.5);
- // 1. 貼合腰臀的紅上衣（下襬緊貼完整臀部不張開成空錐，僅保留細微布料受風波紋）
- const hemPt=_p0.copy(pHip).lerp(pCh,.08);
- const midTorso=_p1.copy(pHip).lerp(pCh,.58);
- const colPt=_p2.copy(shMid).lerp(pHd,.46);
- const hemFl=TUNE.clothHemFlutter3*wind;
- updateSplineLoft(sk.torso,hemPt,midTorso,colPt,f=>{
-  const lo=TUNE.riderHemLoose*sm(.5,0,f),rx=lo+(f<.18?lerp(.168,.158,f/.18):f<.76?lerp(.158,.212,(f-.18)/.58):lerp(.212,.082,(f-.76)/.24));
-  const rz=lo+(f<.18?lerp(.148,.138,f/.18):f<.76?lerp(.138,.152,(f-.18)/.58):lerp(.152,.074,(f-.76)/.24));
-  return[rx,rz];
- },shAxis,0,1,(f,ang,U_,V_)=>{
-  const w=max(0,1-f*2.2);
-  if(w<=0)return[0,0,0];
-  const wave=.009*w*(sin(ang*5+.7)+.5*sin(ang*3+2.1))+(.5+.5*(sin(tNow*TUNE.clothWindFreq+ang*2)+.4*sin(tNow*TUNE.clothWindFreq*1.45-ang*3)))*hemFl*w*w;
-  return[U_.x*wave*cos(ang)+V_.x*wave*sin(ang),0,U_.z*wave*cos(ang)+V_.z*wave*sin(ang)];
- });
+ // 1–4. 上衣、褲子與手臂：整片曲面跟著骨骼變形
+ poseBody([pFF,pFB,pKF,pKB,pHip,pCh,pHd,pSF,pSB,pEF,pEB,pHF,pHB],shMid,shAxis,wind);
  placePack(sk.pack,pHip,pCh,shMid,shAxis);
- // 2. 完整圓潤臀部／骨盆（與兩條大腿根部無縫連成一體）
- updateHipPelvis(sk.pelvis,pHip,pCh,pKF,pKB,shAxis);
- // 3. 兩段式大腿＋膝蓋彎折＋小腿（根部深深嵌入臀部內側，絕無露出管端）
- const legRootF=_p0.copy(pHip).lerp(pKF,.08).addScaledVector(shAxis,.072).addScaledVector(UP,-.026);
- const legRootB=_p0.clone().copy(pHip).lerp(pKB,.08).addScaledVector(shAxis,-.072).addScaledVector(UP,-.026);
- const ankF=_p2.copy(pFF).addScaledVector(UP,.022);
- updateLegLoft(sk.legF,legRootF,pKF,ankF,shAxis);
- const ankB=_p2.copy(pFB).addScaledVector(UP,.022);
- updateLegLoft(sk.legB,legRootB,pKB,ankB,shAxis);
- // 4. 連續平滑雙臂（袖子＋小臂無縫銜接，高速時袖口微飄動）
- const cuffFl=TUNE.clothCuffFlutter*wind;
- const cuffFn=cuffFl>.001?(f,ang,U_,V_)=>{
-  const w=max(0,(f-.45)/.55);
-  if(w<=0)return[0,0,0];
-  const wave=sin(tNow*TUNE.clothWindFreq*1.15+ang*2)*cuffFl*w*w;
-  return[U_.x*wave*cos(ang)+V_.x*wave*sin(ang),0,U_.z*wave*cos(ang)+V_.z*wave*sin(ang)+.012*wind*w];
- }:null;
- const shFIn=_p0.copy(pSF).lerp(shMid,.18);
- const shBIn=vc.copy(pSB).lerp(shMid,.18);
- updateSplineLoft(sk.slvF,shFIn,pEF,pHF,f=>lerp(.088,.066,f),UP,0,.48,cuffFn);
- updateSplineLoft(sk.armF,shFIn,pEF,pHF,f=>lerp(.054,.038,f),UP,.43,1);
- updateSplineLoft(sk.slvB,shBIn,pEB,pHB,f=>lerp(.088,.066,f),UP,0,.48,cuffFn);
- updateSplineLoft(sk.armB,shBIn,pEB,pHB,f=>lerp(.054,.038,f),UP,.43,1);
  // 5. 平滑短頸部（自然人體比例）
  const nkBot=_p0.copy(shMid).lerp(pHd,.36);
  const nkMid=_p1.copy(nkBot).lerp(pHd,.55);
