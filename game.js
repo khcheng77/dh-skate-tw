@@ -359,7 +359,12 @@ const TUNE={
   divRearFastOutX:-4.9,       // 玩家跨到雙黃線另一側（x 小於此值）時，不算擋住內側快車
   divRearFastInnerX:0.4,      // 判定玩家在內側車道的橫向位置門檻（x < 0.4）
   divCarGapMin:105,           // 分向路段內同向車最小生成間隔（m，680m 後維持原間隔）
-  divCarGapMax:148            // 分向路段內同向車最大生成間隔（m，680m 後維持原間隔）
+  divCarGapMax:148,           // 分向路段內同向車最大生成間隔（m，680m 後維持原間隔）
+  // 階段 8A／8B：台東結尾四車道與最高速限標誌
+  divRearFastPackMargin:150,  // 重機車隊在玩家前後此距離內時，不生成後方快車（m）
+  speedSignDia:0.75,          // 最高速限圓牌直徑（m）
+  speedSignY:2.3,             // 最高速限圓牌中心離地高度（m）
+  speedSignD:5.5              // 最高速限牌立於右側路肩外的距離（m）
 };
 
 // 台 11 線由北往南站點表：遊戲位置 s（m）與真實里程 k（km）
@@ -470,9 +475,18 @@ function tunnelBerm(s){
  }
  return m;
 }
-// 階段 7：分向四車道路段表（a、b 為完整分向起訖，ta、tb 為頭尾漸變長度；支援多列與頭部漸變）
+// 階段 7／8：分向四車道路段表（a、b 為完整分向起訖，ta、tb 為頭尾漸變長度；支援多列與頭部漸變）
 const DIVIDED=[
- {a:0,b:620,ta:0,tb:60} // 花蓮開場分向四車道（0..620 完整分向，620..680 漸變收斂回雙線道）
+ {a:0,b:620,ta:0,tb:60},       // 花蓮開場分向四車道（0..620 完整分向，620..680 漸變收斂回雙線道）
+ {a:7740,b:8439,ta:60,tb:60}   // 台東結尾四車道（7680..7740 頭部漸變，7740..8439 完整，8439..8499 尾部漸變）
+];
+// 階段 8B：台 11 線最高速限標誌表（位置以 kmToS(k) 換算；161.9K 位於台東之後直接指定 s=7832）
+const SPEED_SIGNS=[
+ {k:0.3,v:50},{k:5.0,v:60},{k:11.7,v:50},{k:13.4,v:60},{k:16.0,v:50},
+ {k:17.7,v:60},{k:18.7,v:40},{k:23.4,v:50},{k:28.0,v:40},{k:79.4,v:60},
+ {k:89.9,v:60},{k:97.2,v:50},{k:122.4,v:60},{k:125.0,v:50},{k:126.8,v:60},
+ {k:132.9,v:50},{k:134.3,v:60},{k:138.7,v:50},{k:140.4,v:60},{k:143.9,v:50},
+ {k:150.2,v:60},{k:158.1,v:50},{k:161.9,v:70,s:7832}
 ];
 function divA(s){
  let m=0;
@@ -1891,6 +1905,40 @@ function divWarnSigns(){
  return L;
 }
 const nearDivWarn=(s,r)=>divWarnSigns().some(w=>abs(s-w.s)<r);
+// 棕色觀光指示牌位置（與 buildChunk 共用，避免速限牌與指示牌重疊）
+function lmSignS(o){
+ let s=o.s-105;
+ for(let i=0;i<14&&(inShed(s)||ditchAt(s)||rampA(s-3)>0||rampA(s+3)>0||s%30<4||s%30>26||nearStop(s,9)||nearKm(s,5)||extraNear(s,6));i++)s+=3;
+ return s;
+}
+function lmSignList(){
+ let L=propCache.get('lmSigns');if(L)return L;
+ L=LANDMARKS.map(o=>lmSignS(o));propCache.set('lmSigns',L);return L;
+}
+const nearLmSign=(s,r)=>lmSignList().some(ls=>abs(s-ls)<r);
+// 階段 8B：速限牌位置表（避開隧道、站牌、里程牌、電線桿、水溝、滑壁與入口牌、廟、小攤、地標、指示牌與車道縮減標誌；每 3m 位移最多 30m，找不到就不立）
+function speedSignList(){
+ let L=propCache.get('speedSigns');if(L)return L;
+ L=[];propCache.set('speedSigns',L);
+ const offs=[];for(let d=0;d<=30;d+=3){offs.push(d);if(d>0)offs.push(-d)}
+ const pickS=base=>{
+  for(const o of offs){
+   const s=base+o;
+   if(s<20||inShed(s)||ditchAt(s)||ditchAt(s-3)||ditchAt(s+3)||rampA(s)>0||rampA(s-3)>0||rampA(s+3)>0||s%30<5||s%30>25||nearStop(s,9)||nearKm(s,12)||extraNear(s,7)||lmPad(s,1)>0||nearLmSign(s,8)||nearDivWarn(s,10))continue;
+   const sc=sect(s);if(sc.type==='ramp'&&abs(s-sc.a)<8)continue;
+   if(L.some(q=>abs(s-q.s)<10))continue;
+   return s;
+  }
+  return null;
+ };
+ for(const item of SPEED_SIGNS){
+  const base=item.s!==undefined?item.s:kmToS(item.k);
+  const s=pickS(base);
+  if(s!==null)L.push({k:item.k,v:item.v,base,s});
+ }
+ return L;
+}
+const nearSpeedSign=(s,r)=>speedSignList().some(w=>abs(s-w.s)<r);
 // 小物所在的山坡整平成一塊平地，才不會陷進坡裡
 function padAt(s){
  const ci=floor(s/60),u=abs(s-(ci*60+45));
@@ -2023,6 +2071,22 @@ const FT='"PingFang TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei",s
 function stopSign(i){const n=i<STOPS.length?STOPS[i]:'終點之後',nx=STOPS[i+1];return board(n,512,300,(g,w,h)=>{g.fillStyle='#0b6b46';g.fillRect(0,0,w,h);g.strokeStyle='#fff';g.lineWidth=8;g.strokeRect(12,12,w-24,h-24);
   g.fillStyle='#fff';g.beginPath();g.moveTo(42,48);g.lineTo(142,48);g.quadraticCurveTo(146,112,92,140);g.quadraticCurveTo(38,112,42,48);g.fill();g.fillStyle='#1c4fa0';g.beginPath();g.moveTo(49,55);g.lineTo(135,55);g.quadraticCurveTo(138,108,92,132);g.quadraticCurveTo(46,108,49,55);g.fill();
   g.fillStyle='#fff';g.textAlign='center';g.font='800 50px '+FT;g.fillText('11',92,107);g.font=`800 ${n.length>3?76:92}px `+FT;g.fillText(n,318,132);g.font='600 46px '+FT;g.fillText(nx?`下一站　${nx}`:'東海岸',256,240)})}
+// 階段 8B：同數字速限牌共用貼圖與材質，不可在 drop() 中釋放（mesh 不設定 userData.own）
+const speedSignMats=new Map();
+function getSpeedSignMat(v){
+ let m=speedSignMats.get(v);if(m)return m;
+ const c=document.createElement('canvas');c.width=256;c.height=256;
+ const g=c.getContext('2d');
+ g.clearRect(0,0,256,256);
+ g.beginPath();g.arc(128,128,118,0,PI*2);g.fillStyle='#f8f7f2';g.fill();
+ g.beginPath();g.arc(128,128,104,0,PI*2);g.lineWidth=28;g.strokeStyle='#cc1f1a';g.stroke();
+ g.fillStyle='#111316';g.textAlign='center';g.textBaseline='middle';
+ g.font='800 108px '+FT;g.fillText(String(v),128,134,158);
+ const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;
+ m=lit({map:t,side:T.DoubleSide});m.alphaTest=.5;
+ speedSignMats.set(v,m);
+ return m;
+}
 
 function buildChunk(ci){
  const s0=ci*CL,r=rng(ci*7919+seed),O=at(s0+CL/2),g=new Geo(),grp=new T.Group(),n=CL/DS;grow((s0+CL)/DS+3);
@@ -2332,6 +2396,7 @@ function buildChunk(ci){
   const radChk=b.r+.04;
   const shM=sg<0?max(leftShift(s),leftShift(s-radChk),leftShift(s+radChk)):0;
   let d=max(d0+shM,TUNE.plantClearX+shM+radChk+TUNE.plantMargin);
+  if(sg>0&&speedSignList().some(w=>s>=w.s-12-radChk&&s<=w.s+2.2+radChk&&d<7.8+radChk))return false; // 避開速限牌前方視線與牌面
   // 田地範圍內不放樹、灌木、林投、椰子樹（右側遠方山坡仍可放背景樹林）
   if(sg<0){
    if(fieldL(s)>.05||fieldL(s-b.r)>.05||fieldL(s+b.r)>.05)return false;
@@ -2487,6 +2552,7 @@ function buildChunk(ci){
       if(exC&&d<10.6&&abs(ss-exC.s)<3.6)continue;
       if(d<7.1&&nearKm(ss,1.6))continue;
       if(d<7.2&&nearDivWarn(ss,1.8))continue;
+      if(d<7.2&&nearSpeedSign(ss,1.8))continue;
      }
      if(fProps.some(o=>(o.sg<0)===isLeft&&(o.k==='hut'?abs(ss-o.s)<4.9&&abs(d-o.d)<3.3:abs(ss-o.s)<1.9&&abs(d-o.d)<.95)))continue;
      const p=at(ss,P_CHK);
@@ -2582,7 +2648,7 @@ function buildChunk(ci){
    }
   }
   // 棕色觀光指示牌：地標前約 105 公尺，避開電線桿、站牌、滑壁、水溝與隧道
-  let s=o.s-105;for(let i=0;i<14&&(inShed(s)||ditchAt(s)||rampA(s-3)>0||rampA(s+3)>0||s%30<4||s%30>26||nearStop(s,9)||nearKm(s,5)||extraNear(s,6));i++)s+=3;
+  const s=lmSignS(o);
   if(s>=s0&&s<s0+CL){
    const p=at(s),f=F(p,6.4),b=board('',512,230,(c,w,h)=>{c.fillStyle='#6b3f1d';c.fillRect(0,0,w,h);c.strokeStyle='#fff';c.lineWidth=8;c.strokeRect(11,11,w-22,h-22);c.fillStyle='#fff';c.textAlign='center';c.font='800 74px '+FT;c.fillText(o.n,w/2,105,w-50);c.font='600 48px '+FT;c.fillText(`台11線 ${o.km}　前方`,w/2,186,w-50)});
    for(const ox of[-.9,.9]){const bot=min(0,groundRightY(p,s,6.4+ox)-.25);g.cyl(f,ox,bot,0,.06,.06,3.4-bot,6,K.post)}
@@ -2624,6 +2690,15 @@ function buildChunk(ci){
   const bot=min(-.18,groundRightY(p,ws.s,5.5)-.25);
   g.cyl(f,0,bot,-.03,.045,.045,2.5-bot,8,K.post);stripePost(f,-.03,.05,.96);
   b.position.set(...f(0,2.38,.05));b.scale.set(1.18,1.05,1);b.rotation.y=-p.h;b.userData.own=1;grp.add(b);
+ }
+ // 階段 8B：最高速限標誌（白底紅邊黑字圓牌、單支灰桿；共用材質不標 userData.own）
+ for(const ss of speedSignList()){
+  if(ss.s<s0||ss.s>=s0+CL)continue;
+  const p=at(ss.s),d=TUNE.speedSignD,f=F(p,d),dia=TUNE.speedSignDia,cy=TUNE.speedSignY;
+  const bot=min(-.18,groundRightY(p,ss.s,d)-.25);
+  g.cyl(f,0,bot,-.03,.042,.042,cy-bot,8,K.post);
+  const b=new T.Mesh(new T.PlaneGeometry(dia,dia),getSpeedSignMat(ss.v));
+  b.position.set(...f(0,cy,.04));b.rotation.y=-p.h;grp.add(b);
  }
  // 省道里程牌：盾形路線編號＋綠底真實里程，每 500 公尺一面（另含 9K 誤寫 6K 與三仙台 111K 特別牌）
  const drawKmPost=(s,label)=>{
@@ -3853,7 +3928,14 @@ function updateBikePacks(dt){
   pk.spd=max(0,pk.spd+clamp(wantV-pk.spd,-TUNE.staggerMaxDecel*dt,TUNE.staggerMaxAccel*dt));
   const decel=(prevSpd-pk.spd)/max(dt,1e-4);
   pk.braking=(pk.spd<pk.v-.35)||(decel>.45);
+  const headOff=pk.sHead-pk.s,prevSHead=pk.sHead;
   pk.s+=pk.spd*dt;
+  for(const o of cars){
+   if(o.v>0&&o.k!=='bike'&&o.s-o.hl>=prevSHead-.5){
+    const maxHead=o.s-o.hl-1.5;
+    if(pk.s+headOff>maxHead){pk.s=maxHead-headOff;pk.spd=min(pk.spd,max(0,o.spd));pk.braking=true}
+   }
+  }
   // 更新每台重機的縱向鎖定位置、橫向飄移／讓路／急彎閃避、傾角與騎士動作
   const maxDriftStep=TUNE.bikeDriftMaxSpeed*dt;
   const maxYieldStep=TUNE.bikeYieldSpeed*dt;
@@ -4104,6 +4186,7 @@ function trySpawnRearFast(){
  if(!seg||G.s>seg.b-TUNE.divMergeNoSpawn-15)return;
  if(G.s-G.d0<TUNE.divRearFastStartS||G.s<nextRearFastS||G.s-lastRearFastS<TUNE.divRearFastGap)return;
  if(cars.some(c=>c.rearFast&&!c.passed))return;
+ if(bikePacks.some(pk=>pk.sHead>=G.s-TUNE.divRearFastPackMargin&&pk.sTail<=G.s+TUNE.divRearFastPackMargin))return; // 車隊在玩家前後 150m 內時，不生成後方快車
  const s=G.s-TUNE.divRearFastSpawnBack;
  if(s<seg.a+5||!inDivInnerSpawn(s))return;
  // 確認內側無其他車阻擋且外側車道前後錯開，避免兩車道同時被堵
@@ -4253,7 +4336,7 @@ function traffic(dt){
    const carBlocked=kind&&kind!=='rock'&&(samePackBlocked||reservedForUpcomingPack(s,v<0));
    if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&!(kind==='rock'&&(inKickZone(s)||inShed(s)))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock')&&!(v>0&&cars.some(o=>o.v>0&&o.k!=='bike'&&abs(o.s-s)<o.hl+VT[kind].hl+6&&abs((o.cx??o.x)-x)<o.hw+VT[kind].hw+.2)))addCar(kind,s,x,v,v>0?{sameLane}:undefined); // 玩家滑很慢時，前一台可能還沒開遠，不要生在它身上
   }
-  const gap=inDivSpawn?lerp(TUNE.divCarGapMin,TUNE.divCarGapMax,Math.random()):isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(rs<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,rs)):lerp(60,42,clamp((rs-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
+  const gap=(inDivSpawn&&isIntro)?lerp(TUNE.divCarGapMin,TUNE.divCarGapMax,Math.random()):isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(rs<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,rs)):lerp(60,42,clamp((rs-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
   nextCar+=gap*EZ.gap}
 
  // 更新車隊（整隊共用速度、隊形鎖定、讓路與急彎縮排）
@@ -4515,6 +4598,14 @@ function traffic(dt){
    if((isRF||c.gaveUp)&&!G.dead&&(G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&isRF||abs((c.cx??c.x)-G.x)<c.hw+.7)&&prevS<G.s-c.hl*.3){
     const hardMax=G.s-c.hl-1.15;
     if(c.s>hardMax){c.s=hardMax;c.spd=min(c.spd,max(0,G.v));c.braking=true}
+   }
+   // 硬性安全下界：內側車與後方快車不可穿過或重疊重機車隊
+   if(sg>0&&c.k!=='rock'){
+    for(const pk of bikePacks){
+     if(prevS+c.hl<=pk.sTail+.3&&c.s+c.hl>pk.sTail-1.5){
+      c.s=pk.sTail-c.hl-1.5;c.spd=min(c.spd,max(0,pk.spd));c.braking=true;
+     }
+    }
    }
   }
   const a2=c.s-G.s;if(a2<backLim||a2>480||c.s<2){rmCar(i);continue}
@@ -7151,5 +7242,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);refreshStartUI();
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,LANDMARKS,lmSys,lmPad,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,DIVIDED,divA,leftShift,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,LANDMARKS,lmSys,lmPad,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,DIVIDED,divA,leftShift,leftWall,divWarnSigns,lmSignList,SPEED_SIGNS,speedSignList,nearSpeedSign,speedSignMats,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }

@@ -4,8 +4,8 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 
 ## 目前狀態
 
-- 狀態：待實作
-- 輪到：Gemini
+- 狀態：待驗收
+- 輪到：Claude
 - 階段：8（台東結尾四車道與速限牌）
 - 本階段退回次數：0
 
@@ -64,6 +64,43 @@ Gemini 實作、Claude 驗收。規格見 `GEMINI.md`，流程見其中第 7 節
 實測結果：
 要修的項目：
 ```
+
+### 2026-12-27　Gemini　階段 8（8A＋8B）　交件
+改了哪些檔案、各做了什麼：
+- `game.js`（僅修改 `game.js`；未動 `index.html`、`vehicles.js`、`props.js`、`landmarks.js`、`motion*.js`、`README.md` 與既有手感參數）：
+  - `TUNE` 新增 8A／8B 參數（逐項附註解）：`divRearFastPackMargin`（150m）、`speedSignDia`（0.75m）、`speedSignY`（2.3m）、`speedSignD`（5.5m）。
+  - 8A 台東結尾四車道：
+    - `DIVIDED` 新增 `{a:7740,b:8439,ta:60,tb:60}`（頭部漸變 `7680..7740`、完整四車道 `7740..8439`、尾部漸變 `8439..8499`）；沿用現有雙黃線（無分隔島，可跨到對向車道）、海側護欄外推與單臂路燈、`leftWall`、鏡頭跟隨與 `divWarnSigns()` 尾部「車道縮減」標誌。
+    - `traffic()` 的同向車間隔條件改為 `(inDivSpawn && isIntro)`，確保 `run(s) >= introSafeS` 的台東段不使用新手段稀疏間隔（`divCarGapMin..Max`），改回原本難度公式。
+    - `trySpawnRearFast()` 新增重機車隊前後 `±150m`（`TUNE.divRearFastPackMargin`）檢查，車隊在玩家前後 150m 內時不生成後方快車。
+    - `traffic()` 與 `updateBikePacks()` 加入硬性防重疊下界：同向非重機車（含內側車與後方快車）不會穿過或重疊 `pk.sTail`，車隊亦不會穿過前方急煞慢車 `o.s - o.hl`。
+  - 8B 最高速限標誌：
+    - 建立 `SPEED_SIGNS` 資料表（23 面，照規格表填入；`161.9K` 直接指定 `s=7832`）。
+    - 抽出共用 `lmSignS(o)`／`lmSignList()`／`nearLmSign()`，與 `buildChunk` 棕色觀光指示牌共用位置。
+    - 新增 `speedSignList()`／`nearSpeedSign()`（快取於 `propCache`），比照 `divWarnSigns()` 的 `pickS`，每次移 3m、最多移 30m，找不到就不立；避開隧道、站牌（9m）、里程牌（12m）、電線桿、水溝（±3m）、滑壁與入口牌（±3m／8m）、土地公廟與小攤（7m）、地標、觀光指示牌（8m）、「車道縮減」標誌（10m）及其他速限牌（10m）。
+    - 新增 `speedSignMats` Map 與 `getSpeedSignMat(v)`，同數字共用同一份 `CanvasTexture` 與 `Material`（白底圓牌、紅粗邊、黑數字、直徑 0.75m、中心高 2.3m、右側 `d=5.5`、單支灰色桿子）；mesh 不標記 `userData.own`，卸載區塊時只 dispose 單面 `PlaneGeometry`，絕不 dispose 共用貼圖與材質。
+    - `putInst` 與作物放置邏輯加入速限牌視線／牌面淨空，植物不擋住牌面。
+  - `window.__TEST` 新增 `leftWall`、`divWarnSigns`、`lmSignList`、`SPEED_SIGNS`、`speedSignList`、`nearSpeedSign`、`speedSignMats`。
+- `HANDOFF.md`：狀態改為 `待驗收`、輪到 `Claude`，新增本則回報。
+
+逐條對照規格（完成／未完成／未測試）：
+- 8A 路段定義、雙黃線無分隔島、可跨對向、`leftWall` 與 `divWarnSigns`：完成（`DIVIDED` 兩列、`divA` 實測 `7680→0, 7710→0.5, 7740→1, 8439→1, 8469→0.5, 8499→0`、`leftWall` 為 `4.3→8.55→12.8→4.3`、首頁展示 `auto=4.3`、`divWarnSigns=[517, 8333]`）。
+- 8A 頭部漸變（7680..7740）與尾部漸變（8439..8499）外觀（玩家視角與高處各看一次）：完成（以 SwiftShader 390×844×2 截圖目視 `8a_head_player.png`、`8a_head_mid_player.png`、`8a_head_high.png`、`8a_taitung_full.png`、`8a_tail_high.png`，雙黃線斜向過渡平順、對向路面由窄變寬無破洞或斷差、護欄與海側路燈正常、無浮空物件；`calls=180–196 ≤ 300`、`tris=307,686–451,324 ≤ 800,000`）。
+- 8A 車流規則（台東不套用 `divCarGapMin..Max`、漸變段無 `x<0` 同向車、無立竿／跳台／逆向超車、抵達台東正常）：完成（從都蘭出發實滑 `7600..8600` 共 6 局內側 3 局／外側 3 局：全數 `arrived=true`、`innerSeen=674–1162` 幀、`transBadX=0`、`kickerInDiv=0`、`passInDiv=0`、`postAt=0`、`centreSec=0`、`overlaps=0`、`oppCross=0`、`rearFastNearPack=0`；台東連續車距實測 `min=82.6m < 105m`）。
+- 8A 重機車隊與後方快車／內側車防重疊、對向遊覽車經過頭尾兩次漸變：完成（強制生成車隊＋內側快車：`packCarOverlap=0`、`rearSpawnedWithPack=0`；對向遊覽車內外兩車道掃描 `8520→7650`：`oppSweepBad=0`、雙黃線最小淨距 `+1.005m`）。
+- 8B 速限牌資料表（23 面，含 `161.9K → s=7832`）、外觀、避讓與植物淨空：完成（資料表逐列比對 `speedTableMatch=true`；`speedViolations=[]`；20 組隨機種子平均立 19.85 面，跳過者皆因滑壁／水溝／里程牌占滿 ±30m，如 `150.2K` 有 16/20 局在滑壁或水溝內；已目視 `8b_speed_sign_50.png`、`8b_speed_sign_40.png`、`8b_speed_sign_70.png` 清晰無遮擋）。
+- 8B 共用貼圖與材質不隨區塊卸載釋放：完成（`speedSignMats` 共 4 份 `[40,50,60,70]`，來回卸載並重建 `0..8700` 兩輪後 `sameAfterDrop=true`、`speedDisposedTex=0`、`texGrow=0`、`geoGrow=0`、`nanCount=0`）。
+- 花蓮四車道（0..680）回歸檢查與 `node --check game.js`：完成（`node --check game.js` exit 0；目視 `8a_hualien_check.png` 外觀正常，console 與網路請求 0 錯誤）。
+- 從都蘭出發的 50 局自動駕駛平均距離對比：未測試。
+- 桌機建立區塊耗時（中位數 ≤ 8ms、95 百分位 ≤ 18ms）：未測試（本環境僅 SwiftShader）。
+- 體感模式（`EZ.on`）實玩、晴／雨／霧×三時段逐一截圖檢查：未測試。
+- 500 公里通道寬度 `< 1.5m` 次數、350 公里車輛重疊、實機手感與音效平衡：未測試。
+
+偏離規格的地方和原因：
+- 依第 12 節 8A 規格「`run(s)` 超過 `introSafeS` 時，同向車間隔用原本的難度公式」，將 `traffic()` 的間隔條件改為 `(inDivSpawn && isIntro)`。因此從花蓮出發時，`0..500m` 維持 `divCarGapMin..Max`（105..148m），`500..680m` 因 `run(s) >= 500` 會改走原難度公式（`lerp(140, 104, sm(500, 1500, rs)) * (.68..1.32)`）；其餘花蓮四車道的外觀、標線、護欄、路燈、雙黃線、對向車、後方快車與內外分流規則皆未改動。
+
+已知問題：
+- 目視 `8a_taitung_full.png` 可見台東站牌最右側文字（「東」）邊緣略被山坡樹葉掃過，屬於既有的站牌與背景樹林擺放行為，本次未更動。
 
 ### 2026-12-27　Claude　階段 8　派工
 - 台東結尾四車道與速限牌，規格在 `GEMINI.md` 第 12 節。
