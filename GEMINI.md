@@ -221,6 +221,7 @@
 | 選起點 | `run(s)` `startIdx` | 難度用 `run(s)`，路線用 `s` |
 | 土地公廟、小攤 | `extraAt` `padAt` | 山坡會在該處整平，在兩支電線桿中間 |
 | 地標 | `LANDMARKS` `lmPad` `lmCurve` `lmSys` | 位置固定，周圍不排田地、滑壁、植物；八拱橋每一格跟著海面高度，模型在 `landmarks.js` |
+| 速限牌 | `SPEED_SIGNS` `speedSignList` `getSpeedSignMat` | 同數字共用材質，不可標 `userData.own` |
 | 分向四車道 | `DIVIDED` `divA` `leftShift` `leftWall` `updateRearFlash` | 左側物件都要加 `leftShift(s)`；中間是雙黃線，玩家可跨到對向，左側邊界看 `leftWall(s)` |
 | 工寮、稻草人 | `fieldProps` `propSys` | 作物會避開，模型在 `props.js` |
 

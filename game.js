@@ -358,7 +358,7 @@ const TUNE={
   divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
   divRearFastOutX:-4.9,       // 玩家跨到雙黃線另一側（x 小於此值）時，不算擋住內側快車
   divRearFastInnerX:0.4,      // 判定玩家在內側車道的橫向位置門檻（x < 0.4）
-  divCarGapMin:105,           // 分向路段內同向車最小生成間隔（m，680m 後維持原間隔）
+  divCarGapMin:105,           // 花蓮開場同向車最小生成間隔（m，台東段用原本的難度公式）
   divCarGapMax:148,           // 分向路段內同向車最大生成間隔（m，680m 後維持原間隔）
   // 階段 8A／8B：台東結尾四車道與最高速限標誌
   divRearFastPackMargin:150,  // 重機車隊在玩家前後此距離內時，不生成後方快車（m）
@@ -4336,7 +4336,7 @@ function traffic(dt){
    const carBlocked=kind&&kind!=='rock'&&(samePackBlocked||reservedForUpcomingPack(s,v<0));
    if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&!(kind==='rock'&&(inKickZone(s)||inShed(s)))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock')&&!(v>0&&cars.some(o=>o.v>0&&o.k!=='bike'&&abs(o.s-s)<o.hl+VT[kind].hl+6&&abs((o.cx??o.x)-x)<o.hw+VT[kind].hw+.2)))addCar(kind,s,x,v,v>0?{sameLane}:undefined); // 玩家滑很慢時，前一台可能還沒開遠，不要生在它身上
   }
-  const gap=(inDivSpawn&&isIntro)?lerp(TUNE.divCarGapMin,TUNE.divCarGapMax,Math.random()):isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(rs<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,rs)):lerp(60,42,clamp((rs-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
+  const gap=inDivSpawn&&(isIntro||s<DIVIDED[0].b+DIVIDED[0].tb+30)?lerp(TUNE.divCarGapMin,TUNE.divCarGapMax,Math.random()):isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(rs<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,rs)):lerp(60,42,clamp((rs-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
   nextCar+=gap*EZ.gap}
 
  // 更新車隊（整隊共用速度、隊形鎖定、讓路與急彎縮排）
