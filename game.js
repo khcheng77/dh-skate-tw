@@ -378,6 +378,7 @@ const TUNE={
   workStartS:420,             // 滑過此距離後才會出現道路施工（m，依難度起算）
   workGapMin:650,             // 道路施工最小出現間隔（m）
   workGapMax:1500,            // 道路施工最大出現間隔（m）
+  workClear:80,               // 施工處前後多少距離內，不讓公路車隊跟玩家碰頭（m）
   workSignLead:62,            // 「道路施工」牌立在車子前方多遠（m）
   roadTextGap:135,            // 四車道內側「禁行機車」標字的間隔（m）
   innerMotoKeep:.12,          // 機車抽到內側車道時仍違規走內側的機率（其餘走外側）
@@ -3725,7 +3726,7 @@ function trySpawnRB(){
  if(rbOpp===null){rbOpp=Math.random()<TUNE.rbOppChance;rbWait=G.s+260}
  if(G.s>rbWait){rbOpp=!rbOpp;rbWait=G.s+260} // 等太久就換方向
  const opp=rbOpp,rows=EZ.on?3:3+floor(Math.random()*3),len=(rows-1)*TUNE.rbRowGap,s=G.s+325;
- const busy=cars.some(o=>o.k!=='rock'&&(o.v>0)!==opp&&o.v!==0&&o.s+o.hl>s-14&&o.s-o.hl<s+len+14)||rbGroups.length>1||passPair
+ const busy=cars.some(o=>o.k!=='rock'&&(o.v>0)!==opp&&o.v!==0&&o.s+o.hl>s-14&&o.s-o.hl<s+len+14)||rbGroups.length>1||passPair||workSys.zones.some(z=>rbMeetsWork(s,opp?-1:1,z.s-6,z.end)||rbMeetsWork(s+len,opp?-1:1,z.s-6,z.end))
   ||(opp?willOncomingHitPack(s,-TUNE.rbV,true):bikePacks.some(pk=>pk.sHead>s-190&&pk.sTail<s+len+190)||wantBikePackSoon()||reservedForUpcomingPack(s,false)||cars.some(o=>o.rearFast||o.pileT));
  if(busy){if(opp)nextOpp=max(nextOpp,s+len+20);else nextCar=max(nextCar,s+len+20);nextRB=G.s+3;return} // 先讓出空位
  rbOpp=null;
@@ -3779,7 +3780,8 @@ const workSys={
   const L={patrol:[['patrol',0,2.55]],cushion:[['cushion',0,2.4]],both:[['cushion',0,2.4],['patrol',22,2.5]],bucket:[['bucket',0,2.95]]}[type];
   const a=s-TUNE.workSignLead-4,b=s+L[L.length-1][1]+12;
   const bad=()=>{
-   for(let u=a;u<b;u+=6)if(inShed(u)||divA(u)>0&&divA(u)<1)return 1;
+   for(let u=a;u<b;u+=3)if(inShed(u)||divA(u)>0&&divA(u)<1||u>s-34&&postAt(u))return 1; // 也避開中央立竿，左邊要留得出路
+   if(rbGroups.some(gp=>gp.list.some(c=>!c.gone&&rbMeetsWork(c.s,gp.sg,s-6,b))))return 1;
    if(EZ.on&&type==='both')return 1;
    if(inKickZone(s)||hazardBlockedByPack(s)||nearLandmark(s))return 1;
    if(bikePacks.some(pk=>pk.sHead>G.s-40&&pk.sTail<b+60)||cars.some(o=>o.s+o.hl>s-16&&o.s-o.hl<b&&(o.v>=0||o.k==='bike')))return 1;
@@ -3824,6 +3826,12 @@ const workSys={
   }
  }
 };
+// 公路車隊會不會跟玩家在施工處碰頭：用目前車速推算相遇或追上的位置，前後留寬一點
+function rbMeetsWork(sRB,sg,za,zb){
+ const d=sRB-G.s;if(d<-5)return false;const v=clamp(G.v,12,27);
+ if(sg<0){const lo=G.s+d*12/(12+TUNE.rbV),hi=G.s+d*27/(27+TUNE.rbV);return hi>za-TUNE.workClear&&lo<zb+TUNE.workClear*.6}
+ const m=G.s+(v>TUNE.rbV+2?d*v/(v-TUNE.rbV):1e4);return sRB<zb+25&&m>za-TUNE.workClear; // 同向：還沒追上車隊，車隊就先到施工處
+}
 const nearLandmark=s=>LANDMARKS.some(o=>o.half&&abs(s-o.s)<20);
 function threatKindOfCar(c){return c.k==='bike'?'pack':c.k==='rock'?'debris':c.v<0?'opp':'same'}
 function threatKindOfHazard(h){return ROAD_HAZARD_SET.has(h.kind)?'road':'debris'}
