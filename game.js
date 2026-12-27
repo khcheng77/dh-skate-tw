@@ -388,6 +388,7 @@ const TUNE={
   workSignLead:62,            // 「道路施工」牌立在車子前方多遠（m）
   roadTextGap:135,            // 四車道內側「禁行機車」標字的間隔（m）
   innerMotoKeep:.12,          // 機車抽到內側車道時仍違規走內側的機率（其餘走外側）
+  rearChance:.6,              // 輪到後方快車時真的出現的機率（出現次數實測為原本的 0.6 倍）
   tailGapMin:220,             // 一般路段逼車的最小出現間隔（m）
   tailGapMax:620,             // 一般路段逼車的最大出現間隔（m）
   tailMidX:2.1,               // 逼車跟在後面時的橫向位置（m）
@@ -4550,7 +4551,7 @@ function trySpawnTail(){
  if(rfPile===null)rfPile=Math.random()<TUNE.pileChance;
  const doomed=rfPile&&canPlanPile(s,null);
  if(!doomed&&cars.some(o=>o.v>0&&o.k!=='bike'&&o.s>s-20&&o.s<G.s+45))return; // 前後太擠就等一下
- spawnRear(s,TUNE.tailMidX,doomed,{road:true,sameLane:0});
+ if(Math.random()<TUNE.rearChance)spawnRear(s,TUNE.tailMidX,doomed,{road:true,sameLane:0});
  nextRearFastS=G.s+lerp(TUNE.tailGapMin,TUNE.tailGapMax,Math.random());
 }
 // 一般路段逼車的走位：讓道就從空出來的那一側過去
@@ -4595,7 +4596,8 @@ function trySpawnRearFast(){
   if((o.sameLane||0)===1&&o.s>s-20&&o.s<G.s+130)return;
   if((o.sameLane||0)===0&&o.s>s-TUNE.divLaneStagger&&o.s<G.s+55)return;
  }
- spawnRear(s,TUNE.divSameInnerX,doomed,{sameLane:1});
+ if(Math.random()<TUNE.rearChance)spawnRear(s,TUNE.divSameInnerX,doomed,{sameLane:1});
+ else rfPile=null;
  nextRearFastS=G.s+TUNE.divRearFastGap;
 }
 function updateRearFlash(){
