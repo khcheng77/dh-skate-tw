@@ -375,6 +375,10 @@ const TUNE={
   pileBike:.35,               // 四車道路段同向機車換成單台重機的機率
   divRearFastClear:70,        // 後方快車超過玩家多遠後，才降回一般車速（m）
   divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
+  workStartS:420,             // 滑過此距離後才會出現道路施工（m，依難度起算）
+  workGapMin:650,             // 道路施工最小出現間隔（m）
+  workGapMax:1500,            // 道路施工最大出現間隔（m）
+  workSignLead:62,            // 「道路施工」牌立在車子前方多遠（m）
   roadTextGap:135,            // 四車道內側「禁行機車」標字的間隔（m）
   innerMotoKeep:.12,          // 機車抽到內側車道時仍違規走內側的機率（其餘走外側）
   tailGapMin:220,             // 一般路段逼車的最小出現間隔（m）
@@ -3176,6 +3180,12 @@ function loadExtraVehicles(mk){
   VT[k]={hw:v.hw,hl:v.hl,bodyGeo:packGeo(v.g.body,v.q,D.pal,rb),glassGeo:v.g.glass||rg?packGeo(v.g.glass||none,v.q,D.pal,rg):null,tailGeo:packGeo(v.g.tail,v.q,D.pal),
    wheels:[],axles:v.w.map(([g,y,z,r])=>({geo:packGeo(v.g[g],v.q,D.pal),y,z,r}))};
  }
+ const W=window.WORKDATA;if(!W)return; // 道路維護車輛：三台會開、三台停放
+ for(const k in W.v){
+  const v=W.v[k];
+  VT[k]=v.w.length?{hw:v.hw,hl:v.hl,bodyGeo:packGeo(v.g.body,v.q,W.pal),glassGeo:null,tailGeo:packGeo(v.g.tail,v.q,W.pal),ledGeo:packGeo(v.g.led,v.q,W.pal),
+   wheels:[],axles:v.w.map(([g,y,z,r])=>({geo:packGeo(v.g[g],v.q,W.pal),y,z,r}))}:{hw:v.hw,hl:v.hl,geo:packGeo(v.g.body,v.q,W.pal)};
+ }
 }
 // 原本的車種抽中後，再依比例換成新車（[車種, 比例, 同向車速]）
 const VEH_MIX={
@@ -3183,7 +3193,8 @@ const VEH_MIX={
  car:[['car',.34],['suv',.36],['sports',.3]],
  taxi:[['taxi',.4],['taxi2',.6]],
  bus:[['bus',.4],['citybus',.6]],
- truck:[['truck',.6],['dump',.22],['tractor',.18,9]]};
+ truck:[['truck',.42],['dump',.18],['tractor',.13,9],['water',.1,7],['sweeper',.09,6],['marking',.08,5.5]]};
+const isWork=k=>k==='water'||k==='sweeper'||k==='marking';
 function mixVehicle(kind,v){
  const L=VEH_MIX[kind];if(!L)return[kind,v];
  let r=Math.random();
@@ -3372,6 +3383,7 @@ function getVehMesh(k){
  if(t.glassGeo){const glM=new T.Mesh(t.glassGeo,M.vehGlass);grp.add(glM)}
  let tail=null;
  if(t.tailGeo){tail=new T.Mesh(t.tailGeo,M.tailDim);grp.add(tail)}
+ if(t.ledGeo)grp.add(new T.Mesh(t.ledGeo,M.obj)); // 警示燈與箭頭燈板
  const wheels=[];
  for(const[wx,wy,wz,r,w,rc]of t.wheels){
   const wm=new T.Mesh(makeWheelGeo(r,w,rc),M.vehBody);
@@ -3402,10 +3414,10 @@ function addCar(k,s,x,v,extra){
   cars.push(c);
   return c;
  }
- const m=k==='rbike'?new T.Object3D():k==='obike'?getBikeMesh(floor(Math.random()*BIKE_VARS.length)):getVehMesh(k);scene.add(m);
- const c={k,s,x,cx:x,v,spd:v,m,hw:VT[k].hw,hl:VT[k].hl,seen:0,braking:false,dx:0};
+ const m=k==='rbike'?new T.Object3D():k==='obike'?getBikeMesh(floor(Math.random()*BIKE_VARS.length)):getVehMesh(extra?.vk||k);scene.add(m);
+ const vt=VT[extra?.vk||k],c={k,vk:extra?.vk,s,x,cx:x,v,spd:v,m,hw:vt.hw,hl:vt.hl,seen:0,braking:false,dx:0};
  if(v<0){
-  const slowDef=k==='bus'||k==='citybus'||k==='truck'||k==='dump'||k==='tractor'||isTwo(k);
+  const slowDef=k==='bus'||k==='citybus'||k==='truck'||k==='dump'||k==='tractor'||isWork(k)||isTwo(k);
   c.oppLane=extra?.oppLane!==undefined?extra.oppLane:(Math.random()<(slowDef?.68:.42)?1:0);
   const oppMid=-ROADW-TUNE.divOppW*.5,hlW=TUNE.divOppW*.25;
   const jit=(isTwo(k)||k==='obike'?.5:.25)*(Math.random()-.5);
@@ -3429,7 +3441,7 @@ function rmCar(i){
   (bikePool[u.variant]=bikePool[u.variant]||[]).push(c.m);
  }else{
   if(c.m.userData&&c.m.userData.tail)c.m.userData.tail.material=M.tailDim;
-  (pool[c.k]=pool[c.k]||[]).push(c.m);
+  const pk_=c.vk||c.k;(pool[pk_]=pool[pk_]||[]).push(c.m);
  }
  cars.splice(i,1);
 }
@@ -3451,9 +3463,12 @@ function carLateralAt(c,s){
  if(c.v>0&&c.k!=='bike'&&!c.merging){
   const inDiv=divA(s)>0,inner=inDiv&&c.sameLane===1;
   const loLane=inner?-LIM+c.hw+.15:(inDiv?c.hw+.2:-LIM+c.hw+.1);
-  const hiLane=inner?-c.hw-.2:LIM-c.hw-.1;
+  const hiLane=inner?-c.hw-.2:LIM-c.hw-.1;let wk=false;
   for(const o of cars){
-   if(o.k==='rock'){
+   if(o.vk){ // 停在路上的施工車：提早往左讓，四車道可壓過分道虛線
+    const tx=min(x,o.x-o.hw-c.hw-.3);
+    x=lerp(x,tx,sm(o.hl+(two?14:24),o.hl+4,abs(o.s-s)));if(abs(o.s-s)<o.hl+24)wk=true;
+   }else if(o.k==='rock'){
     const tx=max(loLane,min(x,o.x-c.hw-.75));
     x=lerp(x,tx,two?sm(15,4,abs(o.s-s)):sm(TUNE.staggerRockDist,8,abs(o.s-s)));
    }
@@ -3467,10 +3482,10 @@ function carLateralAt(c,s){
    if(tr<=hiLane&&(tr-x<x-tx||tx<lo_))tx=tr;else if(tx<lo_)continue; // 兩側都不夠就直接壓過
    x=lerp(x,tx,two?sm(13,3.2,d):sm(22,7,d));
   }
-  if(inDiv)x=clamp(x,loLane,hiLane);
+  if(inDiv)x=clamp(x,wk&&!inner?-1.6:loLane,hiLane);
   if(c.k==='rbike'){ // 雙排各走各的；遇到落石或大型障礙，整隊一起往左讓，不會擠成一團
    let sh=0;const f=(hx,hw,hs)=>{if(hx>1.5)sh=max(sh,(3.45-hx+hw)*sm(20,7,abs(hs-s)))};
-   for(const o of cars)if(o.k==='rock')f(o.x,o.hw,o.s);
+   for(const o of cars)if(o.k==='rock')f(o.x,o.hw,o.s+(o.vk?clamp(s-o.s,-o.hl,o.hl):0));
    for(const h of hazards)if(h.blocking&&h.state!=='flying')f(h.x,h.hw,h.s);
    x=c.x-min(sh,2.6);
   }
@@ -3742,6 +3757,74 @@ function limitRB(tMag,dt){
   for(let i=0;i<cars.length;i++)if(cars[i].grp===gp){tMag[i]=gp.spd;cars[i].spd=sg*gp.spd}
  }
 }
+/* ---------- 道路施工（workvehicles.js）：停在路上的工程車、緩衝車、高空作業車 ---------- */
+const workSys={
+ on:false,zones:[],next:1e9,cone:null,signs:[],OB:new T.Object3D(),
+ init(){
+  if(!VT.patrol||!VT.cushion)return;this.on=true;
+  const g=new Geo(),f=idf,O_=col('#e8590c'),W=col('#f3f1ea');
+  g.box(f,0,.02,0,.4,.04,.4,O_);g.cyl(f,0,.04,0,.165,.115,.24,10,O_);g.cyl(f,0,.28,0,.115,.075,.18,10,W);g.cyl(f,0,.46,0,.075,.03,.24,10,O_);
+  this.cone=new T.InstancedMesh(g.make(),M.obj,48);this.cone.count=0;this.cone.castShadow=true;this.cone.frustumCulled=false;scene.add(this.cone);
+  for(let i=0;i<2;i++){
+   const b=board('',512,512,(c,w,h)=>{c.fillStyle='#e8590c';c.fillRect(0,0,w,h);c.strokeStyle='#141414';c.lineWidth=16;c.strokeRect(20,20,w-40,h-40);c.fillStyle='#141414';c.textAlign='center';c.textBaseline='middle';c.font='900 176px '+FT;c.fillText('道路',w/2,170);c.fillText('施工',w/2,354)});
+   const G_=new T.Group(),q=new Geo(),PO=col('#8f9498');for(const x of[-.42,.42]){q.cyl(f,x,0,0,.03,.03,1.15,6,PO);q.box(f,x,.02,0,.06,.04,.7,PO)}
+   const m=new T.Mesh(q.make(),M.obj);b.position.set(0,1.22,.05);b.scale.set(1.15,1.15,1);G_.add(m,b);G_.visible=false;scene.add(G_);this.signs.push(G_);
+  }
+ },
+ reset(auto,s0){this.zones.length=0;this.next=auto?1e9:s0+TUNE.workStartS*(.8+Math.random()*.7);for(const g of this.signs)g.visible=false;if(this.cone)this.cone.count=0},
+ trySpawn(){
+  if(!this.on||G.auto||G.dead||G.s<this.next||run(G.s)<TUNE.workStartS||this.zones.length>1)return;
+  let s=G.s+335;const r=Math.random(),type=r<.3?'patrol':r<.56?'cushion':r<.84?'both':'bucket';
+  if(type==='bucket')s=Math.ceil(s/30)*30-2.4; // 吊臂對準電線桿
+  const L={patrol:[['patrol',0,2.55]],cushion:[['cushion',0,2.4]],both:[['cushion',0,2.4],['patrol',22,2.5]],bucket:[['bucket',0,2.95]]}[type];
+  const a=s-TUNE.workSignLead-4,b=s+L[L.length-1][1]+12;
+  const bad=()=>{
+   for(let u=a;u<b;u+=6)if(inShed(u)||divA(u)>0&&divA(u)<1)return 1;
+   if(EZ.on&&type==='both')return 1;
+   if(inKickZone(s)||hazardBlockedByPack(s)||nearLandmark(s))return 1;
+   if(bikePacks.some(pk=>pk.sHead>G.s-40&&pk.sTail<b+60)||cars.some(o=>o.s+o.hl>s-16&&o.s-o.hl<b&&(o.v>=0||o.k==='bike')))return 1;
+   if(hazards.some(h=>h.s>s-20&&h.s<b&&(h.blocking||h.category==='kicker')))return 1;
+   return L.some(([k,d,x])=>!hasPassableLane(s+d,x,VT[k].hw,VT[k].hl,null,0,true));
+  };
+  if(bad()){this.next=G.s+9;nextCar=max(nextCar,b+22);return}
+  const z={s,list:L.map(([k,d,x])=>addCar('rock',s+d,x,0,{vk:k})),cones:[],sign:-1,end:b};
+  const f=z.list[0],e=z.list[z.list.length-1],lx=f.x-f.hw-.38,s0=f.s-f.hl;
+  for(let i=0;i<5;i++)z.cones.push({s:s0-3-i*3.1,x:min(4.25,lx+.15+i*((4.2-lx)/4.4))}); // 斜斜排出去的三角錐
+  for(let u=s0+1;u<e.s+e.hl+1;u+=5)z.cones.push({s:u,x:lx});
+  z.signS=s-TUNE.workSignLead;for(let i=0;i<9&&(rampA(z.signS)>0||ditchAt(z.signS)||nearStop(z.signS,5)||nearKm(z.signS,4));i++)z.signS-=3;
+  z.sign=this.signs.findIndex(g=>!g.visible);if(z.sign>=0)this.signs[z.sign].visible=true;
+  this.zones.push(z);this.next=G.s+lerp(TUNE.workGapMin,TUNE.workGapMax,Math.random())*EZ.gap;nextCar=max(nextCar,b+22);
+ },
+ draw(dt){
+  if(!this.on)return;let n=0;const B=this.OB;
+  for(let i=this.zones.length-1;i>=0;i--){
+   const z=this.zones[i],gone=z.list.every(c=>c.gone);
+   if(gone||G.s>z.end+14){if(z.sign>=0)this.signs[z.sign].visible=false;this.zones.splice(i,1);continue}
+   if(z.sign>=0){const p=at(z.signS,Q),x=4.2,g=this.signs[z.sign];g.position.set(p.x+cos(p.h)*x,p.y+.01,p.z+sin(p.h)*x);g.rotation.y=-p.h}
+   for(const c of z.cones){
+    if(!c.fly){
+     let hit=!G.auto&&!G.dead&&!G.air&&abs(G.s-c.s)<.45&&abs(G.x-c.x)<.42,v=G.v;
+     if(hit){G.v*=.97;sfx.hit(900,120,.14,.5,'bandpass');G.shake=max(G.shake||0,.12)}
+     else for(const o of cars)if(o.v!==0&&abs(o.s-c.s)<o.hl+.15&&abs((o.cx??o.x)-c.x)<o.hw+.1){hit=true;v=o.spd;break}
+     if(hit){c.fly=1;c.vs=v*(.7+Math.random()*.3);c.vx=(Math.random()-.5)*5;c.vy=2.4+Math.random()*2;c.y=0;c.r=0;c.rv=(Math.random()-.5)*16}
+    }else if(dt&&c.fly<2){
+     c.vy-=9.8*dt;c.y+=c.vy*dt;c.s+=c.vs*dt;c.x+=c.vx*dt;c.r+=c.rv*dt;
+     if(c.y<=.16&&c.vy<0){c.y=.16;c.vy*=-.35;c.vs*=.6;c.vx*=.6;c.rv*=.6;if(abs(c.vs)<.8){c.fly=2;c.r=PI/2}}
+    }
+    if(n>=48||c.s<G.s-10||abs(c.x)>6.5)continue;
+    const p=at(c.s,Q);B.position.set(p.x+cos(p.h)*c.x,p.y+(c.fly?c.y:.03),p.z+sin(p.h)*c.x);B.rotation.set(c.r||0,-p.h,0);B.updateMatrix();this.cone.setMatrixAt(n++,B.matrix);
+   }
+  }
+  this.cone.count=n;this.cone.visible=n>0;this.cone.instanceMatrix.needsUpdate=true;
+  if(!dt||G.auto)return;
+  for(const c of cars){ // 灑水車噴水、掃街車揚塵
+   if(c.k!=='water'&&c.k!=='sweeper')continue;const d=c.s-G.s;if(d<-6||d>85)continue;
+   if(c.k==='water'){if(Math.random()<dt*34)puff(carWorld({s:c.s-Math.sign(c.v)*(c.hl+.15)},(c.cx??c.x)+(Math.random()-.5)*2.4,.32),[(Math.random()-.5)*2.4,.5+Math.random()*.8,(Math.random()-.5)*2.4],[.78,.88,.95,.5],.22,.55)}
+   else if(Math.random()<dt*9)puff(carWorld(c,(c.cx??c.x)+(Math.random()<.5?-1.5:1.5),.12),[(Math.random()-.5)*1.4,.4,(Math.random()-.5)*1.4],[.72,.66,.56,.3],.3,.8);
+  }
+ }
+};
+const nearLandmark=s=>LANDMARKS.some(o=>o.half&&abs(s-o.s)<20);
 function threatKindOfCar(c){return c.k==='bike'?'pack':c.k==='rock'?'debris':c.v<0?'opp':'same'}
 function threatKindOfHazard(h){return ROAD_HAZARD_SET.has(h.kind)?'road':'debris'}
 function getThreatsAhead(lo=G.s,hi=1e9){
@@ -4313,7 +4396,7 @@ function updatePanic(c,dt){
   return;
  }
  const d=c.s-G.s;
- if(c.panicked||G.dead||G.auto||d<max(32,(G.v-3)*1.7)||d>95||c.spd<7||isTwo(c.k)||c.k==='tractor')return;
+ if(c.panicked||G.dead||G.auto||d<max(32,(G.v-3)*1.7)||d>95||c.spd<7||isTwo(c.k)||c.k==='tractor'||isWork(c.k))return;
  if(bikePacks.length||wantBikePackSoon()||cars.some(o=>o!==c&&o.v>0&&o.s<c.s&&c.s-o.s<42&&o.s>G.s-6))return;
  const front=c.s+c.hl,x=c.cx??c.x;
  let hit=null;
@@ -4372,6 +4455,7 @@ function chainPile(){
  for(let i=cars.length-1;i>=0;i--){
   const c=cars[i];if(c.v<=0||c.k==='bike'||c.k==='rbike')continue;
   for(const o of cars){
+   if(o.vk&&(c.hot||c.rearFast)&&!c.pile&&abs(o.s-c.s)<o.hl+c.hl&&abs(o.x-(c.cx??c.x))<o.hw+c.hw-.15){makePile(c,2,14,-1,-1,c.cx??c.x);pileFx(c);break}
    if(o===c||o.k==='bike'||o.k==='rbike'||o.k==='rock'||o.s<c.s||!(o.pile||(c.hot||o.hot)&&o.v>0))continue;
    if(o.s-c.s<o.hl+c.hl+.05&&abs((o.cx??o.x)-(c.cx??c.x))<o.hw+c.hw-.1){const q=o.s-o.hl-c.hl-.05;if(c.s-q<1.2)c.s=min(c.s,q);if(o.pile)joinPile(c,o);else startPile(c,o);break}
   }
@@ -4412,7 +4496,7 @@ function spawnOncoming(){
   let kind=t<.27?'truck':t<.45?'car':t<.56?'taxi':t<.74?'moto':t<.88?'obike':intro?'car':'bus',v=-11-3*d;
   const x=kind==='moto'?-2.5-Math.random()*.7:kind==='obike'?-2-Math.random()*.4:-2.2;
   if(kind!=='obike')[kind,v]=mixVehicle(kind,v);
-  const slowDef=kind==='bus'||kind==='citybus'||kind==='truck'||kind==='dump'||kind==='tractor'||isTwo(kind);
+  const slowDef=kind==='bus'||kind==='citybus'||kind==='truck'||kind==='dump'||kind==='tractor'||isWork(kind)||isTwo(kind);
   const oppLane=Math.random()<(slowDef?.68:.42)?1:0;
   const oppDiv=divA(s)>=.55;
   const oppOverlap=oppDiv&&cars.some(c=>c.v<0&&c.oppLane===oppLane&&abs(c.s-s)<c.hl+VT[kind].hl+6);
@@ -4596,7 +4680,7 @@ function divSameCanSpawn(s,lane,hw,hl){
  return true;
 }
 function traffic(dt){
- updateThreatSched();spawnOncoming();trySpawnRearFast();trySpawnRB();
+ updateThreatSched();spawnOncoming();trySpawnRearFast();trySpawnRB();workSys.trySpawn();
  updateBikePacksSpawn();
  const packPending=wantBikePackSoon();
  if(packPending)nextCar=max(nextCar,G.s+330);
@@ -4989,13 +5073,13 @@ function traffic(dt){
   }
  }
  chainPile();
- rbSys.draw(dt);
+ rbSys.draw(dt);workSys.draw(dt);
  updateRearFlash();
  updateBlinkers();
 }
 
 /* ---------- 階段 1：爛路、掉落物、公平性檢查 ---------- */
-const VEHICLE_KINDS=['truck','car','taxi','bus','moto','suv','sports','taxi2','citybus','dump','tractor','vespa','dax','bike','bikes','obike','rock'];
+const VEHICLE_KINDS=['truck','car','taxi','bus','moto','suv','sports','taxi2','citybus','dump','tractor','water','sweeper','marking','vespa','dax','bike','bikes','obike','rock'];
 const ROAD_HAZARD_KINDS=['pothole','gravel','bump','puddle','plate'];
 const SMALL_DEBRIS_KINDS=['pineapple','box','bottle','coconut'];
 const LARGE_DEBRIS_KINDS=['tire','pallet','drum','gas'];
@@ -5946,7 +6030,7 @@ function addWobble(baseAmt,isSingleRoad){
 // 障礙物頂端高度（m）；小型掉落物只要離地就踢不到
 const HTOP={pothole:.06,gravel:.11,bump:.15,puddle:.03,plate:.07,tarp:.08,pineapple:.4,box:.4,bottle:.35,coconut:.34,tire:.24,pallet:.15,drum:.89,gas:.82},ROCKTOP=.67;
 const vehTops={};
-function vehTop(k){if(vehTops[k])return vehTops[k];const g=k!=='bike'&&VT[k]&&VT[k].bodyGeo;if(!g)return vehTops[k]=1.75;g.computeBoundingBox();return vehTops[k]=g.boundingBox.max.y}
+function vehTop(k){if(vehTops[k])return vehTops[k];const g=k!=='bike'&&VT[k]&&(VT[k].bodyGeo||VT[k].geo);if(!g)return vehTops[k]=1.75;g.computeBoundingBox();return vehTops[k]=g.boundingBox.max.y}
 const overJump=top=>G.air&&G.hopY>max(.04,top-TUNE.jumpClear-EZ.clear);
 function jumped(o,name,pts){if(o.jumped)return;o.jumped=1;if(!pts)return;G.jc++;G.jp+=pts;if(pts>=200||!G.jn)G.jn=name}
 function jump(){if(mode==='play'&&!G.dead&&!G.auto)G.jq=.16}
@@ -6932,7 +7016,7 @@ function world(){
  {const p=[],ix=[],N=30;for(let i=0;i<=N;i++){const t=i/N,x=(t-.5)*620,y=sm(0,.25,t)*sm(1,.65,t)*(62+45*noise(t*5,3)+40*exp(-Math.pow((t-.42)*7,2)));p.push(x,-60,0,x,y,0);if(i<N){const b=i*2;ix.push(b,b+1,b+3,b,b+3,b+2)}}const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(ix);isle=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));isle.frustumCulled=false;scene.add(isle)}
  for(let i=0;i<4;i++){const g=new Geo();g.box(idf,0,-.6,0,3,2.2,12,K.white,1.25,1.12);g.box(idf,0,1.6,0,3.7,.3,13.2,K.blue);g.box(idf,0,1.8,2,2.6,2.6,3.4,K.white);g.box(idf,0,2.8,.28,2.3,.9,.1,K.glass);g.cyl(idf,0,4,3,.1,.06,4.5,5,K.post);for(let u=-3;u<4;u++)g.blob(idf,u%2?1.4:-1.4,2.6,-u*1.4-1,.32,.4,.32,[2.6,2.2,1.4],0,0);const m=new T.Mesh(g.make(),M.obj);m.userData={dx:-150-i*95,dz:i*260,v:2+i*.7,r:i};m.scale.setScalar(1.5);scene.add(m);boats.push(m)}
  const gc=document.createElement('canvas');gc.width=gc.height=128;const q=gc.getContext('2d'),gr=q.createRadialGradient(64,64,0,64,64,64);gr.addColorStop(0,'#fff');gr.addColorStop(.18,'#fff8');gr.addColorStop(.5,'#fff2');gr.addColorStop(1,'#fff0');q.fillStyle=gr;q.fillRect(0,0,128,128);glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(gc),blending:T.AdditiveBlending,depthTest:false,depthWrite:false,transparent:true}));glow.scale.setScalar(70);glow.renderOrder=9;scene.add(glow);
- vehicles();initHazards();plantSys.init();propSys.init();lmSys.init();rbSys.init();skater();fxInit();initRain();initPosts()}
+ vehicles();initHazards();plantSys.init();propSys.init();lmSys.init();rbSys.init();workSys.init();skater();fxInit();initRain();initPosts()}
 const tc=new T.Color();
 /* ---------- 隨機天氣：每局重新安排下雨、起霧、雨霧路段 ---------- */
 const WX={rain:0,fog:0,segs:[],force:null,said:null,shed:0},WXC={rTop:new T.Color('#5d6b78'),rHor:new T.Color('#9ba7ae'),rFog:new T.Color('#8f9ca4'),fTop:new T.Color('#aab6bd'),fFog:new T.Color('#c3ccd0'),deep:new T.Color('#34515f'),turq:new T.Color('#55757c')};
@@ -7070,7 +7154,7 @@ function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
  const st0=auto?0:clamp(startIdx,0,MAX_START);
  const s0=auto?90:(st0===0?20:ROUTE[st0].s-TUNE.startBackS);
  runOff=auto||st0===0?0:s0-20;
- bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();resetDivTraffic(auto);resetRB(auto,s0);postBend.clear();planWeather(auto);
+ bikePacks.length=0;nextGroupId=1;resetThreatSched();resetActs();resetDivTraffic(auto);resetRB(auto,s0);workSys.reset(auto,s0);postBend.clear();planWeather(auto);
  for(let i=hazards.length-1;i>=0;i--)rmHazard(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
@@ -7093,7 +7177,7 @@ function nearMiss(c){
  if(c.wreck||gap>(opp?TUNE.nearOppGap:rock||bike?1.15:TUNE.nearSameGap))return;
  const close=!rock&&!bike&&gap<TUNE.nearCloseGap,drift=!rock&&!!c.mgS;
  const base=opp?(c.k==='obike'?220:350):rock?120:bike?TUNE.bikeNearScore:220;
- G.near++;gain(base*(close?1.6:1)*(drift?1.5:1),(drift?'甩尾':close?'極限':'')+(opp?(drift||close?'會車':'驚險會車'):rock?'閃過落石':drift||close?'超車':'貼身超車'));sfx.whoosh();
+ G.near++;gain(base*(close?1.6:1)*(drift?1.5:1),(drift?'甩尾':close?'極限':'')+(opp?(drift||close?'會車':'驚險會車'):c.vk?'閃過施工車':rock?'閃過落石':drift||close?'超車':'貼身超車'));sfx.whoosh();
 }
 function step(dt){
  G.t+=dt;const p=at(G.s,P0);if(G.auto||G.test)pilot(p);
@@ -7191,10 +7275,10 @@ function step(dt){
  traffic(dt);
  if(!G.dead&&!G.auto)for(const c of cars){
   const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){
-   if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
-   if(c.k!=='rock'&&overJump(vehTop(c.k))){jumped(c,'飛越車輛',400);c.seen=1;continue} // 從跳台飛得夠高才過得去
+   if(c.k==='rock'&&!c.vk&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
+   if((c.k!=='rock'||c.vk)&&overJump(vehTop(c.vk||c.k))){jumped(c,'飛越車輛',400);c.seen=1;continue} // 從跳台飛得夠高才過得去
    if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
-   if(!safe()){crash(c.k==='rbike'?'撞進公路車隊':c.pile?'撞上追撞事故':c.charge&&!c.passed?'被後方快車撞上':c.k==='obike'&&c.v>0?'追撞重機':c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
+   if(!safe()){crash(c.vk?{patrol:'撞上工程車',cushion:'撞上緩衝車',bucket:'撞上高空作業車'}[c.vk]:c.k==='rbike'?'撞進公路車隊':c.pile?'撞上追撞事故':c.charge&&!c.passed?'被後方快車撞上':c.k==='obike'&&c.v>0?'追撞重機':c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',water:'撞上灑水車',sweeper:'撞上掃街車',marking:'撞上標線車',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
   if(!c.seen&&abs(d)<c.hl+1){c.mg=min(c.mg??9,e-c.hw);if(G.on||abs(G.sl)>.4)c.mgS=1} // 記錄整段錯車過程的最近距離
   if(c.rearFast){
    if(d>c.hl*.6){c.passed=true;if(!c.seen){c.seen=1;nearMiss(c)}}}
@@ -7574,5 +7658,5 @@ function frame(now){requestAnimationFrame(frame);const raw=min((now-last)/1000,.
 try{ren=new T.WebGLRenderer({canvas:$('c'),antialias:true,powerPreference:'high-performance'})}catch(e){$('err').hidden=false}
 if(ren){ren.toneMapping=T.ACESFilmicToneMapping;ren.toneMappingExposure=.95;ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFShadowMap;world();size();initPost();addEventListener('resize',size);reset(true);refreshStartUI();
  $('c').addEventListener('webglcontextlost',e=>{e.preventDefault();pause()});requestAnimationFrame(t=>{last=t;frame(t)});
- if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,LANDMARKS,lmSys,lmPad,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,DIVIDED,divA,leftShift,leftWall,divWarnSigns,lmSignList,SPEED_SIGNS,speedSignList,roadTexts,nearSpeedSign,speedSignMats,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
+ if(window.__TEST)Object.defineProperty(window.__TEST,'G',{get:()=>G}),Object.assign(window.__TEST,{start,step,view,hud,finish,reset,cars,chunks,hazards,WX,vehTop,jump,centreSec,postAt,sect,rampA,rampH,ditchAt,rightLim,leftLim,fieldSec,fieldL,fieldR,FIELD,extraAt,fieldProps,propSys,LANDMARKS,lmSys,lmPad,ROUTE,stopIdx,realKm,nearStop,nearKm,TUNNELS,tunnelAt,tunnelBerm,shed,DIVIDED,divA,leftShift,leftWall,divWarnSigns,lmSignList,SPEED_SIGNS,workSys,speedSignList,roadTexts,nearSpeedSign,speedSignMats,SEGMENTS,seg,seaD,run,getStart:()=>startIdx,setStart:i=>{const n=Number(i);startIdx=Number.isFinite(n)?clamp(floor(n),0,MAX_START):0;refreshStartUI();return startIdx},reach:()=>reach,setReach:i=>{reach=clamp(floor(Number(i)||0),0,ROUTE.length-1);try{localStorage.setItem('binhai.reach',String(reach))}catch(e){}refreshStartUI();return reach},pass:()=>passPair,packs:bikePacks,spawn:spawnTestObj,kinds:ALL_KINDS,plantBounds:()=>plantSys.bounds(),U,cam,ren,render:renderGame,setPost:v=>{postForced=true;postOn=!!v&&postSupported},stream,at,setMode:m=>mode=m,inp,sfx})}
 }

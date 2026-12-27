@@ -221,6 +221,7 @@
 | 選起點 | `run(s)` `startIdx` | 難度用 `run(s)`，路線用 `s` |
 | 土地公廟、小攤 | `extraAt` `padAt` | 山坡會在該處整平，在兩支電線桿中間 |
 | 地標 | `LANDMARKS` `lmPad` `lmCurve` `lmSys` | 位置固定，周圍不排田地、滑壁、植物；八拱橋每一格跟著海面高度，模型在 `landmarks.js` |
+| 道路施工 | `workSys` `isWork` | 停放的施工車是 `k:'rock'` 加 `c.vk`（patrol、cushion、bucket），沿用落石的避讓規則；會開的是一般車種 water、sweeper、marking |
 | 路面標字 | `roadTexts` `getRoadTextMat` | 字體刻意拉長，低視角才看得懂；共用一份貼圖，不可標 `userData.own` |
 | 逼車 | `trySpawnRearFast` `trySpawnTail` `steerTail` `rfBlocks` | 四車道走內側；一般路段（`c.road`）全程隨機出現，走位看玩家往哪邊讓。追撞前車是刻意保留的特色，不要避免 |
 | 追撞事故 | `canPlanPile` `pickPile` `startPile` `joinPile` `updatePile` | 事故車 `v=0`、有 `c.pile`；允許連環撞、允許兩條車道都堵住 |
@@ -229,7 +230,7 @@
 | 分向四車道 | `DIVIDED` `divA` `leftShift` `leftWall` `updateRearFlash` | 左側物件都要加 `leftShift(s)`；中間是雙黃線，玩家可跨到對向，左側邊界看 `leftWall(s)` |
 | 工寮、稻草人 | `fieldProps` `propSys` | 作物會避開，模型在 `props.js` |
 
-不要修改 `vehicles.js`、`props.js`、`landmarks.js`、`roadbikes.js`、`motion.js`、`motion-game.js`、`motion-worker.js`、`motion-test.html`。
+不要修改 `vehicles.js`、`props.js`、`landmarks.js`、`roadbikes.js`、`workvehicles.js`、`motion.js`、`motion-game.js`、`motion-worker.js`、`motion-test.html`。
 
 ## 9. 階段 5：田地
 
