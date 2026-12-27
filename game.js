@@ -375,6 +375,14 @@ const TUNE={
   pileBike:.35,               // 四車道路段同向機車換成單台重機的機率
   divRearFastClear:70,        // 後方快車超過玩家多遠後，才降回一般車速（m）
   divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
+  tailGapMin:220,             // 一般路段逼車的最小出現間隔（m）
+  tailGapMax:620,             // 一般路段逼車的最大出現間隔（m）
+  tailMidX:2.1,               // 逼車跟在後面時的橫向位置（m）
+  tailLeftX:1.15,             // 玩家靠右讓道時，從左邊超過去的橫向位置（m）
+  tailSqueezeX:-.1,           // 逼車從慢車旁邊鑽過去的橫向位置（m）
+  tailYieldR:2.7,             // 玩家靠右超過此位置算讓道（m）
+  tailYieldL:.4,              // 玩家往左閃到此位置以內也算讓道（m）
+  tailMaxT:16,                // 一直超不過去時，多久後放棄（秒）
   divRearFastOutX:-4.9,       // 玩家跨到雙黃線另一側（x 小於此值）時，不算擋住內側快車
   divRearFastInnerX:0.4,      // 判定玩家在內側車道的橫向位置門檻（x < 0.4）
   divCarGapMin:105,           // 花蓮開場同向車最小生成間隔（m，台東段用原本的難度公式）
@@ -4276,7 +4284,7 @@ function pickPile(c){
  if(gap<48){c.doomed=false;return} // 太近了還沒鎖定：放棄追撞，改回正常跟車，留足煞車距離
  if(o.merging||o.passing||o.wild?.crash||o.panic>0||gap>170||rel<8)return;
  const t=gap/rel,hs=o.s+o.spd*t,ahead=hs-G.s-G.v*t,seg=divFullSeg(hs);
- if(ahead<max(TUNE.pileMinAhead,G.v*TUNE.pileReactT)||ahead>150||!seg||hs>seg.b-35||hs<seg.a+5)return;
+ if(ahead<max(TUNE.pileMinAhead,G.v*TUNE.pileReactT)||ahead>150||(seg?hs>seg.b-35||hs<seg.a+5:overlapsDiv(hs-30,hs+50)))return;
  if(bikePacks.some(pk=>pk.sHead>G.s-60&&pk.sTail<hs+80))return;
  const bx=o.cx??o.x,mid=bx<0?TUNE.divSameInnerX:TUNE.divSameOuterX;
  c.pileT=o;c.sameLane=o.sameLane||0;c.x=clamp(bx,mid-.5,mid+.5);o.wild=null;o.dx=0;o.panicked=true;o.dropped=true;o.pileBy=c;
@@ -4375,15 +4383,46 @@ function canPlanPile(s,seg){
   if(q.s<=G.s+30)return false;if(!o||q.s<o.s)o=q}
  if(!o||o.passing)return false;
  const vf=clamp(G.v+TUNE.pileSpeedAdd,30,40),vo=abs(o.spd),t=(o.s-s-o.hl-2.2)/max(4,vf-vo),hs=o.s+vo*t,ahead=hs-G.s-G.v*t;
- return ahead>max(TUNE.pileMinAhead,G.v*TUNE.pileReactT)+6&&ahead<125&&hs<seg.b-45;
+ return ahead>max(TUNE.pileMinAhead,G.v*TUNE.pileReactT)+6&&ahead<125&&(seg?hs<seg.b-45:!overlapsDiv(hs-40,hs+60));
+}
+// 玩家是否擋住後方快車。四車道看內側車道，一般路段看是否佔住車道中間
+const rfBlocks=c=>c.road?G.x<TUNE.tailYieldR&&G.x>TUNE.tailYieldL:G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX;
+// 一般路段的逼車：全程隨機出現
+function trySpawnTail(){
+ const s=G.s-TUNE.divRearFastSpawnBack;
+ if(s<5||run(G.s)<TUNE.divRearFastStartS||G.s<nextRearFastS||passPair||overlapsDiv(s-20,G.s+260))return;
+ if(rfPile===null)rfPile=Math.random()<TUNE.pileChance;
+ const doomed=rfPile&&canPlanPile(s,null);
+ if(!doomed&&cars.some(o=>o.v>0&&o.k!=='bike'&&o.s>s-20&&o.s<G.s+45))return; // 前後太擠就等一下
+ spawnRear(s,TUNE.tailMidX,doomed,{road:true,sameLane:0});
+ nextRearFastS=G.s+lerp(TUNE.tailGapMin,TUNE.tailGapMax,Math.random());
+}
+// 一般路段逼車的走位：讓道就從空出來的那一側過去
+function steerTail(c,dt){
+ const a=c.s-G.s;let tx=TUNE.tailMidX;
+ if(!c.passed||a<c.hl+3)tx=c.charge&&!c.passed&&rfBlocks(c)?clamp(G.x,TUNE.tailLeftX,2.6):G.x>=TUNE.tailYieldR?TUNE.tailLeftX:a>-c.hl-2?c.x:TUNE.tailMidX;
+ // 前面有慢車擋路：壓著雙黃線從中間鑽過去
+ if(!c.gaveUp&&!postAt(c.s+12)&&a<TUNE.divRearFastClear)for(let k=0;k<2;k++)for(const o of cars){
+  if(o===c||o.v<=0||o.k==='bike'||o.s<=c.s-o.hl-c.hl-1||o.s-c.s>=46)continue;
+  const ox=o.cx??o.x;if(abs(ox-tx)>=o.hw+c.hw+.15)continue;
+  tx=ox>1.2||abs(a)<14&&G.x>1.5?min(TUNE.tailSqueezeX,ox-o.hw-c.hw-.1):2.75; // 不往剛讓道的玩家那邊擠
+  if(tx<-1.2)tx=TUNE.tailSqueezeX;
+ }
+ c.x+=clamp(tx-c.x,-3.6*dt,3.6*dt);
+}
+function spawnRear(s,x,doomed,ex){
+ const cands=['car','taxi','suv','sports','taxi2'].filter(k=>VT[k]),kind=cands.length?cands[floor(Math.random()*cands.length)]:'car';
+ const v=doomed?clamp(G.v+TUNE.pileSpeedAdd,30,40):clamp(G.v+TUNE.divRearFastSpeedAdd,30,TUNE.divRearFastMaxV);
+ const c=addCar(kind,s,x,v,{rearFast:true,doomed,...ex});c.road=!!ex.road;rfPile=null;lastRearFastS=G.s;return c;
 }
 function trySpawnRearFast(){
  if(G.auto||G.dead||EZ.on)return;
  const seg=divFullSeg(G.s);
- if(!seg||G.s>seg.b-TUNE.divMergeNoSpawn-15)return;
+ if(seg&&G.s>seg.b-TUNE.divMergeNoSpawn-15)return;
  if(G.s-G.d0<TUNE.divRearFastStartS||G.s<nextRearFastS||G.s-lastRearFastS<TUNE.divRearFastGap)return;
  if(cars.some(c=>c.rearFast&&!c.passed||c.k==='rbike'&&c.v>0&&c.s>G.s-70&&c.s<G.s+170||c.pile&&c.s>G.s-TUNE.divRearFastSpawnBack-20&&c.s<G.s+220||c.pileT))return; // 前面有事故時不再來一台
  if(bikePacks.some(pk=>pk.sHead>=G.s-TUNE.divRearFastPackMargin&&pk.sTail<=G.s+TUNE.divRearFastPackMargin))return; // 車隊在玩家前後 150m 內時，不生成後方快車
+ if(!seg){trySpawnTail();return}
  const s=G.s-TUNE.divRearFastSpawnBack;
  if(s<seg.a+5||!inDivInnerSpawn(s))return;
  if(rfPile===null)rfPile=Math.random()<TUNE.pileChance;
@@ -4399,11 +4438,7 @@ function trySpawnRearFast(){
   if((o.sameLane||0)===1&&o.s>s-20&&o.s<G.s+130)return;
   if((o.sameLane||0)===0&&o.s>s-TUNE.divLaneStagger&&o.s<G.s+55)return;
  }
- const cands=['car','taxi','suv','sports','taxi2'].filter(k=>VT[k]);
- const kind=cands.length?cands[floor(Math.random()*cands.length)]:'car';
- const v=doomed?clamp(G.v+TUNE.pileSpeedAdd,30,40):clamp(G.v+TUNE.divRearFastSpeedAdd,30,TUNE.divRearFastMaxV);
- addCar(kind,s,TUNE.divSameInnerX,v,{sameLane:1,rearFast:true,doomed});rfPile=null;
- lastRearFastS=G.s;
+ spawnRear(s,TUNE.divSameInnerX,doomed,{sameLane:1});
  nextRearFastS=G.s+TUNE.divRearFastGap;
 }
 function updateRearFlash(){
@@ -4576,7 +4611,7 @@ function traffic(dt){
  for(const z of zones){
   const zItems=z.items;
   for(let ai=0;ai<n;ai++){
-   const a=cars[ai];if(a.v<=0||a.k==='bike'||a.k==='rbike')continue;
+   const a=cars[ai];if(a.v<=0||a.k==='bike'||a.k==='rbike'||a.rearFast)continue;
    const aLo=z.lo-a.hl,aHi=z.hi+a.hl;
    if(a.s>aHi||a.s<aLo-TUNE.staggerLookahead)continue;
    for(let bi=0;bi<n;bi++){
@@ -4691,6 +4726,11 @@ function traffic(dt){
  for(let k=1;k<sameIdx.length;k++){
   const cur=sameIdx[k],cc=cars[cur];
   const curDiv=divA(cc.s)>0;
+  if(!curDiv&&cc.rearFast&&cc.road){ // 逼車只看真的擋在正前方的車
+   for(let j=k-1;j>=0;j--){const cp=cars[sameIdx[j]];if(abs((cp.cx??cp.x)-(cc.cx??cc.x))>cp.hw+cc.hw+.05)continue;
+    const gap=cp.s-cp.hl-(cc.s+cc.hl)-4.5,pv=max(0,cp.spd);if(gap<40)tMag[cur]=min(tMag[cur],gap<=0?pv:sqrt(pv*pv+2*11*gap));break} // 快到了才煞車
+   continue;
+  }
   if(!curDiv){
    const prev=sameIdx[k-1],cp=cars[prev];
    const gap=cp.s-cp.hl-(cc.s+cc.hl)-4.5;
@@ -4783,26 +4823,28 @@ function traffic(dt){
    if(c.passed&&c.doomed&&!c.pileT)pickPile(c);
    if(c.pileT){if(c.pileT.gone||c.pileT.pile||c.pileT.v<=0){c.pileT=null;c.doomed=false}}
    else if(c.passed&&a>(c.doomed?TUNE.pileSeekS:TUNE.divRearFastClear)){c.rearFast=false;c.doomed=false;c.v=min(c.v,16)} // 拉開距離後才變回一般車，不會卡在玩家旁邊
+   else if(!c.passed&&c.road){c.rT=(c.rT||0)+dt;if(c.rT>TUNE.tailMaxT||overlapsDiv(c.s-5,c.s+45)){c.rearFast=false;c.charge=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}}
    else if(!c.passed){const q=divFullSeg(c.s);if(!q||c.s>q.b-(c.warned||G.x>=TUNE.divRearFastInnerX||G.x<=TUNE.divRearFastOutX?45:TUNE.divMergeLead)){c.rearFast=false;c.charge=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}} // 路段快結束還沒超過去就放棄，退到後面
   }
+  if(c.road&&(c.rearFast||c.gaveUp)&&!c.pileT&&!c.pile)steerTail(c,dt);
   const prevS=c.s;
   if(c.pile)updatePile(c,dt);
   if(c.v!==0){
    const sg=Math.sign(c.v);
    // 後方快車被擋太久：先長按喇叭警告，再不讓就往前衝，這時真的會撞上
    if(c.rearFast&&!c.passed&&!G.dead&&!c.charge){
-    const held=G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&c.s<G.s&&G.s-c.hl-c.s<TUNE.divRearFastBlockGap;
+    const held=rfBlocks(c)&&c.s<G.s&&G.s-c.hl-c.s<TUNE.divRearFastBlockGap;
     c.blockT=held?(c.blockT||0)+dt:max(0,(c.blockT||0)-dt*2);
-    if(!c.warned&&c.blockT>TUNE.divRearFastBlockT){c.warned=true;c.warnT=0;sfx.horn(1);pop('要撞上來了','快往右閃！')}
+    if(!c.warned&&c.blockT>TUNE.divRearFastBlockT){c.warned=true;c.warnT=0;sfx.horn(1);pop('要撞上來了',c.road?'快閃開！':'快往右閃！')}
     if(c.warned){c.warnT+=dt;if(c.warnT>TUNE.divRearFastWarnT){c.charge=true;sfx.horn(1)}}
    }
-   if(c.rearFast&&!c.passed&&!G.dead&&(G.x>=TUNE.divRearFastInnerX||G.x<=TUNE.divRearFastOutX)&&G.s-c.s<26){if(!c.sprint){c.sprint=true;sfx.whoosh()}}else c.sprint=false; // 玩家讓開了：立刻加速衝過去
+   if(c.rearFast&&!c.passed&&!G.dead&&!rfBlocks(c)&&G.s-c.s<26){if(!c.sprint){c.sprint=true;sfx.whoosh()}}else c.sprint=false; // 玩家讓開了：立刻加速衝過去
    const isRF=!!(c.rearFast&&!c.passed&&!c.charge);
    const maxMag=carBaseMag(c);
    const curMag=max(0,c.spd*sg);
    let want=c.rearFast&&c.doomed?maxMag:clamp(tMag[i],0,maxMag); // 準備追撞的快車不保持車距
    let forceBrake=false;
-   if(isRF&&!G.dead&&G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&prevS<G.s+c.hl+.45){
+   if(isRF&&!G.dead&&rfBlocks(c)&&prevS<G.s+c.hl+.45){
     const safeMaxS=G.s-c.hl-TUNE.divRearFastKeepGap;
     const gap=safeMaxS-prevS;
     if(gap<28){
@@ -4812,7 +4854,7 @@ function traffic(dt){
     }
    }
    // 後方快車接近前方慢車時加強減速，避免超車後追撞
-   if((c.rearFast||c.gaveUp)&&want<curMag-1)forceBrake=true;
+   if((c.rearFast||c.gaveUp||c.hot)&&want<curMag-1)forceBrake=true;
    if(c.pileT){ // 煞車不及：最後幾公尺才踩煞車
     const o=c.pileT,gp=o.s-o.hl-c.s-c.hl;want=gp<9?0:max(28,maxMag);forceBrake=gp<9;
     if(gp<16&&!c.skid){c.skid=true;sfx.squeal(max(.35,near01(c)))}
@@ -4826,7 +4868,7 @@ function traffic(dt){
    c.s+=c.spd*dt;
    if(c.pileT){const o=c.pileT;if(o.s-o.hl-c.s-c.hl<=.05){c.s=o.s-o.hl-c.hl-.05;startPile(c,o)}}
    // 硬性安全下界：玩家待在內側時後方快車絕對不會從後面追撞
-   if((isRF||c.gaveUp)&&!G.dead&&(G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&isRF||abs((c.cx??c.x)-G.x)<c.hw+.7)&&prevS<G.s-c.hl*.3){
+   if((isRF||c.gaveUp)&&!G.dead&&(rfBlocks(c)&&isRF||abs((c.cx??c.x)-G.x)<c.hw+.7)&&prevS<G.s-c.hl*.3){
     const hardMax=G.s-c.hl-1.15;
     if(c.s>hardMax){c.s=hardMax;c.spd=min(c.spd,max(0,G.v));c.braking=true}
    }
