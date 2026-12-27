@@ -354,6 +354,11 @@ const TUNE={
   divRearFastMaxV:34,         // 後方快車最高速度上限（m/s）
   divRearFastBrake:16,        // 玩家擋在內側時後方快車減速上限（m/s²）
   divRearFastKeepGap:1.4,     // 後方快車跟在玩家後方時保留的淨距離（m，防止追撞）
+  divRearFastBlockT:2.2,      // 被擋住多久後失去耐心、發出最後警告（秒）
+  divRearFastWarnT:1.0,       // 最後警告到往前衝的時間（秒，留給玩家閃開）
+  divRearFastBlockGap:16,     // 距離玩家多近才開始累計被擋時間（m）
+  divRearFastChargeAdd:14,    // 往前衝時比玩家快的量（m/s）
+  divRearFastChargeAcc:16,    // 往前衝時的加速度（m/s²）
   divRearFastClear:70,        // 後方快車超過玩家多遠後，才降回一般車速（m）
   divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
   divRearFastOutX:-4.9,       // 玩家跨到雙黃線另一側（x 小於此值）時，不算擋住內側快車
@@ -4211,7 +4216,7 @@ function updateRearFlash(){
   sfx.horn(.65);
   pop('後方快車','靠右讓道');
  }
- const on=rf.honked&&d>-65&&d<2&&(G.t*6)%1<.58;
+ const on=rf.honked&&d>-65&&d<2&&(G.t*(rf.warned?12:6))%1<.58;
  if(on){
   if(!rearFlashM){
    const g=new T.BufferGeometry(),v=[];
@@ -4357,6 +4362,7 @@ function traffic(dt){
  const rmHazSet=new Set(),rmRockSet=new Set();
  const n=cars.length,targetMag=new Float32Array(n);
  const carBaseMag=c=>{
+  if(c.rearFast&&c.charge&&!c.passed)return max(32,G.v+TUNE.divRearFastChargeAdd);
   if(c.rearFast)return max(abs(c.v),clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV));
   return abs(c.v)*(c.v<0&&divA(c.s)>.55?(c.oppLane?TUNE.divOppSlowMult:TUNE.divOppFastMult):1);
  };
@@ -4566,12 +4572,19 @@ function traffic(dt){
   if(c.rearFast){
    if(!c.passed&&a>c.hl*.6)c.passed=true;
    if(c.passed&&a>TUNE.divRearFastClear){c.rearFast=false;c.v=min(c.v,16)} // 拉開距離後才變回一般車，不會卡在玩家旁邊
-   else if(!c.passed){const q=divFullSeg(c.s);if(!q||c.s>q.b-TUNE.divMergeLead){c.rearFast=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}} // 路段快結束還沒超過去就放棄，退到後面
+   else if(!c.passed){const q=divFullSeg(c.s);if(!q||c.s>q.b-(c.warned?60:TUNE.divMergeLead)){c.rearFast=false;c.charge=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}} // 路段快結束還沒超過去就放棄，退到後面
   }
   const prevS=c.s;
   if(c.v!==0){
    const sg=Math.sign(c.v);
-   const isRF=!!(c.rearFast&&!c.passed);
+   // 後方快車被擋太久：先長按喇叭警告，再不讓就往前衝，這時真的會撞上
+   if(c.rearFast&&!c.passed&&!G.dead&&!c.charge){
+    const held=G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&c.s<G.s&&G.s-c.hl-c.s<TUNE.divRearFastBlockGap;
+    c.blockT=held?(c.blockT||0)+dt:max(0,(c.blockT||0)-dt*2);
+    if(!c.warned&&c.blockT>TUNE.divRearFastBlockT){c.warned=true;c.warnT=0;sfx.horn(1);pop('要撞上來了','快往右閃！')}
+    if(c.warned){c.warnT+=dt;if(c.warnT>TUNE.divRearFastWarnT){c.charge=true;sfx.horn(1)}}
+   }
+   const isRF=!!(c.rearFast&&!c.passed&&!c.charge);
    const maxMag=carBaseMag(c);
    const curMag=max(0,c.spd*sg);
    let want=clamp(tMag[i],0,maxMag);
@@ -4588,7 +4601,7 @@ function traffic(dt){
    // 後方快車接近前方慢車時加強減速，避免超車後追撞
    if((c.rearFast||c.gaveUp)&&want<curMag-1)forceBrake=true;
    const decStep=forceBrake?TUNE.divRearFastBrake*dt:(c.panic>0?TUNE.panicDecel*dt:maxDec);
-   const accStep=(c.passing||isRF)?maxAcc*1.7:maxAcc;
+   const accStep=c.charge&&!c.passed?TUNE.divRearFastChargeAcc*dt:(c.passing||isRF)?maxAcc*1.7:maxAcc;
    const nextMag=max(0,curMag+clamp(want-curMag,-decStep,accStep));
    const decel=(curMag-nextMag)/max(dt,1e-4);
    c.braking=(decel>TUNE.vehBrakeDecelThresh)||(nextMag<maxMag-TUNE.vehBrakeSpeedDrop);
@@ -6862,7 +6875,7 @@ function step(dt){
    if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
    if(c.k!=='rock'&&overJump(vehTop(c.k))){jumped(c,'飛越車輛',400);c.seen=1;continue} // 從跳台飛得夠高才過得去
    if(c.k==='bike'&&c.group){const pk=bikePacks.find(p=>p.group===c.group);if(pk)pk.hit=true}
-   if(!safe()){crash(c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
+   if(!safe()){crash(c.charge&&!c.passed?'被後方快車撞上':c.illegal&&c.passing?'被逆向超車的車撞上':{omoto:'撞上對向機車',rock:'撞上落石',moto:'追撞機車',bike:'撞進重機車隊',truck:'撞上小貨車',bus:'撞上遊覽車',taxi:'撞上計程車',car:'撞上轎車',suv:'撞上休旅車',sports:'撞上跑車',taxi2:'撞上計程車',citybus:'撞上公車',dump:'撞上砂石車',tractor:'撞上曳引機',vespa:'追撞機車',dax:'追撞機車',obike:'撞上對向重機'}[c.v<0&&isTwo(c.k)?'omoto':c.k],(G.x-c.x)*3||2);break}else if(!c.seen){c.seen=1;G.hits=(G.hits||0)+1}}
   if(!c.seen&&abs(d)<c.hl+1){c.mg=min(c.mg??9,e-c.hw);if(G.on||abs(G.sl)>.4)c.mgS=1} // 記錄整段錯車過程的最近距離
   if(c.rearFast){
    if(d>c.hl*.6){c.passed=true;if(!c.seen){c.seen=1;nearMiss(c)}}}
