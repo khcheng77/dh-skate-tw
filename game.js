@@ -34,6 +34,7 @@ const TUNE={
   wobSaveScore:250,          // 成功救回加分
   wobSpeedRef:20,            // 失控增量速度倍率基準（m/s）
   // 1C 爛路
+  debrisKeep:.4,              // 散落在路上的掉落物保留比例（其餘位置留空，不補爛路）
   hazardStartS:200,          // 爛路與掉落物開始生成的里程（m）
   hazardDenseS:1500,         // 稀疏過渡到密集的里程（m）
   sharpCurveRadius:45,       // 禁止放置坑洞與積水的急彎半徑上限（m）
@@ -59,7 +60,7 @@ const TUNE={
   truckDropMinDs:45,         // 小貨車當場掉落最小前方距離（m）
   truckDropMaxDs:80,         // 小貨車當場掉落最大前方距離（m）
   truckDropReactMin:1.3,     // 貨物落地後玩家最少反應時間（秒）
-  truckDropChance:0.55,      // 符合條件的小貨車觸發掉落機率
+  truckDropChance:0.25,      // 符合條件的小貨車觸發掉落機率
   rockFreqMult:0.5,          // 原本落石出現頻率倍率（減半）
   // 1E 公平性
   minCorridor:1.5,           // 路面保證保留的最小連續可走寬度（m）
@@ -142,6 +143,11 @@ const TUNE={
   glassBaseTint:0.78,         // 車窗天空反射強度倍率（保留深色玻璃質感不變灰米色）
   glassFresMin:0.09,          // 車窗正面基礎反射率
   glassFresRange:0.34,        // 車窗掠射角額外反射率上限（避免側面全變天空色）
+  shadowHalf:45,              // 陰影方框半徑（公尺）
+  shadowLead:28,              // 陰影方框中心在玩家前方的距離
+  shadowMap:2048,             // 陰影貼圖邊長
+  shadowDist:160,             // 太陽光源離方框中心的距離（低角度陽光時，遠處的樹才不會被切掉）
+  shadowFade:.72,             // 由方框中心算起，超過這個比例開始淡出，避免樹影整條突然出現
   wallShadowBias:-0.0007,     // 修正地形法線後使用的陰影深度偏移（消除低角度與水泥牆平行條紋）
   wallShadowNormBias:0.048,   // 修正地形法線後使用的法線偏移（影子緊貼物體）
   surfFoamAmt:0.88,           // 消波塊、礁石與岸邊浪花泡沫強度
@@ -6008,7 +6014,7 @@ function spawnHazards(){
    }else if(wantRoad===false){
     // 事先散在路上的掉落物（已於外側避開車隊與喘息段、隧道）
     const poolK=(isIntro||pkWaitNonBlock)?DEBRIS_KINDS.filter(k=>!HT[k].blocking):DEBRIS_KINDS;
-    if(poolK.length&&!inShed(s)){
+    if(Math.random()<TUNE.debrisKeep&&poolK.length&&!inShed(s)){
      const kind=poolK[floor(Math.random()*poolK.length)];
      const t=HT[kind];
      let ok=false,hx=0;
@@ -6982,10 +6988,16 @@ function makeRoadMat(){
  return m;
 }
 const SKY=`uniform vec3 uTop,uHor,uSun,uSunC;vec3 sky(vec3 d){float y=max(d.y,0.);float s=max(dot(d,uSun),0.);vec3 c=mix(uHor,uTop,pow(smoothstep(0.,.62,y),.62));c=mix(c,uSunC*1.15,pow(s,6.)*.42*(1.-y));c+=uSunC*(pow(s,48.)*.5);return c;}`;
-function world(){
+// 陰影方框邊緣淡出：three 預設在框邊一刀切，樹影會整條突然冒出來
+function softShadowEdge(){
+ const k='shadowmap_pars_fragment',a='return shadow;',c=T.ShaderChunk[k],i=c.indexOf(a);
+ if(i<0||c.includes('dhEdge'))return;
+ T.ShaderChunk[k]=c.slice(0,i)+`vec3 dhEdge=abs(shadowCoord.xyz*2.-1.);return mix(shadow,1.,smoothstep(${TUNE.shadowFade.toFixed(3)},.98,max(dhEdge.x,max(dhEdge.y,dhEdge.z))));`+c.slice(i+a.length);
+}
+function world(){softShadowEdge();
  scene=new T.Scene();cam=new T.PerspectiveCamera(68,1,.12,6000);
  M.world=lit({vertexColors:true,side:T.DoubleSide},true);M.terrain=makeTerrainMat();M.surf=makeSurfMat();M.obj=lit({vertexColors:true,side:T.DoubleSide});M.road=makeRoadMat();
- sunL=new T.DirectionalLight('#fff',3);sunL.castShadow=true;sunL.shadow.mapSize.set(1536,1536);const c=sunL.shadow.camera;c.left=c.bottom=-30;c.right=c.top=30;c.near=1;c.far=190;sunL.shadow.bias=TUNE.wallShadowBias;sunL.shadow.normalBias=TUNE.wallShadowNormBias;scene.add(sunL,sunL.target);
+ sunL=new T.DirectionalLight('#fff',3);sunL.castShadow=true;sunL.shadow.mapSize.set(TUNE.shadowMap,TUNE.shadowMap);const c=sunL.shadow.camera;c.left=c.bottom=-TUNE.shadowHalf;c.right=c.top=TUNE.shadowHalf;c.near=1;c.far=TUNE.shadowDist*2;sunL.shadow.bias=TUNE.wallShadowBias*189/(c.far-c.near);sunL.shadow.normalBias=TUNE.wallShadowNormBias;scene.add(sunL,sunL.target);
  hemi=new T.HemisphereLight('#fff','#888',2);scene.add(hemi);
  const u={uTop:U.top,uHor:U.hor,uSun:U.sun,uSunC:U.sunC,uT:U.t,uFogA:U.fogA,uFogB:U.fogB,uDen:U.den,uDeep:U.deep,uTurq:U.turq,uGray:U.gray,uSea:U.sea,uSeaZ:U.seaZ,uSeaSlope:U.seaSlope};
  skyM=new T.Mesh(new T.SphereGeometry(4500,32,20),new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:u,vertexShader:'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:SKY+NOI+`varying vec3 d;uniform float uT,uGray;uniform vec3 uFogA,uFogB;
@@ -7371,7 +7383,7 @@ function view(dt){
  const seaAtZ=z=>U.sea.value+U.seaSlope.value*clamp(U.seaZ.value-z,-120,680);
  lmSys.view(seaAtZ);
  for(const b of boats){const u=b.userData;let dz=((u.dz-cam.position.z*-1*.8+G.t*u.v)%1300+1300)%1300,bz=cam.position.z+180-dz;b.position.set(cam.position.x+u.dx-60*sin(u.r+cam.position.z*.002),seaAtZ(bz)+.3+sin(G.t+u.r)*.35,bz);b.rotation.set(sin(G.t*.9+u.r)*.04,.3+u.r*.7,sin(G.t*1.1+u.r)*.06)}
- const f=va.set(X+sin(p.h)*17,Y,Z-cos(p.h)*17),tx=60/1536*2;f.x=Math.round(f.x/tx)*tx;f.z=Math.round(f.z/tx)*tx;sunL.target.position.copy(f);sunL.position.copy(f).addScaledVector(U.sun.value,95);
+ const f=va.set(X+sin(p.h)*TUNE.shadowLead,Y,Z-cos(p.h)*TUNE.shadowLead),tx=TUNE.shadowHalf*4/TUNE.shadowMap;f.x=Math.round(f.x/tx)*tx;f.z=Math.round(f.z/tx)*tx;sunL.target.position.copy(f);sunL.position.copy(f).addScaledVector(U.sun.value,TUNE.shadowDist);
  glow.position.copy(cam.position).addScaledVector(U.sun.value,100);glow.material.opacity=lerp(glow.material.opacity,shed(G.s)?.15:.8*(1-max(WX.rain,WX.fog)*.85),dt?min(1,dt*3):1);
  pt.material.uniforms.h.value=ren.domElement.height/2/Math.tan(cam.fov*PI/360)}
 let hs='';
@@ -7644,7 +7656,7 @@ function size(){const w=innerWidth,h=innerHeight;ren.setPixelRatio(pr);ren.setSi
 function quality(raw){if(skip>0){skip--;return}acc+=raw;if(++cnt<50)return;const ms=acc/cnt*1000;acc=cnt=0;
  if(ms>21&&postOn&&postSupported&&!postForced){postOn=false;skip=25}
  else if(ms>21&&pr>1){pr=max(1,pr*.84);size();skip=20}
- else if(ms>27&&sunL.shadow.mapSize.x>1000){sunL.shadow.mapSize.set(768,768);sunL.shadow.map?.dispose();sunL.shadow.map=null;skip=30}}
+ else if(ms>27&&sunL.shadow.mapSize.x>1100){sunL.shadow.mapSize.set(1024,1024);sunL.shadow.map?.dispose();sunL.shadow.map=null;skip=30}}
 function updateBikeAudio(){
  let best=null,bestD=1e9,bestDs=0,bestLat=0;
  for(const c of cars){
