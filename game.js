@@ -350,8 +350,8 @@ const TUNE={
   divRearFastGap:150,         // 後方快車最小出現間隔（m，每 150m 最多一台）
   divRearFastSpawnBack:62,    // 後方快車生成於玩家後方的距離（m，進入 50m 時按喇叭閃大燈）
   divRearFastHornDist:50,     // 後方快車按喇叭並閃大燈的距離門檻（m）
-  divRearFastSpeedAdd:9,      // 後方快車目標速度比玩家快的量（m/s）
-  divRearFastMaxV:34,         // 後方快車最高速度上限（m/s）
+  divRearFastSpeedAdd:14,     // 後方快車目標速度比玩家快的量（m/s）
+  divRearFastMaxV:44,         // 後方快車最高速度上限（m/s）
   divRearFastBrake:16,        // 玩家擋在內側時後方快車減速上限（m/s²）
   divRearFastKeepGap:1.4,     // 後方快車跟在玩家後方時保留的淨距離（m，防止追撞）
   divRearFastBlockT:2.2,      // 被擋住多久後失去耐心、發出最後警告（秒）
@@ -3665,7 +3665,7 @@ function trySpawnRB(){
 function limitRB(tMag,dt){
  for(let gi=rbGroups.length-1;gi>=0;gi--){
   const gp=rbGroups[gi],sg=gp.sg;gp.list=gp.list.filter(c=>!c.gone);if(!gp.list.length){rbGroups.splice(gi,1);continue}
-  let hd=-1e9,tl=1e9,x0=1e9,x1=-1e9;for(const c of gp.list){const u=c.s*sg,x=c.cx??c.x;hd=max(hd,u);tl=min(tl,u);x0=min(x0,x);x1=max(x1,x)}
+  let hd=-1e9,tl=1e9,x0=1e9,x1=-1e9;for(const c of gp.list){const u=c.s*sg,x=c.cx??c.x;hd=max(hd,u);tl=min(tl,u);const xn=sg>0?c.x:x;x0=min(x0,x,xn);x1=max(x1,x,xn)}
   let m=gp.v;
   for(let i=0;i<cars.length;i++){
    const o=cars[i];if(o.grp===gp||o.k==='bike'||o.k==='rock'||o.v*sg<0)continue;const ox=o.cx??o.x;if(ox+o.hw<x0-.45||ox-o.hw>x1+.45)continue;
@@ -4308,8 +4308,8 @@ function chainPile(){
  for(let i=cars.length-1;i>=0;i--){
   const c=cars[i];if(c.v<=0||c.k==='bike'||c.k==='rbike')continue;
   for(const o of cars){
-   if(o===c||o.k==='bike'||o.k==='rbike'||o.k==='rock'||o.s<c.s||!(o.pile||c.doomed&&c.passed&&o.v>0))continue;
-   if(o.s-c.s<o.hl+c.hl+.05&&abs((o.cx??o.x)-(c.cx??c.x))<o.hw+c.hw-.1){c.s=min(c.s,o.s-o.hl-c.hl-.05);if(o.pile)joinPile(c,o);else startPile(c,o);break}
+   if(o===c||o.k==='bike'||o.k==='rbike'||o.k==='rock'||o.s<c.s||!(o.pile||(c.hot||o.hot)&&o.v>0))continue;
+   if(o.s-c.s<o.hl+c.hl+.05&&abs((o.cx??o.x)-(c.cx??c.x))<o.hw+c.hw-.1){const q=o.s-o.hl-c.hl-.05;if(c.s-q<1.2)c.s=min(c.s,q);if(o.pile)joinPile(c,o);else startPile(c,o);break}
   }
  }
 }
@@ -4401,7 +4401,7 @@ function trySpawnRearFast(){
  }
  const cands=['car','taxi','suv','sports','taxi2'].filter(k=>VT[k]);
  const kind=cands.length?cands[floor(Math.random()*cands.length)]:'car';
- const v=doomed?clamp(G.v+TUNE.pileSpeedAdd,30,40):clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV);
+ const v=doomed?clamp(G.v+TUNE.pileSpeedAdd,30,40):clamp(G.v+TUNE.divRearFastSpeedAdd,30,TUNE.divRearFastMaxV);
  addCar(kind,s,TUNE.divSameInnerX,v,{sameLane:1,rearFast:true,doomed});rfPile=null;
  lastRearFastS=G.s;
  nextRearFastS=G.s+TUNE.divRearFastGap;
@@ -4568,7 +4568,7 @@ function traffic(dt){
  const carBaseMag=c=>{
   if(c.rearFast&&c.charge&&!c.passed)return max(32,G.v+TUNE.divRearFastChargeAdd);
   if(c.rearFast&&c.doomed)return clamp(G.v+TUNE.pileSpeedAdd,30,40);
-  if(c.rearFast)return max(abs(c.v),clamp(G.v+TUNE.divRearFastSpeedAdd,28,TUNE.divRearFastMaxV));
+  if(c.rearFast)return max(abs(c.v),clamp(G.v+TUNE.divRearFastSpeedAdd,30,TUNE.divRearFastMaxV));
   return abs(c.v)*(c.v<0&&divA(c.s)>.55?(c.oppLane?TUNE.divOppSlowMult:TUNE.divOppFastMult):1);
  };
  for(let i=0;i<n;i++)targetMag[i]=carBaseMag(cars[i]);
@@ -4712,7 +4712,7 @@ function traffic(dt){
      tMag[cur]=min(tMag[cur],lim);
      if(pLane===cLane)gotSame=true;
     }
-   }else if(divA(cp.s)>0&&!cc.merging&&!cp.merging){
+   }else if(divA(cp.s)>0&&!cc.merging&&!cp.merging&&!cc.rearFast){ // 後方快車直接從旁邊超過慢車
     // 分向路段不同車道保持 >=35m 前後錯開，避免兩台車並排堵住兩條車道
     const gap=(cp.s-cc.s)-(TUNE.divLaneStagger+1.5);
     const pv=max(0,cp.spd);
@@ -4725,7 +4725,7 @@ function traffic(dt){
  for(let i=0;i<m;i++){
   const c=cars[i];if(c.v<=0||c.k==='bike'||c.k==='rbike')continue;
   const seg=divFullSeg(c.s);
-  const needMerge=!!seg&&c.s>=seg.b-TUNE.divMergeLead&&(c.sameLane===1||c.x<0||(c.px!==undefined&&c.px<0));
+  const needMerge=!(c.rearFast&&!c.passed)&&!!seg&&c.s>=seg.b-(c.rearFast?80:TUNE.divMergeLead)&&(c.sameLane===1||c.x<0||(c.px!==undefined&&c.px<0));
   if(needMerge){
    c.merging=true;c.blinkerR=true;
    let blockCar=null;
@@ -4736,7 +4736,9 @@ function traffic(dt){
    const blockPlayer=!G.dead&&abs(c.s-G.s)<=TUNE.divMergePlayerGap;
    c._mergeBlock=!!blockCar||(blockPlayer&&c.s<seg.b-10);
    c._mergeSegEnd=seg.b;
-   if(blockCar){
+   if(c.rearFast){ // 剛超過玩家的快車保持高速離開，不在玩家面前煞車等併道
+    c._mergeBlock=false;
+   }else if(blockCar){
     tMag[i]=min(tMag[i],max(0,abs(blockCar.spd)-4.5));
    }else if(blockPlayer&&c.s>=seg.b-48&&c.s<seg.b-10){
     tMag[i]=min(tMag[i],max(3.5,G.v-7));
@@ -4777,10 +4779,11 @@ function traffic(dt){
   }
   if(c.rearFast){
    if(!c.passed&&a>c.hl*.6)c.passed=true;
+   if(c.passed)c.hot=true; // 衝過頭的快車：併道或追上別的車時會真的撞上
    if(c.passed&&c.doomed&&!c.pileT)pickPile(c);
    if(c.pileT){if(c.pileT.gone||c.pileT.pile||c.pileT.v<=0){c.pileT=null;c.doomed=false}}
    else if(c.passed&&a>(c.doomed?TUNE.pileSeekS:TUNE.divRearFastClear)){c.rearFast=false;c.doomed=false;c.v=min(c.v,16)} // 拉開距離後才變回一般車，不會卡在玩家旁邊
-   else if(!c.passed){const q=divFullSeg(c.s);if(!q||c.s>q.b-(c.warned?60:TUNE.divMergeLead)){c.rearFast=false;c.charge=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}} // 路段快結束還沒超過去就放棄，退到後面
+   else if(!c.passed){const q=divFullSeg(c.s);if(!q||c.s>q.b-(c.warned||G.x>=TUNE.divRearFastInnerX||G.x<=TUNE.divRearFastOutX?45:TUNE.divMergeLead)){c.rearFast=false;c.charge=false;c.gaveUp=true;c.v=min(c.v,TUNE.divRearFastGiveUpV)}} // 路段快結束還沒超過去就放棄，退到後面
   }
   const prevS=c.s;
   if(c.pile)updatePile(c,dt);
@@ -4793,6 +4796,7 @@ function traffic(dt){
     if(!c.warned&&c.blockT>TUNE.divRearFastBlockT){c.warned=true;c.warnT=0;sfx.horn(1);pop('要撞上來了','快往右閃！')}
     if(c.warned){c.warnT+=dt;if(c.warnT>TUNE.divRearFastWarnT){c.charge=true;sfx.horn(1)}}
    }
+   if(c.rearFast&&!c.passed&&!G.dead&&(G.x>=TUNE.divRearFastInnerX||G.x<=TUNE.divRearFastOutX)&&G.s-c.s<26){if(!c.sprint){c.sprint=true;sfx.whoosh()}}else c.sprint=false; // 玩家讓開了：立刻加速衝過去
    const isRF=!!(c.rearFast&&!c.passed&&!c.charge);
    const maxMag=carBaseMag(c);
    const curMag=max(0,c.spd*sg);
@@ -4814,7 +4818,7 @@ function traffic(dt){
     if(gp<16&&!c.skid){c.skid=true;sfx.squeal(max(.35,near01(c)))}
    }
    const decStep=forceBrake?TUNE.divRearFastBrake*dt:(c.panic>0?TUNE.panicDecel*dt:maxDec);
-   const accStep=c.charge&&!c.passed?TUNE.divRearFastChargeAcc*dt:(c.passing||isRF)?maxAcc*1.7:maxAcc;
+   const accStep=(c.charge&&!c.passed||c.sprint)?TUNE.divRearFastChargeAcc*dt:(c.passing||isRF)?maxAcc*1.7:maxAcc;
    const nextMag=max(0,curMag+clamp(want-curMag,-decStep,accStep));
    const decel=(curMag-nextMag)/max(dt,1e-4);
    c.braking=(decel>TUNE.vehBrakeDecelThresh)||(nextMag<maxMag-TUNE.vehBrakeSpeedDrop);
@@ -4853,7 +4857,7 @@ function traffic(dt){
   // 側移有速度上限，不會因為障礙突然出現而瞬移；對向車採平滑曲線 oppLateralAt 並隨之轉向車頭
   const xt=carLateralAt(c,c.s);
   let x=c.px===undefined||c.v<=0?xt:c.px+clamp(xt-c.px,-4.6*dt,4.6*dt);
-  if(c.v>0&&c.k!=='bike'&&inDivTrans(c.s)&&x<0)x=max(0,c.hw+.15);
+  if(c.v>0&&c.k!=='bike'&&c.k!=='rbike'&&inDivTrans(c.s)&&x<0)x=max(0,c.hw+.15);
   const latV=dt>0&&c.px!==undefined?clamp((x-c.px)/dt,-4,4):0;c.px=x;c.leanZ=(c.leanZ||0)+(latV-(c.leanZ||0))*min(1,dt*9);
   c.cx=x;
   at(c.s,Q);c.m.position.set(Q.x+cos(Q.h)*x,Q.y+.02,Q.z+sin(Q.h)*x);
