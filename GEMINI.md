@@ -221,7 +221,7 @@
 | 選起點 | `run(s)` `startIdx` | 難度用 `run(s)`，路線用 `s` |
 | 土地公廟、小攤 | `extraAt` `padAt` | 山坡會在該處整平，在兩支電線桿中間 |
 | 地標 | `LANDMARKS` `lmPad` `lmCurve` `lmSys` | 位置固定，周圍不排田地、滑壁、植物；八拱橋每一格跟著海面高度，模型在 `landmarks.js` |
-| 分向四車道 | `DIVIDED` `divA` `leftShift` `updateRearFlash` | 左側物件都要加 `leftShift(s)`；對向車在分隔島另一側 |
+| 分向四車道 | `DIVIDED` `divA` `leftShift` `leftWall` `updateRearFlash` | 左側物件都要加 `leftShift(s)`；中間是雙黃線，玩家可跨到對向，左側邊界看 `leftWall(s)` |
 | 工寮、稻草人 | `fieldProps` `propSys` | 作物會避開，模型在 `props.js` |
 
 不要修改 `vehicles.js`、`props.js`、`landmarks.js`、`motion.js`、`motion-game.js`、`motion-worker.js`、`motion-test.html`。
@@ -416,6 +416,8 @@
 7. 三個時段、晴天、下雨、起霧都沒有破圖，console 沒有錯誤。
 
 ## 11. 階段 7：花蓮開場的分向四車道
+
+> **2026-12-27 更新（以這段為準）**：使用者決定不要分隔島。分隔島、灌木和「雙向通行」標誌已移除，中間改成雙黃線，路燈移到海側護欄外。玩家可以跨過雙黃線，左側邊界由 `leftWall(s)` 決定；對向車會撞到玩家，也有會車加分。體感模式的可滑範圍不變。下面提到分隔島、對向車只當背景的內容都已作廢。
 
 真實的台 11 線從花蓮到約 11.5K 是四車道：每個方向兩條車道，中央分隔。這一段在遊戲裡大約是開場的 600 公尺。
 

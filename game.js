@@ -327,16 +327,13 @@ const TUNE={
   tetraMinD:18,               // 貼海時消波塊離路中心最小水平距離（m）
   reefMinD:24,                // 貼海時礁石離路中心最小水平距離（m）
   // 階段 7A：花蓮開場分向四車道
-  divShift:10.0,              // 分向路段左側景物外推距離（分隔島 1.5m＋對向路面 8.5m）
-  divMedianW:1.5,             // 中央分隔島寬度（m，位於玩家路面左緣外側）
+  divShift:8.5,               // 四車道路段左側景物外推距離（等於對向路面寬度，中間只有雙黃線、沒有分隔島）
   divOppW:8.5,                // 對向雙車道路面寬度（m）
   divDashLen:4,               // 分向路段白色虛線線長（m）
   divDashGap:6,               // 分向路段白色虛線間隔（m）
-  divLampGap:42,              // 分隔島雙臂路燈間距（m，約每 40 公尺一支）
-  divShrubMaxH:0.85,          // 分隔島低矮灌木最大高度（m，不可高過 0.9m）
+  divLampGap:42,              // 海側路燈間距（m，約每 40 公尺一支）
   divOppFastMult:1.18,        // 分向路段對向內側車道車速倍率（較快）
   divOppSlowMult:0.80,        // 分向路段對向外側靠海車道車速倍率（較慢）
-  divWarnTwoWayLead:60,       // 漸變段開始前立「雙向通行」警告標誌的距離（m）
   divWarnMergeLead:100,       // 漸變段開始前立「車道縮減」警告標誌的距離（m）
   // 階段 7B：花蓮開場同向兩車道車流
   divSameInnerChance:0.40,    // 分向路段同向車走內側車道的機率（約四成）
@@ -359,6 +356,7 @@ const TUNE={
   divRearFastKeepGap:1.4,     // 後方快車跟在玩家後方時保留的淨距離（m，防止追撞）
   divRearFastClear:70,        // 後方快車超過玩家多遠後，才降回一般車速（m）
   divRearFastGiveUpV:9,       // 路段結束前仍沒超過去的快車，放棄後的車速（m/s）
+  divRearFastOutX:-4.9,       // 玩家跨到雙黃線另一側（x 小於此值）時，不算擋住內側快車
   divRearFastInnerX:0.4,      // 判定玩家在內側車道的橫向位置門檻（x < 0.4）
   divCarGapMin:105,           // 分向路段內同向車最小生成間隔（m，680m 後維持原間隔）
   divCarGapMax:148            // 分向路段內同向車最大生成間隔（m，680m 後維持原間隔）
@@ -487,7 +485,8 @@ function divA(s){
  return m;
 }
 const leftShift=s=>TUNE.divShift*divA(s);
-const medW=a=>TUNE.divMedianW*sm(.55,.84,a);
+// 玩家可到達的左側邊界：四車道路段可以跨過雙黃線，一直到對向路面外側的護欄。體感模式與首頁展示維持原範圍
+const leftWall=s=>EZ.on||G.auto?LIM:LIM+leftShift(s);
 const overlapsDiv=(a,b)=>DIVIDED.some(d=>a<d.b+d.tb&&b>d.a-d.ta);
 function divSegOf(s){
  for(let i=0;i<DIVIDED.length;i++){
@@ -1745,18 +1744,6 @@ function buildSpeciesGeos(){
   const leafGeo=makeLeafGeo(P,N,UV);
   specs.pineapple={trunkGeo:null,leafGeo,normH:H,swayFrac:TUNE.cropWindPineapple,flutter:TUNE.cropFlutterPineapple,plumeTrans:TUNE.cropPineTrans,castShadow:false,texKey:'cropTex',cap:4400,...measureGeo([leafGeo])};
  }
- // 9. 分隔島低矮灌木（半徑 <= 0.27m、離路面高度 <= 0.85m，絕不超過 0.9m 亦絕不伸進 |x|<5.2）
- {
-  const H=0.58,P=[],N=[],UV=[];
-  const nf=v=>{const l=Math.hypot(v[0],v[1]+.35,v[2])||1;return[v[0]/l,(v[1]+.35)/l,v[2]/l]};
-  for(let j=0;j<3;j++){
-   const a=j*PI/3+.2,ca=cos(a),sa=sin(a),wb=.24,wt=.26;
-   pushCard(P,N,UV,[[-ca*wb,-.02,-sa*wb],[ca*wb,-.02,sa*wb],[ca*wt,H-.02,sa*wt],[-ca*wt,H-.02,-sa*wt]],[[.04,.04],[.96,.04],[.96,.96],[.04,.96]],nf);
-  }
-  pushCard(P,N,UV,[[-.18,.46,-.18],[.18,.46,-.18],[.18,H,.18],[-.18,H,.18]],[[.06,.06],[.94,.06],[.94,.94],[.06,.94]],()=>[0,1,0]);
-  const leafGeo=makeLeafGeo(P,N,UV);
-  specs.medianShrub={trunkGeo:null,leafGeo,normH:H,swayFrac:.02,flutter:.015,plumeTrans:.15,castShadow:false,noFlipNorm:true,texKey:'leafTex',cap:850,...measureGeo([leafGeo])};
- }
  return specs;
 }
 
@@ -1869,7 +1856,7 @@ function leftD(j,s){
  const a=divA(s);
  if(a<=0)return LO[j];
  if(j===0)return 4.7;
- if(j===1)return 4.73+TUNE.divMedianW*a;
+ if(j===1)return 4.73;
  return LO[j]+TUNE.divShift*a;
 }
 // 每個區塊最多一處路邊小物（土地公廟或小攤），放在兩支電線桿中間；避開站牌、里程牌、急彎標誌、滑壁、明隧道
@@ -1884,7 +1871,7 @@ function extraAt(ci){
  propCache.set(ci,q);return q;
 }
 const extraNear=(s,r)=>{const e=extraAt(floor(s/60));return!!e&&abs(e.s-s)<r};
-// 分向路段結束前的右側警告標誌（車道縮減、雙向通行），避開電線桿、站牌、里程牌、滑壁、水溝與小物
+// 分向路段結束前的右側警告標誌（車道縮減），避開電線桿、站牌、里程牌、滑壁、水溝與小物
 function divWarnSigns(){
  let L=propCache.get('divWarn');if(L)return L;
  L=[];propCache.set('divWarn',L);
@@ -1900,7 +1887,6 @@ function divWarnSigns(){
  for(const d of DIVIDED){
   if(d.tb<=0)continue;
   L.push({k:'merge',s:pickS(d.b-TUNE.divWarnMergeLead)});
-  L.push({k:'twoway',s:pickS(d.b-TUNE.divWarnTwoWayLead)});
  }
  return L;
 }
@@ -1968,7 +1954,7 @@ function rightH(p,s,d,q){
 }
 function leftH(p,s,d,q){
  const da=divA(s),sh=TUNE.divShift*da;
- // 對向路面與分隔島底下的地形壓低 14cm，避免與路面閃爍；其餘為原地形外推 leftShift(s)
+ // 對向路面底下的地形壓低 14cm，避免與路面閃爍；其餘為原地形外推 leftShift(s)
  if(da>0&&d<=4.82+sh)return -.14*clamp(da/.02,0,1);
  const de=d-sh;
  if(de<5.2)return 0;
@@ -2055,7 +2041,7 @@ function buildChunk(ci){
   const base=(n+1)*3;
   for(let i=0;i<=n;i++){
    const s=s0+i*DS,p=at(s),da=divA(s);
-   const xIn=-ROADW-medW(da),xOut=-ROADW-TUNE.divShift*da,xMid=(xIn+xOut)*.5;
+   const xIn=-ROADW,xOut=-ROADW-TUNE.divShift*da,xMid=(xIn+xOut)*.5;
    const xs=[xOut,xMid,xIn];
    for(let k=0;k<3;k++){
     const x=xs[k];
@@ -2235,40 +2221,17 @@ function buildChunk(ci){
    if(!hasRail(s+DS)||njAt(s+DS)){if(!shed(s+DS))railEndCap(q,1,sh1)}
    if(i%2===0){const f=F(p,-4.98-sh0),kr=mul(K.red,1.9);g.box(f,0,.76,0,.03,.09,.03,K.rail);for(let u=0;u<8;u++){const a=u/8*2*PI,b=(u+1)/8*2*PI;g.tri(f(0,.91,.02),f(cos(a)*.075,.91+sin(a)*.075,.02),f(cos(b)*.075,.91+sin(b)*.075,.02),kr)}}
   }}
- // 階段 7A：中央分隔島（水泥緣石、植栽土帶、漸變段平滑收頭、每 ~42m 雙臂路燈造型）
- const lampSs=[];
+ // 四車道路段的海側路燈：立在護欄外側，單臂伸向路面（只有造型，沒有光源）
  if(hasDiv){
-  const medProf=a=>{
-   const w=medW(a),xR=-ROADW,xL=xR-w,h=.004+.236*sm(.55,.80,a),bv=min(.08,w*.22),lp=min(.18,w*.34),bot=w>1e-3?-.18:0;
-   return[[xR,bot],[xR-bv,h],[xR-lp,h],[xL+lp,h],[xL+bv,h],[xL,bot]];
-  };
-  const soilCol=mix(K.dirt,K.g2,.32);
-  for(let i=0;i<n;i++){
-   const s=s0+i*DS,a0=divA(s),a1=divA(s+DS);
-   if(medW(a0)<=1e-4&&medW(a1)<=1e-4)continue;
-   const p=at(s),q=at(s+DS),P0=medProf(a0),P1=medProf(a1),am=(a0+a1)*.5;
-   const nose=am>.55&&am<.90,curbCol=nose?(i%2?K.blk:K.yel):mul(K.conc,.94+.06*h2(i,ci));
-   const topCol=am>.68?soilCol:mul(K.conc2,.92);
-   for(let j=0;j<5;j++){
-    const k=j===2?topCol:(j===0||j===4?mul(curbCol,.92):curbCol);
-    g.quad(L(p,P0[j][0],P0[j][1]),L(q,P1[j][0],P1[j][1]),L(q,P1[j+1][0],P1[j+1][1]),L(p,P0[j+1][0],P0[j+1][1]),k);
-   }
-   if(s===0){for(let j=1;j<5;j++)g.tri(L(p,P0[0][0],P0[0][1]),L(p,P0[j][0],P0[j][1]),L(p,P0[j+1][0],P0[j+1][1]),K.conc)}
-  }
   const gap=TUNE.divLampGap;
   for(let s=max(21,Math.ceil((s0-21)/gap)*gap+21);s<s0+CL;s+=gap){
    if(divA(s)<.95||inShed(s))continue;
-   lampSs.push(s);
-   const p=at(s),f=F(p,-ROADW-TUNE.divMedianW*.5,0);
-   g.cyl(f,0,.18,0,.19,.15,.34,6,K.conc2);
-   g.cyl(f,0,.50,0,.105,.065,7.6,6,K.rail);
-   g.cyl(f,0,8.08,0,.075,.04,.18,6,K.post);
-   for(const sg of[-1,1]){
-    g.cyl(f,0,7.35,0,.045,.04,.70,5,K.rail,sg*.95,0);
-    g.cyl(f,sg*.95,8.05,0,.04,.035,.30,5,K.rail,sg*.95,0);
-    g.box(f,sg*1.98,8.28,0,.68,.12,.30,K.post);
-    g.box(f,sg*2.02,8.25,0,.50,.03,.22,mul(K.white,1.3));
-   }
+   const p=at(s),f=F(p,-ROADW-leftShift(s)-.75,0);
+   g.cyl(f,0,-.9,0,.19,.15,1.2,6,K.conc2);
+   g.cyl(f,0,.30,0,.105,.065,7.8,6,K.rail);
+   g.cyl(f,0,7.95,0,.05,.04,.75,5,K.rail,1.6,0);
+   g.box(f,1.95,8.70,0,.75,.12,.30,K.post);
+   g.box(f,1.98,8.63,0,.55,.03,.22,mul(K.white,1.3));
   }
  }
  // 封閉隧道：兩側內牆（下半白、上半水泥）、拱形頂、兩側連續燈帶、外覆土坡、洞口門面牆＋黃黑警示邊＋隧道名稱牌
@@ -2547,17 +2510,6 @@ function buildChunk(ci){
   placeCropSide(true);
   placeCropSide(false);
  }
- // 階段 7A：分隔島低矮灌木（高 <= 0.85m < 0.9m，且嚴格在 |x| >= 5.25 外側，避開路燈桿）
- if(hasDiv){
-  const MED_TINTS=[0x4c8a34,0x5c9a40,0x3e762c,0x6ba64c,0x549038];
-  const xMed=-ROADW-TUNE.divMedianW*.52;
-  for(let s=s0+.5;s<s0+CL-.4;s+=.95){
-   if(divA(s)<.85||inShed(s)||lampSs.some(ls=>abs(s-ls)<1.0))continue;
-   const p=at(s,P_CHK),sc=.88+r()*.16;
-   const wy=p.y+.20;
-   plantSys.add(ci,'medianShrub',p.x+cos(p.h)*xMed,wy,p.z+sin(p.h)*xMed,r()*PI*2,sc,pickTint(MED_TINTS));
-  }
- }
  plantSys.flush();
  // 消波塊與礁石（含周圍破浪白沫環與拍打飛沫扇面；依實際岸線 shoreD 與海面 seaD 放置，貼海時壓低高度不接近路面；左側有田時不放置；分向路段隨 leftShift 外移）
  const addSurf=(q,rad,hgt,ph)=>{
@@ -2652,7 +2604,7 @@ function buildChunk(ci){
  {const q=sect(s0+1);for(const z of[q,sect(s0+CL-1)]){if(z.type!=='ramp'||z.a<s0||z.a>=s0+CL)continue;
   const f=F(at(z.a),5.35),b=board('',256,160,(c,w,h)=>{c.fillStyle='#1c4fa0';c.fillRect(0,0,w,h);c.strokeStyle='#fff';c.lineWidth=7;c.strokeRect(8,8,w-16,h-16);c.lineWidth=13;c.beginPath();c.moveTo(28,118);c.quadraticCurveTo(82,118,92,46);c.stroke();c.fillStyle='#fff';c.beginPath();c.moveTo(70,58);c.lineTo(114,58);c.lineTo(94,22);c.fill();c.textAlign='center';c.font='900 56px '+FT;c.fillText('滑壁',178,100)}),t=f(0,1.75,.05);
   g.cyl(f,0,0,0,.05,.05,1.5,6,K.post);b.position.set(...t);b.scale.set(1.25,.78,1);b.rotation.y=-at(z.a).h;b.userData.own=1;grp.add(b);if(z===q&&q===sect(s0+CL-1))break}}
- // 階段 7A：分向漸變前警告標誌（車道縮減、雙向通行；白底紅邊正三角形＋黑色箭頭／縮減圖樣）
+ // 階段 7A：分向漸變前警告標誌（車道縮減；白底紅邊正三角形＋黑色箭頭／縮減圖樣）
  for(const ws of divWarnSigns()){
   if(ws.s<s0||ws.s>=s0+CL)continue;
   const p=at(ws.s),f=F(p,5.5);
@@ -2662,19 +2614,11 @@ function buildChunk(ci){
    c.fillStyle='#f6f5f0';c.fill();
    c.lineJoin='round';c.lineWidth=20;c.strokeStyle='#cc1f1a';c.stroke();
    c.fillStyle='#151618';c.strokeStyle='#151618';
-   if(ws.k==='twoway'){
-    // 雙向通行（警 25）：左向下黑箭頭、右向上黑箭頭
-    c.fillRect(98,106,12,56);
-    c.beginPath();c.moveTo(104,190);c.lineTo(82,158);c.lineTo(126,158);c.closePath();c.fill();
-    c.fillRect(146,132,12,56);
-    c.beginPath();c.moveTo(152,102);c.lineTo(130,134);c.lineTo(174,134);c.closePath();c.fill();
-   }else{
     // 車道縮減（警 34）：左側車道併入右側車道
     c.lineCap='butt';c.lineJoin='miter';c.lineWidth=12;
     c.beginPath();c.moveTo(158,192);c.lineTo(158,92);c.stroke();
     c.beginPath();c.moveTo(96,192);c.lineTo(96,154);c.lineTo(122,124);c.lineTo(122,92);c.stroke();
     c.fillRect(123,174,7,18);c.fillRect(123,146,7,18);
-   }
   });
   b.material.alphaTest=.5;
   const bot=min(-.18,groundRightY(p,ws.s,5.5)-.25);
@@ -3304,9 +3248,9 @@ function addCar(k,s,x,v,extra){
  if(v<0){
   const slowDef=k==='bus'||k==='citybus'||k==='truck'||k==='dump'||k==='tractor'||isTwo(k);
   c.oppLane=extra?.oppLane!==undefined?extra.oppLane:(Math.random()<(slowDef?.68:.42)?1:0);
-  const oppMid=-ROADW-TUNE.divMedianW-TUNE.divOppW*.5,hlW=TUNE.divOppW*.25;
+  const oppMid=-ROADW-TUNE.divOppW*.5,hlW=TUNE.divOppW*.25;
   const jit=(isTwo(k)||k==='obike'?.5:.25)*(Math.random()-.5);
-  const loX=-ROADW-TUNE.divShift+c.hw+.45,hiX=-ROADW-TUNE.divMedianW-c.hw-.45;
+  const loX=-ROADW-TUNE.divShift+c.hw+.45,hiX=-ROADW-c.hw-.45;
   c.divX=extra?.divX!==undefined?extra.divX:clamp(oppMid+(c.oppLane?-hlW:hlW)+jit,loX,hiX);
   c.cx=oppLateralAt(c,s);
  }else if(v>0){
@@ -3332,8 +3276,8 @@ function rmCar(i){
 }
 const isTwo=k=>k==='moto'||k==='vespa'||k==='dax';
 const Q={};
-const OPP_FULL_MID=-ROADW-TUNE.divMedianW-TUNE.divOppW*.5;
-// 對向車橫向位置：一般路段維持原車道 c.x；進入漸變段後平順移至分隔島左側對向路面並分流內外兩車道
+const OPP_FULL_MID=-ROADW-TUNE.divOppW*.5;
+// 對向車橫向位置：一般路段維持原車道 c.x；進入漸變段後平順移至雙黃線左側的對向路面並分流內外兩車道
 function oppLateralAt(c,s){
  const a=divA(s);
  if(a<=0)return c.x;
@@ -4549,7 +4493,7 @@ function traffic(dt){
    const curMag=max(0,c.spd*sg);
    let want=clamp(tMag[i],0,maxMag);
    let forceBrake=false;
-   if(isRF&&!G.dead&&G.x<TUNE.divRearFastInnerX&&prevS<G.s+c.hl+.45){
+   if(isRF&&!G.dead&&G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&prevS<G.s+c.hl+.45){
     const safeMaxS=G.s-c.hl-TUNE.divRearFastKeepGap;
     const gap=safeMaxS-prevS;
     if(gap<28){
@@ -4568,7 +4512,7 @@ function traffic(dt){
    c.spd=sg*nextMag;
    c.s+=c.spd*dt;
    // 硬性安全下界：玩家待在內側時後方快車絕對不會從後面追撞
-   if((isRF||c.gaveUp)&&!G.dead&&(G.x<TUNE.divRearFastInnerX&&isRF||abs((c.cx??c.x)-G.x)<c.hw+.7)&&prevS<G.s-c.hl*.3){
+   if((isRF||c.gaveUp)&&!G.dead&&(G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX&&isRF||abs((c.cx??c.x)-G.x)<c.hw+.7)&&prevS<G.s-c.hl*.3){
     const hardMax=G.s-c.hl-1.15;
     if(c.s>hardMax){c.s=hardMax;c.spd=min(c.spd,max(0,G.v));c.braking=true}
    }
@@ -6440,8 +6384,10 @@ function makeRoadMat(){
     float _aa=clamp(.0011+_rDist*.00013,.0011,.0065);
     // 雙黃線、分向白虛線（線長 4m、間隔 6m）、漸變連續白線與兩側白邊線
     // 槽化路段雙黃線往外張開，中間填斜紋，線上嵌貓眼；黃白線嚴格分段絕不重疊
+    // 四車道路段：雙黃線在兩條路面的交界（x=-4.8），漸變段斜斜移回路中央
+    float _da=mix(vD,_oppA,_isOpp),_yx=_isOpp>.5?.5-.5*_da+(1.-_rU)*_da*${(TUNE.divShift/9.6).toFixed(4)}:abs(_rU-.5+.5*_da);
     float _cx=abs(_rU-.5),_c0=mix(.0127,.037,vC);
-    float _yMask=smoothstep(_c0-.0071-_aa,_c0-.0071+_aa,_cx)-smoothstep(_c0+.0071-_aa,_c0+.0071+_aa,_cx);
+    float _yMask=smoothstep(_c0-.0071-_aa,_c0-.0071+_aa,_yx)-smoothstep(_c0+.0071-_aa,_c0+.0071+_aa,_yx);
     float _hb=abs(fract(_rS/.75+(_rU-.5)*9.)-.5)*2.,_ha=clamp(fwidth(_rS)/.75*2.,.02,1.);
     float _hat=smoothstep(.62-_ha,.62+_ha,_hb)*step(_cx,_c0)*smoothstep(.45,.75,vC);
     _yMask=clamp(max(_yMask,_hat),0.,1.);
@@ -6451,17 +6397,16 @@ function makeRoadMat(){
     float _dMod=mod(_rS,_dPer),_dAA=clamp(fwidth(_rS)*.75,.03,.32);
     float _dash=smoothstep(0.,_dAA,_dMod)*(1.-smoothstep(_dLen-_dAA,_dLen,_dMod));
     float _wC=1.-smoothstep(.0078-_aa,.0078+_aa,_cx);
-    float _useYellow=(1.-_isOpp)*(1.-step(.30,vD));
+    float _useYellow=mix(1.,smoothstep(.01,.05,_oppA),_isOpp);
     _yMask*=_useYellow;
     float _wMask,_wLVis=1.;
     if(_isOpp>.5){
      float _edgeL=smoothstep(.04,.14,_oppA);
-     float _edgeR=smoothstep(.54,.64,_oppA);
      float _cVis=smoothstep(.64,.82,_oppA);
-     _wMask=clamp(_wL*_edgeL+_wR*_edgeR+_wC*_dash*_cVis,0.,1.);
+     _wMask=clamp(_wL*_edgeL+_wC*_dash*_cVis,0.,1.);
     }else{
-     _wLVis=1.-smoothstep(.06,.16,vD)*(1.-smoothstep(.54,.64,vD));
-     float _isSolid=step(.32,vD)*(1.-step(.80,vD));
+     _wLVis=1.-smoothstep(.02,.14,vD);
+     float _isSolid=step(.50,vD)*(1.-step(.80,vD));
      float _isDash=step(.80,vD);
      float _wCenter=_wC*max(_isSolid,_isDash*_dash);
      _wMask=clamp(_wL*_wLVis+_wR+_wCenter,0.,1.);
@@ -6470,7 +6415,7 @@ function makeRoadMat(){
     float _fade=mix(.82,1.,ns(vec2(_pS*.09,_rU*4.)));
     float _paintKeep=clamp(smoothstep(.12*_fade,.42,mix(1.,_chip,uWear))*.86+.14,0.,1.);
     // 路肩砂塵帶（漸變段對向路面併入處不畫內部砂塵接縫）
-    float _uEdge=_isOpp>.5?min(_rU,mix(1.,1.-_rU,smoothstep(.54,.64,_oppA))):min(mix(_rU,1.,1.-_wLVis),1.-_rU);
+    float _uEdge=_isOpp>.5?_rU:min(mix(_rU,1.,1.-_wLVis),1.-_rU);
     float _edgeGrit=(1.-smoothstep(.022,.052,_uEdge))*mix(1.,smoothstep(.05,.25,_oppA),_isOpp);
     // 套用色彩到線性空間 diffuseColor.rgb
     diffuseColor.rgb*=mix(.90,1.08,_macro);
@@ -6733,10 +6678,10 @@ function step(dt){
  if(G.dead){
   G.dead+=dt;G.v*=exp(-dt*(G.inField?TUNE.fieldCrashDrag:1.7));
   const nextS=G.s+G.v*dt;
-  const hitEndL=G.x<-LIM&&!fieldOutL(nextS);
+  const hitEndL=G.x<-leftWall(nextS)-.05&&!fieldOutL(nextS);
   const hitEndR=G.x>LIM&&(G.inField>0?!fieldOutR(nextS):rampA(G.s)<=0&&rightLim(nextS)<G.x-.05)||(G.inField>0&&G.x>5.6&&extraNear(nextS,3.6)); // 不穿過廟與小攤
   if(hitEndL||hitEndR){G.v=0}else{G.s=nextS}
-  const loX=G.inField<0?-max(TUNE.fieldCrashX,abs(G.x)):G.inField>0?5.2:-max(LIM,leftLim(G.s));
+  const loX=G.inField<0?-max(TUNE.fieldCrashX,abs(G.x)):G.inField>0?5.2:-max(leftWall(G.s),leftLim(G.s));
   const hiX=G.inField>0?max(extraNear(G.s,3.8)?5.4:TUNE.fieldCrashX,abs(G.x)):G.inField<0?-5.2:max(LIM,rightLim(G.s));
   G.x=clamp(G.x+G.vx*dt,loX,hiX);G.vx*=exp(-dt*2);G.spin+=dt*G.v*.55;
  }
@@ -6788,7 +6733,9 @@ function step(dt){
   G.v=max(4,G.v-9.8*(wy-wy0)/max(G.v,6)*.6);
   wallRide(dt,wy);
   if(!G.auto)hitPosts(G.s-G.v*dt);
-  if(G.x<-LIM&&ll>LIM){
+  const wl=leftWall(G.s);
+  if(G.x<-LIM&&G.x>=-wl)G.shldL=false; // 四車道路段：跨過雙黃線，滑在對向車道上
+  else if(G.x<-LIM&&ll>LIM){
    G.shldL=true;
    if(fieldOutL(G.s)&&G.x<-TUNE.ditchEdge&&!G.air){if(safe())G.x=-TUNE.ditchEdge;else crashField(-1)}
    else if(G.x<-ll){G.x=-ll;G.phi=max(G.phi,.03)}
@@ -6805,10 +6752,11 @@ function step(dt){
   }else if(G.x>LIM&&G.shldR){
    G.x=max(LIM,min(G.x,prevX)-TUNE.fieldShoulderPush*dt);
    if(G.phi>0)G.phi=min(G.phi,-.04);
-  }else if(EZ.on&&!G.auto&&(G.x<-LIM?fieldOutL(G.s):G.x>LIM&&fieldOutR(G.s))){ // 體感模式的田邊沒有護欄：輕輕擋住，不摔車
+  }else if(EZ.on&&!G.auto&&(G.x<-LIM?fieldOutL(G.s)||divA(G.s)>0:G.x>LIM&&fieldOutR(G.s))){ // 體感模式的田邊沒有護欄：輕輕擋住，不摔車
    const q=Math.sign(G.x);G.x=q*LIM;if(G.phi*q>0)G.phi=-q*.04;
-  }else if(abs(G.x)>LIM){const q=Math.sign(G.x),im=max(0,lat*q);G.x=q*LIM;
-   if(im>8.5&&!G.auto&&!safe()){crash('撞上'+(q<0?(divA(G.s)>.55?'分隔島':'護欄'):'山壁'),-q*3)}
+  }else if(abs(G.x)>LIM){const q=Math.sign(G.x),im=max(0,lat*q);G.x=q<0?-wl:LIM;
+   if(q<0&&wl>LIM&&im<1.2&&divA(G.s)<1){G.phi=max(G.phi,.17);G.scr=.15} // 漸變段的護欄往內收：順勢帶回右側，不當成撞擊
+   else if(im>8.5&&!G.auto&&!safe()){crash('撞上'+(q<0?'護欄':'山壁'),-q*3)}
    else{if(im>1.2){G.shake=max(G.shake,.25+im*.06);if(!G.auto)G.combo=1;sfx.thud(.3+im*.08)}G.v*=1-min(.5,im*.05);G.phi=-q*.05*min(1,im);G.v=max(4,G.v-7*dt);G.scr=.15}}
   if(G.x>=-LIM)G.shldL=false;
   if(G.x<=LIM)G.shldR=false;
@@ -6819,7 +6767,6 @@ function step(dt){
  if(!G.auto&&!G.dead)for(const o of LANDMARKS){const t=o.s-(o.k==='road'?0:o.say||62);if(G.s>=t&&G.s<t+58&&G.lm!==o.k&&popT<=.4){G.lm=o.k;pop(o.n,`台 11 線 ${o.km}`);break}} // 地標：只報名稱與真實里程，不加分
  traffic(dt);
  if(!G.dead&&!G.auto)for(const c of cars){
-  if(c.v<0&&(divA(c.s)>=.55||(c.cx??c.x)+c.hw<=-ROADW))continue; // 分向路段對向車為背景，不碰撞也不給驚險會車分數
   const d=c.s-G.s,e=abs((c.cx??c.x)-G.x);if(abs(d)<c.hl+.42&&e<c.hw+.24){
    if(c.k==='rock'&&overJump(ROCKTOP)){jumped(c,'跳過落石',250);c.seen=1;continue}
    if(c.k!=='rock'&&overJump(vehTop(c.k))){jumped(c,'飛越車輛',400);c.seen=1;continue} // 從跳台飛得夠高才過得去
@@ -6878,9 +6825,10 @@ function view(dt){
  fx(dt);
  // 鏡頭
  const por=cam.aspect<1,hc=p.h+G.phi*.45,D=(por?4.3:3.7)+k*.5+(G.kz=(G.kz||0)+((G.fl?1.1:0)-(G.kz||0))*min(1,dt*4)),H=(por?1.95:1.65)+(1-k)*.15;at(G.s+9,P1);
- const q=at(max(0,G.s-D),{}),cy=max(Y+H,q.y+1.2);wp.set(X-sin(hc)*D-rx*G.x*.1,cy,Z+cos(hc)*D-rz*G.x*.1);
+ const wx=leftShift(G.s)>0?min(0,G.x+LIM):0; // 跨到對向車道時，鏡頭跟著人物移過去
+ const q=at(max(0,G.s-D),{}),cy=max(Y+H,q.y+1.2);wp.set(X-sin(hc)*D-rx*(G.x-wx)*.1,cy,Z+cos(hc)*D-rz*(G.x-wx)*.1);
  const fk=G.fk=(G.fk||0)+((G.inField?1:0)-(G.fk||0))*min(1,dt*3.5);if(fk>.001){wp.x-=rx*G.x*.15*fk;wp.z-=rz*G.x*.15*fk} // 摔進田裡時鏡頭靠路側、轉向人物
- const lx=lerp(X+sin(hc)*8,P1.x+cos(P1.h)*G.x*.5,.65),lz=lerp(Z-cos(hc)*8,P1.z+sin(P1.h)*G.x*.5,.65);va.set(lx,Y+.95+(P1.y-p.y)*.8,lz);if(fk>.001){va.x=lerp(va.x,X+sin(hc)*2,fk);va.z=lerp(va.z,Z-cos(hc)*2,fk)}
+ const lx=lerp(X+sin(hc)*8,P1.x+cos(P1.h)*(G.x+wx)*.5,.65),lz=lerp(Z-cos(hc)*8,P1.z+sin(P1.h)*(G.x+wx)*.5,.65);va.set(lx,Y+.95+(P1.y-p.y)*.8,lz);if(fk>.001){va.x=lerp(va.x,X+sin(hc)*2,fk);va.z=lerp(va.z,Z-cos(hc)*2,fk)}
  if(G.snap||!dt){cp.copy(wp);cl.copy(va);G.snap=false}else{const f=1-exp(-dt*14);cp.lerp(wp,f);cl.lerp(va,1-exp(-dt*11));/* 補上前進位移，鏡頭才不會被甩遠 */const lag=wp.distanceTo(cp);if(lag>1.2)cp.lerp(wp,(lag-1.2)/lag);const l2=va.distanceTo(cl);if(l2>1.2)cl.lerp(va,(l2-1.2)/l2)}
  // 隧道內限制攝影機不穿出頂部或牆面（跳躍與空翻時亦然）
  const sCam=max(0,G.s-D);
