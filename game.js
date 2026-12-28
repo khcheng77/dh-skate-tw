@@ -362,15 +362,20 @@ const TUNE={
   divMergeLatSpeed:2.8,       // 內側車併回外側的橫向移動速度（m/s）
   divMergePlayerGap:12,       // 玩家在此前後距離內時內側車先等待不切到面前（m）
   divMergeCarGap:6.5,         // 內側車併回外側時與外側車保留的縱向安全淨距（m）
-  divRearFastStartS:250,      // 滑過此距離後才可能出現後方快車（m）
-  divRearFastGap:150,         // 後方快車最小出現間隔（m，每 150m 最多一台）
+  divRearFastStartS:110,      // 滑過此距離後才可能出現後方快車（m）
+  rearFirst:[110,480,1700],   // 每局第一台後方快車的距離：[最短, 平均, 最長]（m，偏態隨機，抓不到規律）
+  divRearFastGap:[80,170,420],// 分向路段後方快車的出現間隔：[最短, 平均, 最長]（m）
+  tailGap:[110,400,1700],     // 一般路段逼車的出現間隔：[最短, 平均, 最長]（m）
+  rearPair:.18,               // 前一台剛過，馬上又來一台的機率
+  rearBig:.16,                // 一般路段逼車的是砂石車或貨車的機率
+  rearPatience:[.9,4.6],      // 後方快車被擋住多久才發火（秒，每台不同）
+  flowLen:[220,900],          // 車流狀態每段的長度（m）：空曠、正常、車多輪流隨機出現
   divRearFastSpawnBack:62,    // 後方快車生成於玩家後方的距離（m，進入 50m 時按喇叭閃大燈）
   divRearFastHornDist:50,     // 後方快車按喇叭並閃大燈的距離門檻（m）
   divRearFastSpeedAdd:14,     // 後方快車目標速度比玩家快的量（m/s）
   divRearFastMaxV:44,         // 後方快車最高速度上限（m/s）
   divRearFastBrake:16,        // 玩家擋在內側時後方快車減速上限（m/s²）
   divRearFastKeepGap:1.4,     // 後方快車跟在玩家後方時保留的淨距離（m，防止追撞）
-  divRearFastBlockT:2.2,      // 被擋住多久後失去耐心、發出最後警告（秒）
   divRearFastWarnT:1.0,       // 最後警告到往前衝的時間（秒，留給玩家閃開）
   divRearFastBlockGap:16,     // 距離玩家多近才開始累計被擋時間（m）
   divRearFastChargeAdd:14,    // 往前衝時比玩家快的量（m/s）
@@ -398,9 +403,7 @@ const TUNE={
   workSignLead:62,            // 「道路施工」牌立在車子前方多遠（m）
   roadTextGap:135,            // 四車道內側「禁行機車」標字的間隔（m）
   innerMotoKeep:.12,          // 機車抽到內側車道時仍違規走內側的機率（其餘走外側）
-  rearChance:.65,             // 輪到後方快車時真的出現的機率（.6 時出現次數為最初的 0.6 倍，.65 再多約 1.1 倍）
-  tailGapMin:220,             // 一般路段逼車的最小出現間隔（m）
-  tailGapMax:620,             // 一般路段逼車的最大出現間隔（m）
+  rearChance:.76,             // 輪到後方快車時真的出現的機率（總次數約等於 12/27 使用者定的量）
   tailMidX:2.1,               // 逼車跟在後面時的橫向位置（m）
   tailLeftX:1.15,             // 玩家靠右讓道時，從左邊超過去的橫向位置（m）
   tailSqueezeX:-.1,           // 逼車從慢車旁邊鑽過去的橫向位置（m）
@@ -3737,7 +3740,7 @@ const rbSys={
 };
 // 車隊：雙排並行佔住一條車道，同向或對向都有。整隊共用車速
 const rbGroups=[];let nextRB=1e9,rbOpp=null,rbWait=0;
-function resetRB(auto,s0){rbOpp=null;rbGroups.length=0;nextRB=auto?1e9:s0+TUNE.rbStartS*(.8+Math.random()*.6)}
+function resetRB(auto,s0){rbOpp=null;rbGroups.length=0;nextRB=auto?1e9:s0+TUNE.rbStartS*(.6+Math.random()*2.4)}
 function trySpawnRB(){
  if(!rbSys.on||G.auto||G.dead||G.s<nextRB||run(G.s)<TUNE.rbStartS)return;
  if(rbOpp===null){rbOpp=Math.random()<TUNE.rbOppChance;rbWait=G.s+260}
@@ -3755,7 +3758,7 @@ function trySpawnRB(){
   const c=addCar('rbike',s+i*TUNE.rbRowGap+js,mid+cx+jx,gp.sg*gp.v,opp?{oppLane:inner?0:1,divX:dm+cx+jx}:{sameLane:0});
   c.rb=floor(Math.random()*RB_KINDS.length);c.ped=Math.random()*2*PI;c.grp=gp;c.col=cx<0?-1:1;gp.list.push(c);
  }
- rbGroups.push(gp);nextRB=G.s+lerp(TUNE.rbGapMin,TUNE.rbGapMax,Math.random())*EZ.gap;
+ rbGroups.push(gp);nextRB=G.s+lerp(TUNE.rbGapMin*.6,TUNE.rbGapMax*1.35,Math.random()**1.25)*EZ.gap;
  if(opp)nextOpp=max(nextOpp,s+len+30);else nextCar=max(nextCar,s+len+30);
 }
 // 整隊一起減速；後面的車跟在車隊後面，不會穿過去
@@ -3789,7 +3792,7 @@ const workSys={
    const m=new T.Mesh(q.make(),M.obj);b.position.set(0,1.22,.05);b.scale.set(1.15,1.15,1);G_.add(m,b);G_.visible=false;scene.add(G_);this.signs.push(G_);
   }
  },
- reset(auto,s0){this.zones.length=0;this.next=auto?1e9:s0+TUNE.workStartS*(.8+Math.random()*.7);for(const g of this.signs)g.visible=false;if(this.cone)this.cone.count=0},
+ reset(auto,s0){this.zones.length=0;this.next=auto?1e9:s0+TUNE.workStartS*(.7+Math.random()*2.2);for(const g of this.signs)g.visible=false;if(this.cone)this.cone.count=0},
  trySpawn(){
   if(!this.on||G.auto||G.dead||G.s<this.next||run(G.s)<TUNE.workStartS||this.zones.length>1)return;
   let s=G.s+335;const r=Math.random(),type=r<.3?'patrol':r<.56?'cushion':r<.84?'both':'bucket';
@@ -4326,7 +4329,7 @@ function applyBikeVisual(c,dt){
 
 /* ---------- 車輛突發行為：逆向超車、三寶機車、急煞 ---------- */
 let passPair=null,nextPassS=0,flashM=null;
-function resetActs(){passPair=null;nextPassS=runOff+TUNE.overtakeStartS+Math.random()*300;if(flashM)flashM.visible=false}
+function resetActs(){passPair=null;nextPassS=runOff+TUNE.overtakeStartS*.6+Math.random()*1000;if(flashM)flashM.visible=false}
 const carWorld=(c,x,y)=>{at(c.s,Q);return{x:Q.x+cos(Q.h)*x,y:Q.y+y,z:Q.z+sin(Q.h)*x}};
 const near01=c=>clamp(1-abs(c.s-G.s)/110,0,1);
 // 對向兩台一組：前車慢、後車跨越雙黃線逆向超車
@@ -4347,7 +4350,7 @@ function trySpawnPass(){
  const slow=addCar(pick(has(['truck','bus','citybus','dump'])),s,-2.55,-8.5);
  const fast=addCar(pick(has(['car','taxi','suv','sports','taxi2'])),s+17,-2.3,-18);
  fast.spd=-8.5;slow.pair=fast.pair=true;nextOpp=max(nextOpp,s+120);passPair={slow,fast,lo,hi,st:0};
- nextCar=max(nextCar,s+70);nextPassS=s+lerp(TUNE.overtakeGapMin,TUNE.overtakeGapMax,Math.random());
+ nextCar=max(nextCar,s+70);nextPassS=s+lerp(TUNE.overtakeGapMin*.7,TUNE.overtakeGapMax*1.6,Math.random()**1.4);
 }
 function updatePass(dt){
  const P=passPair;if(!P)return;
@@ -4509,16 +4512,32 @@ function updateActs(dt){
 }
 // 對向車流：獨立排程，車種與同向相同；只避開會撞上重機車隊的時機
 let nextOpp=1e9,oppHoldT=0,packWaitS=0;
+/* ---------- 車流的隨機性 ----------
+   間隔用偏態分布（有時連著來、有時很久沒車）；同向與對向各自有一段一段的車流狀態與車種偏好。 */
+const rndGap=([a,m,b])=>min(b,a-Math.log(1-Math.random()*.9999)*(m-a));
+const FLOW_BIAS=[{},{},{truck:3.2},{moto:2.8,obike:2.4},{bus:3.4,taxi:1.6},{car:2.8,taxi:1.8}]; // 一般、一般、貨車多、機車多、遊覽車多、小客車多
+const flow={same:null,opp:null};
+function flowAt(d,s){
+ let f=flow[d];
+ if(!f||s>=f.b||s<f.a-400){const u=Math.random();f=flow[d]={a:s,b:s+lerp(TUNE.flowLen[0],TUNE.flowLen[1],Math.random()),k:u<.26?1.95:u<.7?1:.6,w:FLOW_BIAS[floor(Math.random()*FLOW_BIAS.length)]}}
+ return f;
+}
+// 間隔倍率：平均約為 1，但變化很大
+const flowGap=(d,s)=>flowAt(d,s).k*min(3.2,.34+-Math.log(1-Math.random()*.9999)*.62);
+function pickKind(d,s,base){
+ const w=flowAt(d,s).w;let t=0;for(const k in base)t+=base[k]*(w[k]||1);
+ t*=Math.random();for(const k in base)if((t-=base[k]*(w[k]||1))<0)return k;
+ return'car';
+}
 function spawnOncoming(){
  if(G.auto||G.dead)return;
  if(G.s+330>nextPassS-40&&G.s+330<nextPassS+260&&!passPair&&!EZ.on)nextOpp=max(nextOpp,nextPassS+30); // 讓逆向超車有空檔
  // 車隊等待出場：只在前一小段放行對向車，之後讓車隊優先
  if(!wantBikePackSoon())packWaitS=G.s;else if(G.s-packWaitS>TUNE.oppPackWait)oppHoldT=max(oppHoldT,G.t+.5);
  while(G.s+330>nextOpp){
-  const s=max(nextOpp,G.s+300),rs=run(s),d=min(rs/5500,1),intro=rs<TUNE.introSafeS;
-  nextOpp=s+lerp(TUNE.oppGapMin,TUNE.oppGapMax,Math.random())*(intro?1.5:1)*EZ.gap;
-  const t=Math.random();
-  let kind=t<.27?'truck':t<.45?'car':t<.56?'taxi':t<.74?'moto':t<.88?'obike':intro?'car':'bus',v=-11-3*d;
+  const s=max(nextOpp,G.s+(G.t<.2?95:300)),rs=run(s),d=min(rs/5500,1),intro=rs<TUNE.introSafeS;
+  nextOpp=s+max(16,(TUNE.oppGapMin+TUNE.oppGapMax)/2*flowGap('opp',s)*(intro?1.5:1)*EZ.gap);
+  let kind=pickKind('opp',s,{truck:.27,car:intro?.3:.18,taxi:.11,moto:.18,obike:.14,bus:intro?0:.12}),v=(-11-3*d)*lerp(.84,1.2,Math.random());
   const x=kind==='moto'?-2.5-Math.random()*.7:kind==='obike'?-2-Math.random()*.4:-2.2;
   if(kind!=='obike')[kind,v]=mixVehicle(kind,v);
   const slowDef=kind==='bus'||kind==='citybus'||kind==='truck'||kind==='dump'||kind==='tractor'||isWork(kind)||isTwo(kind);
@@ -4532,10 +4551,11 @@ function spawnOncoming(){
 }
 // 階段 7B：後方快車排程與視覺效果（右轉方向燈、閃大燈與地面投射光暈）
 let rfPile=null; // 下一台後方快車是否要追撞前車（null 為還沒決定）
+let rearBack=62; // 下一台後方快車從玩家後方多遠出現（每台不同）
 let nextRearFastS=1e9,lastRearFastS=-1e9,rearFlashM=null,rearGlowM=null,blinkerM=null;
 const BLINK_OBJ=new T.Object3D();
 function resetDivTraffic(auto){
- nextRearFastS=auto?1e9:runOff+TUNE.divRearFastStartS;
+ nextRearFastS=auto?1e9:runOff+rndGap(TUNE.rearFirst);flow.same=flow.opp=null;rearBack=62+Math.random()*40;
  lastRearFastS=-1e9;rfPile=null;
  if(rearFlashM)rearFlashM.visible=false;
  if(rearGlowM)rearGlowM.visible=false;
@@ -4556,13 +4576,13 @@ const noRoomToYield=()=>rbGroups.some(gp=>gp.sg<0&&gp.list.some(c=>!c.gone&&c.s>
 const rfBlocks=c=>c.road?G.x<TUNE.tailYieldR&&G.x>TUNE.tailYieldL:G.x<TUNE.divRearFastInnerX&&G.x>TUNE.divRearFastOutX;
 // 一般路段的逼車：全程隨機出現
 function trySpawnTail(){
- const s=G.s-TUNE.divRearFastSpawnBack;
+ const s=G.s-rearBack;
  if(s<5||run(G.s)<TUNE.divRearFastStartS||G.s<nextRearFastS||passPair||overlapsDiv(s-20,G.s+260))return;
  if(rfPile===null)rfPile=Math.random()<TUNE.pileChance;
  const doomed=rfPile&&canPlanPile(s,null);
  if(!doomed&&cars.some(o=>o.v>0&&o.k!=='bike'&&o.s>s-20&&o.s<G.s+45))return; // 前後太擠就等一下
  if(Math.random()<TUNE.rearChance)spawnRear(s,TUNE.tailMidX,doomed,{road:true,sameLane:0});
- nextRearFastS=G.s+lerp(TUNE.tailGapMin,TUNE.tailGapMax,Math.random());
+ nextRearFastS=G.s+(Math.random()<TUNE.rearPair?30+Math.random()*50:rndGap(TUNE.tailGap));rearBack=62+Math.random()*40;
 }
 // 一般路段逼車的走位：讓道就從空出來的那一側過去
 function steerTail(c,dt){
@@ -4578,20 +4598,20 @@ function steerTail(c,dt){
  c.x+=clamp(tx-c.x,-3.6*dt,3.6*dt);
 }
 function spawnRear(s,x,doomed,ex){
- const cands=['car','taxi','suv','sports','taxi2'].filter(k=>VT[k]),kind=cands.length?cands[floor(Math.random()*cands.length)]:'car';
- const v=doomed?clamp(G.v+TUNE.pileSpeedAdd,30,40):clamp(G.v+TUNE.divRearFastSpeedAdd,30,TUNE.divRearFastMaxV);
- const c=addCar(kind,s,x,v,{rearFast:true,doomed,...ex});c.road=!!ex.road;rfPile=null;lastRearFastS=G.s;return c;
+ const cands=(ex.road&&!doomed&&Math.random()<TUNE.rearBig?['dump','truck']:['car','taxi','suv','sports','taxi2']).filter(k=>VT[k]),kind=cands.length?cands[floor(Math.random()*cands.length)]:'car';
+ const big=kind==='dump'||kind==='truck',sa=TUNE.divRearFastSpeedAdd*(big?.75:lerp(.6,1.4,Math.random())),v=doomed?clamp(G.v+TUNE.pileSpeedAdd,30,40):clamp(G.v+sa,big?26:28,TUNE.divRearFastMaxV);
+ const c=addCar(kind,s,x,v,{rearFast:true,doomed,sa,pat:lerp(TUNE.rearPatience[0],TUNE.rearPatience[1],Math.random()**1.5),hornD:lerp(26,56,Math.random()),...ex});c.road=!!ex.road;rfPile=null;lastRearFastS=G.s;return c;
 }
 function trySpawnRearFast(){
  if(G.auto||G.dead||EZ.on)return;
  const seg=divFullSeg(G.s);
  if(seg&&G.s>seg.b-TUNE.divMergeNoSpawn-15)return;
  if(noRoomToYield())return;
- if(G.s-G.d0<TUNE.divRearFastStartS||G.s<nextRearFastS||G.s-lastRearFastS<TUNE.divRearFastGap)return;
+ if(G.s-G.d0<TUNE.divRearFastStartS||G.s<nextRearFastS)return;
  if(cars.some(c=>c.rearFast&&!c.passed||c.k==='rbike'&&c.v>0&&c.s>G.s-70&&c.s<G.s+170||c.pile&&c.s>G.s-TUNE.divRearFastSpawnBack-20&&c.s<G.s+220||c.pileT))return; // 前面有事故時不再來一台
  if(bikePacks.some(pk=>pk.sHead>=G.s-TUNE.divRearFastPackMargin&&pk.sTail<=G.s+TUNE.divRearFastPackMargin))return; // 車隊在玩家前後 150m 內時，不生成後方快車
  if(!seg){trySpawnTail();return}
- const s=G.s-TUNE.divRearFastSpawnBack;
+ const s=G.s-rearBack;
  if(s<seg.a+5||!inDivInnerSpawn(s))return;
  if(rfPile===null)rfPile=Math.random()<TUNE.pileChance;
  let doomed=false;
@@ -4608,13 +4628,13 @@ function trySpawnRearFast(){
  }
  if(Math.random()<TUNE.rearChance)spawnRear(s,TUNE.divSameInnerX,doomed,{sameLane:1});
  else rfPile=null;
- nextRearFastS=G.s+TUNE.divRearFastGap;
+ nextRearFastS=G.s+(Math.random()<TUNE.rearPair?30+Math.random()*50:rndGap(TUNE.divRearFastGap));rearBack=62+Math.random()*40;
 }
 function updateRearFlash(){
  const rf=cars.find(c=>c.rearFast&&!c.passed&&!c.gone);
  if(!rf||G.dead){if(rearFlashM)rearFlashM.visible=false;if(rearGlowM)rearGlowM.visible=false;return}
  const d=rf.s-G.s;
- if(!rf.honked&&d>=-TUNE.divRearFastHornDist&&d<0){
+ if(!rf.honked&&d>=-(rf.hornD||TUNE.divRearFastHornDist)&&d<0){
   rf.honked=true;
   sfx.horn(.65);
   pop('後方快車','靠右讓道');
@@ -4717,7 +4737,7 @@ function traffic(dt){
   const isIntro=rs<TUNE.introSafeS;
   const inRest=s<=(G.restUntilS||0)+12;
   const inDivSpawn=overlapsDiv(s-30,s+30);
-  if(rs>150&&!inRest&&!inAnyPackZone(s,TUNE.bikeZoneMargin)){
+  if(rs>70&&!inRest&&!inAnyPackZone(s,TUNE.bikeZoneMargin)){
    const rockProb=(.13+.05*d)*TUNE.rockFreqMult*(isIntro?0:1);
    let tType=r<rockProb?'debris':'same';
    if(!canSpawnThreat(tType)){
@@ -4726,7 +4746,9 @@ function traffic(dt){
    }
    let kind=null,x=0,v=0,sameLane=0;
    if(tType==='debris'){kind='rock';x=2.1+Math.random()*1.7;v=0}
-   else if(tType==='same'){const t=Math.random();if(t<(isIntro?.48:.36)){kind='moto';x=3+Math.random()*.6;v=11.5}else if(t<(isIntro?.78:.7)){kind='truck';x=2.15;v=11}else if(t<(isIntro?1:.85)){kind='car';x=2.1;v=13}else{kind='bus';x=2.25;v=10}}
+   else if(tType==='same'){kind=pickKind('same',s,isIntro?{moto:.46,truck:.26,car:.2,taxi:.08}:{moto:.34,truck:.29,car:.16,taxi:.08,bus:.13});
+    if(kind==='moto'){x=3+Math.random()*.6;v=11.5}else if(kind==='truck'){x=2.15;v=11}else if(kind==='bus'){x=2.25;v=10}else{x=2.1;v=13}
+    v*=lerp(.86,1.18,Math.random())}
    if(kind&&kind!=='rock')[kind,v]=mixVehicle(kind,v);
    if(kind&&v>0&&inDivSpawn){
     if(isTwo(kind)&&Math.random()<TUNE.pileBike){kind='obike';v=14}
@@ -4750,7 +4772,7 @@ function traffic(dt){
    if(kind&&!rockBlocked&&!carBlocked&&!(v<0&&willOncomingHitPack(s,v))&&!(kind==='rock'&&(inKickZone(s)||inShed(s)))&&hasPassableLane(s,x,VT[kind].hw,VT[kind].hl,null,v,kind==='rock')&&!(v>0&&cars.some(o=>o.v>0&&o.k!=='bike'&&abs(o.s-s)<o.hl+VT[kind].hl+6&&abs((o.cx??o.x)-x)<o.hw+VT[kind].hw+.2)))addCar(kind,s,x,v,v>0?{sameLane}:undefined); // 玩家滑很慢時，前一台可能還沒開遠，不要生在它身上
   }
   const gap=inDivSpawn&&(isIntro||s<DIVIDED[0].b+DIVIDED[0].tb+30)?lerp(TUNE.divCarGapMin,TUNE.divCarGapMax,Math.random()):isIntro?lerp(TUNE.introCarGapMin,TUNE.introCarGapMax,Math.random()):(rs<TUNE.hazardDenseS?lerp(140,104,sm(TUNE.introSafeS,TUNE.hazardDenseS,rs)):lerp(60,42,clamp((rs-TUNE.hazardDenseS)/4000,0,1)))*(.68+Math.random()*.64);
-  nextCar+=gap*EZ.gap}
+  nextCar+=max(14,gap*flowGap('same',s)*EZ.gap)}
 
  // 更新車隊（整隊共用速度、隊形鎖定、讓路與急彎縮排）
  updateBikePacks(dt);
@@ -4772,7 +4794,7 @@ function traffic(dt){
  const carBaseMag=c=>{
   if(c.rearFast&&c.charge&&!c.passed)return max(32,G.v+TUNE.divRearFastChargeAdd);
   if(c.rearFast&&c.doomed)return clamp(G.v+TUNE.pileSpeedAdd,30,40);
-  if(c.rearFast)return max(abs(c.v),clamp(G.v+TUNE.divRearFastSpeedAdd,30,TUNE.divRearFastMaxV));
+  if(c.rearFast)return max(abs(c.v),clamp(G.v+(c.sa||TUNE.divRearFastSpeedAdd),26,TUNE.divRearFastMaxV));
   return abs(c.v)*(c.v<0&&divA(c.s)>.55?(c.oppLane?TUNE.divOppSlowMult:TUNE.divOppFastMult):1);
  };
  for(let i=0;i<n;i++)targetMag[i]=carBaseMag(cars[i]);
@@ -5004,7 +5026,7 @@ function traffic(dt){
    if(c.rearFast&&!c.passed&&!G.dead&&!c.charge){
     const held=rfBlocks(c)&&c.s<G.s&&G.s-c.hl-c.s<TUNE.divRearFastBlockGap;
     c.blockT=held?(c.blockT||0)+dt:max(0,(c.blockT||0)-dt*2);
-    if(!c.warned&&c.blockT>TUNE.divRearFastBlockT){c.warned=true;c.warnT=0;sfx.horn(1);pop('要撞上來了',c.road?'快閃開！':'快往右閃！')}
+    if(!c.warned&&c.blockT>(c.pat||2.2)){c.warned=true;c.warnT=0;sfx.horn(1);pop('要撞上來了',c.road?'快閃開！':'快往右閃！')}
     if(c.warned){c.warnT+=dt;if(c.warnT>TUNE.divRearFastWarnT){c.charge=true;sfx.horn(1)}}
    }
    if(c.rearFast&&!c.passed&&!G.dead&&!rfBlocks(c)&&G.s-c.s<26){if(!c.sprint){c.sprint=true;sfx.whoosh()}}else c.sprint=false; // 玩家讓開了：立刻加速衝過去
@@ -5940,7 +5962,7 @@ function spawnKicker(){
   for(let i=hazards.length-1;i>=0;i--){const h=hazards[i];if(h.kind!=='kicker'&&h.s>s-16&&h.s<s+TUNE.kickClear)rmHazard(i)} // 都在 200 公尺外，看不到消失
   if(!hasPassableLane(s,x,t.hw,t.hl,null,0))continue;
   addHazard('kicker',s,x);nextHazardS=max(nextHazardS,s+TUNE.kickClear+4);
-  nextKickS=s+lerp(TUNE.kickGapMin,TUNE.kickGapMax,Math.random());
+  nextKickS=s+lerp(TUNE.kickGapMin*.7,TUNE.kickGapMax*1.5,Math.random()**1.3);
  }
 }
 // 玩家壓上跳台：沿斜面上升，離開出口就起飛
@@ -7247,7 +7269,7 @@ function reset(auto){for(let i=cars.length-1;i>=0;i--)rmCar(i);
  for(let i=warnProps.length-1;i>=0;i--)rmWarnProp(i);
  newRoad(seed=auto?11:1+floor(Math.random()*1e6));for(const k of[...chunks.keys()])drop(k);plantSys.clear();
  G={s:s0,x:1.6,phi:0,v:auto?17:9,st:0,sl:0,dir:1,on:false,slT:0,slP:0,score:0,combo:1,ct:0,tk:0,top:0,long:0,near:0,shake:0,dead:0,stop:st0,auto,cheat,roll:0,t:0,d0:s0,spin:0,hit:0,fovv:0,boost:0,wob:0,wobHigh:false,grip:1,slBrake:1,tarpT:0,hopY:0,hopV:0,restUntilS:0,wr:0,wrN:0,wrLast:null,air:false,jq:0,jc:0,jp:0,jn:'',land:0,kick:null,fl:null,inField:0,shldL:false,shldR:false,startIdx:st0};
- nextCar=auto?1e9:runOff+150;nextHazardS=auto?1e9:runOff+TUNE.hazardStartS+30;nextBikeS=auto?1e9:runOff+TUNE.bikeStartS*EZ.gap+Math.random()*200;nextKickS=auto?1e9:runOff+TUNE.kickStartS+Math.random()*150;nextOpp=auto?1e9:runOff+190;oppHoldT=0;
+ nextCar=auto?1e9:runOff+45+Math.random()*190;nextHazardS=auto?1e9:runOff+TUNE.hazardStartS+Math.random()*260;nextBikeS=auto?1e9:runOff+TUNE.bikeStartS*EZ.gap+Math.random()*900;nextKickS=auto?1e9:runOff+TUNE.kickStartS*.5+Math.random()*900;nextOpp=auto?1e9:runOff+100+Math.random()*420;oppHoldT=0;
  sfx.setBike?.(0,200,0,0);
  mPrev=[null,null];mk.geometry.attributes.position.array.fill(0);mk.geometry.attributes.position.needsUpdate=true;PP.forEach(o=>o.l=0);
  stream(G.s,true);G.snap=true;pose(0,0,0)}
