@@ -131,8 +131,6 @@ const TUNE={
   plantPlumeTrans:0.62,       // 芒草羽狀花穗逆光透光加成
   plantClearScan:56,          // 植物淨空沿線檢查半寬（m，涵蓋急彎內側大型樹冠）
   // 階段 3 第 2 批：人物、車輛、重機細緻化與防穿模
-  clothWindSpeedRef:24,       // 衣物下襬與袖口受風吹動達滿幅的參考速度（m/s）
-  clothWindFreq:22,           // 衣物風吹抖動頻率（rad/s）
   vehBrakeDecelThresh:0.42,   // 車輛煞車燈亮起的減速度門檻（m/s^2）
   vehBrakeSpeedDrop:0.45,     // 車輛低於巡航速度此值時亮煞車燈（m/s）
   bikeMinSepX:0.16,           // 同隊重機縱向重疊時保證的最小橫向淨間隙（m）
@@ -6514,40 +6512,8 @@ function bodyGeos(){
  const seg=(x,y,z,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,L=dx*dx+dy*dy+dz*dz,u=((x-a.x)*dx+(y-a.y)*dy+(z-a.z)*dz)/L,t=clamp(u,0,1);o.u=u;o.t=t;o.x=x-a.x-dx*t;o.y=y-a.y-dy*t;o.z=z-a.z-dz*t;return o.d=Math.hypot(o.x,o.y,o.z)};
  const ell=(x,y,z,cx,cy,cz,rx,ry,rz)=>{const a=(x-cx)/rx,b=(y-cy)/ry,c=(z-cz)/rz;return(sqrt(a*a+b*b+c*c)-1)*min(rx,ry,rz)};
  const fold=v=>{const s=1-abs(sin(v));return s*s}; // 尖谷圓峰，像布料的摺
- // 軀幹各高度：[y, 半寬, 前厚, 後厚]
- const TOR=[[-.13,.212,.172,.208],[-.03,.204,.166,.19],[.09,.176,.144,.142],[.22,.176,.142,.122],[.34,.196,.145,.13],[.43,.186,.118,.122],[.5,.13,.088,.1],[.56,.078,.076,.08],[.62,.068,.07,.072]];
- const SLV=[[0,.092],[.35,.086],[.7,.079],[1,.087]],SL=.95;
- const torso=(x,y,z)=>{const r=crv(TOR,y),zz=z>0?z/r[2]:z/r[3],e=z>0?2.2:2.7,q=(abs(x/r[1])**e+abs(zz)**e)**(1/e);
-  let d=(q-1)*min(r[1],r[2],r[3])*.92;
-  for(const s of[1,-1])d=smin(d,ell(x,y,z,.09*s,.385,-.082,.075,.105,.062),.05); // 肩胛
-  const a=Math.atan2(x,z),h=sm(.16,-.08,y);
-  d+=.013*h*(fold(a*2.5+.8+y*3)-.35)+.011*sm(.02,.1,y)*sm(.33,.2,y)*(fold(y*24+abs(x)*9+noise(x*7+3,z*7)*3.2)-.4)*(z<0?1:.8);
-  d+=.007*sm(.25,.38,y)*(fold(abs(x)*17-y*15+noise(y*6,z*5+9)*2)-.4);
-  return d};
- const sleeve=(x,y,z,i)=>{const d=seg(x,y,z,B.sh[i],B.el[i]),t=clamp(o.u,0,1);return d-crv(SLV,t/SL)[1]+.012*sm(.2,.45,t)*sm(1,.84,t)*(fold(t*9.5+Math.atan2(o.z,o.y)*.9+i)-.4)};
- const shirt=(x,y,z)=>{const i=x>0?0:1,t=torso(x,y,z);let s=sleeve(x,y,z,i);const cu=((x-B.sh[i].x)*B.dU[i].x+(y-B.sh[i].y)*B.dU[i].y+(z-B.sh[i].z)*B.dU[i].z)-.31*SL;s=smax(s,cu,.012);
-  return smax(smax(smin(t,s,.075),-.115-y,.012),y-.585,.012)};
- const THI=[[0,.112],[.3,.103],[.7,.083],[.92,.074],[1,.072]],SHI=[[0,.072],[.12,.069],[.34,.075],[.65,.062],[.86,.06],[1,.069]];
- const leg=(x,y,z,i)=>{const a=seg(x,y,z,B.th[i],B.kn[i])-crv(THI,o.t)[1]+.011*(sm(.72,.95,o.t)*(o.z<0?1:.25)*(fold(o.t*22)-.4)+sm(.45,.05,o.t)*(fold(o.t*10+abs(x)*22)-.4));
-  const b=seg(x,y,z,B.kn[i],B.an[i])-crv(SHI,o.t)[1]+.012*(sm(.62,.9,o.t)*(fold(o.t*19+Math.atan2(o.x,o.z)*.7)-.4)+sm(.3,.08,o.t)*(o.z<0?1:.1)*(fold(o.t*21)-.4));
-  let d=smin(a,b,.035);d=smin(d,ell(x,y,z,B.kn[i].x,B.kn[i].y+.012,B.kn[i].z+.016,.052,.058,.056),.03);
-  const e=(x-B.an[i].x)*B.dS[i].x+(y-B.an[i].y)*B.dS[i].y+(z-B.an[i].z)*B.dS[i].z;return smax(d,e+.075,.012)}; // 褲管收在腳踝上方，露出襪子
- const pants=(x,y,z)=>{let d=ell(x,y,z,0,.0,-.005,.172,.15,.138);for(const s of[1,-1])d=smin(d,ell(x,y,z,.076*s,-.06,-.062,.09,.1,.086),.045);
-  return smax(smin(d,smin(leg(x,y,z,0),leg(x,y,z,1),.022),.06)+.03*sm(-.12,-.05,y)*(z<.06?1:.3),y-.1,.012)};
- // 護膝（膝前硬殼加整圈護套）與襪子：用沒有皺褶的腿形往外包一層
- const legS=(x,y,z,i)=>smin(seg(x,y,z,B.th[i],B.kn[i])-crv(THI,o.t)[1],seg(x,y,z,B.kn[i],B.an[i])-crv(SHI,o.t)[1],.035);
- const along=(x,y,z,a,d)=>(x-a.x)*d.x+(y-a.y)*d.y+(z-a.z)*d.z;
- const gear=(x,y,z)=>{const i=x>0?0:1,K=B.kn[i],s=legS(x,y,z,i),u=along(x,y,z,K,B.dS[i]),w=along(x,y,z,K,B.dT[i]);
-  let d=smax(min(s-.017,ell(x,y,z,K.x,K.y+.01,K.z+.03,.066,.075,.07)),ell(x,y,z,K.x,K.y-.012,K.z+.075,.074,.125,.095),.015);
-  d=min(d,smax(s-.0095,smax(u-.125,-.105-w,.01),.008));
-  const a=seg(x,y,z,K,B.an[i]),t=o.u;return min(d,max(a-lerp(.05,.044,clamp((t-.7)/.3,0,1)),(.72-t)*.385,(t-1.05)*.385))};
- const ARM=[[0,.053],[.6,.048],[.92,.041],[1,.042]],FOR=[[0,.042],[.28,.049],[.6,.04],[.88,.03],[1,.031]];
- const arm=(x,y,z)=>{const i=x>0?0:1,a=seg(x,y,z,B.sh[i],B.el[i])-crv(ARM,o.t)[1],u=o.u,b=seg(x,y,z,B.el[i],B.ha[i])-crv(FOR,o.t)[1]*(1+.1*Math.sign(o.x*B.dF[i].z)*0);
-  return smax(smin(a,b,.03),(.55-u)*.31,.01)};
- // 蒙皮權重：骨頭 0 骨盆 1 胸 2,3 上臂 4,5 前臂 6,7 大腿 8,9 小腿 10 衣襬
+ // 蒙皮權重：骨頭 0 骨盆 1 胸 2,3 上臂 4,5 前臂 6,7 大腿 8,9 小腿
  const pr=(x,y,z,a,d)=>(x-a.x)*d.x+(y-a.y)*d.y+(z-a.z)*d.z;
- const wShirt=(x,y,z)=>{const i=x>0?0:1,A=sm(-.035,.035,torso(x,y,z)-sleeve(x,y,z,i))*sm(-.09,.09,pr(x,y,z,B.sh[i],B.dU[i])),c=sm(.04,.36,y),h=sm(.06,-.08,y)*.85;
-  return[[0,(1-A)*(1-c)*(1-h)],[1,(1-A)*c],[2+i,A],[10,(1-A)*(1-c)*h]]};
  const wPants=(x,y,z)=>{const T_=[0,1].map(i=>min(seg(x,y,z,B.th[i],B.kn[i])-.1,seg(x,y,z,B.kn[i],B.an[i])-.08)),f=sm(-.03,.03,T_[1]-T_[0]),W=[];let s=0;
   for(const i of[0,1]){const q=(i?1-f:f)*sm(-.05,.13,pr(x,y,z,B.th[i],B.dT[i])+.02),k=sm(-.065,.065,(pr(x,y,z,B.kn[i],B.dS[i])+pr(x,y,z,B.kn[i],B.dT[i]))*.5);W.push([6+i,q*(1-k)],[8+i,q*k]);s+=q}
   W.push([0,1-s]);return W};
@@ -6574,22 +6540,75 @@ function bodyGeos(){
    const W=wf(x,y,z).sort((a,b)=>b[1]-a[1]).slice(0,4),s=W.reduce((a,b)=>a+b[1],0)||1;for(let i=0;i<4;i++){SI.push(W[i]?W[i][0]:0);SW.push(W[i]?W[i][1]/s:0)}}
   const G_=new T.BufferGeometry(),A=(k,a,s,U)=>G_.setAttribute(k,U?new T.Uint16BufferAttribute(a,s):new T.Float32BufferAttribute(a,s));
   A('position',P,3);A('normal',N,3);A('color',C,3);A('skinIndex',SI,4,1);A('skinWeight',SW,4);G_.setIndex(I);return G_};
- const mix=(c,k)=>[c[0]*k,c[1]*k,c[2]*k],cS=new T.Color('#f0563a').toArray(),cT=new T.Color('#c8392a').toArray(),cP=new T.Color('#3f68ad').toArray(),cK=new T.Color('#d99a72').toArray(),cH=new T.Color('#b8683f').toArray();
- const tS=(x,y,z,g_,k)=>{const i=x>0?0:1,nr=seg(x,y,z,B.sh[i],B.el[i])<.13,u=nr?pr(x,y,z,B.sh[i],B.dU[i]):0,cu=u>.31*SL-.004&&g_[0]*B.dU[i].x+g_[1]*B.dU[i].y+g_[2]*B.dU[i].z>.75,trim=(u>.31*SL-.03&&torso(x,y,z)>.02)||y>.545||y<-.095;
-  return mix(trim?cT:cS,cu||y<-.105&&g_[1]<-.75?.22:k*(.94+.1*noise(x*16+5,y*16+z*9)))};
- const tP=(x,y,z,g_,k)=>{let f=.88+.2*noise(x*12+2,y*12+z*8);for(const i of[0,1])f+=.16*sm(.1,0,Math.hypot(x-B.kn[i].x,y-B.kn[i].y,z-B.kn[i].z-.07));return mix(cP,k*f)};
- const cD=new T.Color('#2a2e35').toArray(),cY=new T.Color('#e8b62f').toArray(),cW=new T.Color('#e9e4d6').toArray();
- const tG=(x,y,z,g_,k)=>{const i=x>0?0:1,u=pr(x,y,z,B.kn[i],B.dS[i]),w=pr(x,y,z,B.kn[i],B.dT[i]);
-  if(u>.24)return mix(abs(u-.318)<.011?cY:cW,k);
-  return mix(u>.1&&u<.2?cY:cD,k*(ell(x,y,z,B.kn[i].x,B.kn[i].y+.01,B.kn[i].z+.03,.066,.075,.07)<.004?1.5:1))};
- const tA=(x,y,z,g_,k)=>{const i=x>0?0:1,q=sm(.05,.0,Math.hypot(x-B.el[i].x,y-B.el[i].y,z-B.el[i].z+.04));return cK.map((v,n)=>lerp(v,cH[n],q*.5)*k*(1-.1*sm(.2,-.6,g_[1])))};
- return{shirt:mesh(shirt,[-.46,-.15,-.25],[.46,.62,.24],.0185,wShirt,tS),pants:mesh(pants,[-.32,-.78,-.21],[.32,.13,.42],.0205,wPants,tP),gear:mesh(gear,[-.32,-.8,-.02],[.32,-.2,.42],.0135,wPants,tG),arms:mesh(arm,[-.68,-.04,-.12],[.68,.42,.22],.0155,wArm,tA)};
+ // ---- 競速連身皮衣：軀幹、兩臂、兩腿一整片；配色由材質依身體座標上色 ----
+ const TS=[[-.12,.158,.128,.14],[-.02,.158,.126,.136],[.1,.146,.118,.108],[.22,.17,.136,.118],[.34,.196,.144,.132],[.43,.192,.122,.13],[.5,.146,.1,.114],[.555,.096,.09,.096],[.62,.08,.082,.084]];
+ const torsoS=(x,y,z)=>{const q0=crv(TS,y),zz=z>0?z/q0[2]:z/q0[3],e=z>0?2.2:2.6,q=(abs(x/q0[1])**e+abs(zz)**e)**(1/e);let d=(q-1)*min(q0[1],q0[2],q0[3])*.92;
+  for(const s of[1,-1])d=smin(d,ell(x,y,z,.088*s,.385,-.08,.074,.1,.06),.05);
+  d+=.0045*sm(.0,.08,y)*sm(.26,.16,y)*(fold(y*34+abs(x)*8+(z>0?1:0))-.4);return d};
+ const AU=[[0,.084],[.25,.075],[.6,.065],[.9,.058],[1,.056]],AF=[[0,.056],[.28,.06],[.6,.051],[.9,.042],[1,.042]],LT=[[0,.113],[.3,.106],[.7,.086],[.92,.075],[1,.073]],LS=[[0,.073],[.12,.069],[.36,.075],[.68,.058],[.9,.05],[1,.053]];
+ const armS=(x,y,z,i)=>{const a=seg(x,y,z,B.sh[i],B.el[i])-crv(AU,o.t)[1]+.0045*sm(.7,.95,o.t)*(fold(o.t*30)-.4),b=seg(x,y,z,B.el[i],B.ha[i])-crv(AF,o.t)[1]+.0045*sm(.3,.08,o.t)*(fold(o.t*30)-.4);
+  return smax(smin(a,b,.03),pr(x,y,z,B.ha[i],B.dF[i])+.012,.008)};
+ const legL=(x,y,z,i)=>{const a=seg(x,y,z,B.th[i],B.kn[i])-crv(LT,o.t)[1]+.005*sm(.75,.95,o.t)*(o.z<0?1:0)*(fold(o.t*34)-.4),b=seg(x,y,z,B.kn[i],B.an[i])-crv(LS,o.t)[1]+.005*(sm(.3,.08,o.t)*(o.z<0?1:0)+sm(.84,.95,o.t))*(fold(o.t*34)-.4);
+  const K=B.kn[i];return smax(smin(smin(a,b,.035),ell(x,y,z,K.x,K.y+.006,K.z+.03,.054,.075,.062),.02),pr(x,y,z,B.an[i],B.dS[i])-.006,.01)};
+ const suit=(x,y,z)=>{const i=x>0?0:1;let d=ell(x,y,z,0,-.01,-.004,.158,.14,.128);for(const s of[1,-1])d=smin(d,ell(x,y,z,.074*s,-.055,-.062,.09,.1,.086),.045);
+  d=smin(d,smin(legL(x,y,z,0),legL(x,y,z,1),.02),.055);d=smin(d,smax(torsoS(x,y,z),-.06-y,.03),.06);return smax(smin(d,armS(x,y,z,i),.055),y-.6,.012)};
+ const wSuit=(x,y,z)=>{const i=x>0?0:1,A=sm(-.03,.03,torsoS(x,y,z)-armS(x,y,z,i))*sm(-.09,.09,pr(x,y,z,B.sh[i],B.dU[i])),c=sm(.04,.36,y),k=wArm(x,y,z),W=wPants(x,y,z).map(([n,v])=>[n,v*(1-A)*(1-c)]);
+  return[...W,[1,(1-A)*c],[k[0][0],A*k[0][1]],[k[1][0],A*k[1][1]]]};
+ // 流線型全罩安全帽（頭部座標：臉朝 -Z、尾翼朝 +Z）與鏡片
+ const helm=(x,y,z)=>{let d=ell(x,y,z,0,.014,.0,.129,.143,.152);d=smin(d,ell(x,y,z,0,.03,.11,.092,.086,.17),.07);d=smin(d,ell(x,y,z,0,-.075,-.058,.098,.066,.108),.05);
+  d+=.006*sm(.03,.008,abs(abs(x)-.062))*sm(-.02,.06,z)*sm(.05,.09,y);return smax(d,-.135-y+max(0,z)*.45,.012)};
+ const visr=(x,y,z)=>smax(helm(x,y,z)-.0045,ell(x,y,z,0,.006,-.12,.152,.06,.135),.01);
+ const wt=()=>[[0,1]],tw=(x,y,z,g_,k)=>[k,k,k];
+ return{suit:mesh(suit,[-.68,-.8,-.22],[.68,.64,.42],.0165,wSuit,tw),helm:mesh(helm,[-.16,-.16,-.19],[.16,.19,.34],.0105,wt,tw),visr:mesh(visr,[-.16,-.08,-.19],[.16,.09,.06],.0085,wt,tw)};
 }
+// 皮衣／安全帽配色：a 主色、b 深色、c 點綴、d 淺色線
+const SUITS=[
+ {a:'#c62a20',b:'#17191d',c:'#f2f0ea',d:'#ffc62e'},
+ {a:'#1d4fa8',b:'#141a26',c:'#f0b323',d:'#e9ecef'},
+ {a:'#1b1d21',b:'#33373e',c:'#ff7a1a',d:'#e9e6de'},
+ {a:'#e8e6df',b:'#1b2026',c:'#12908a',d:'#ff6a2b'}];
+// 每次開始隨機換一款，不連續兩次相同；四款共用同一份網格，只換顏色
+const suitU={uSa:{value:new T.Color()},uSb:{value:new T.Color()},uSc:{value:new T.Color()},uSd:{value:new T.Color()}},suitM={};let suitI=-1;
+function pickSuit(i){if(i===undefined){i=floor(Math.random()*(SUITS.length-(suitI<0?0:1)));if(suitI>=0&&i>=suitI)i++}suitI=i;const S=SUITS[i];for(const k of'abcd')suitU['uS'+k].value.set(S[k]);if(suitM.band){suitM.band.color.set(S.b);suitM.trim.color.set(S.c)}}
+function suitMat(helm,rough){
+ const B=RB_BIND,v=q=>`vec3(${q.x.toFixed(4)},${q.y.toFixed(4)},${q.z.toFixed(4)})`,m=litStd({vertexColors:true,roughness:rough,metalness:.04}),base=m.onBeforeCompile;
+ m.onBeforeCompile=s=>{base(s);Object.assign(s.uniforms,suitU);
+  s.vertexShader='varying vec3 vB;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvB=position;');
+  s.fragmentShader='varying vec3 vB;uniform vec3 uSa,uSb,uSc,uSd;float st_(float v){float w=max(fwidth(v),1e-5);return clamp(.5-v/w,0.,1.);}\n'+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n{vec3 p=vec3(abs(vB.x),vB.yz),q=vB,C=uSa;'+(helm?`
+   float lo=p.y+.045-.1375*max(p.z,0.);
+   C=mix(C,uSb,st_(lo));C=mix(C,uSd,st_(abs(lo-.006)-.004));
+   float w=.02+.022*smoothstep(-.1,.28,p.z);C=mix(C,uSc,st_(max(p.x-w,-p.y)));C=mix(C,uSb,st_(max(abs(p.x-w-.005)-.0035,-p.y)));
+   
+  `:`
+   vec3 sh=${v(B.sh[0])},dU=${v(B.dU[0])},el=${v(B.el[0])},dF=${v(B.dF[0])},ha=${v(B.ha[0])},th=${v(B.th[0])},dT=${v(B.dT[0])},kn=${v(B.kn[0])},dS=${v(B.dS[0])},an=${v(B.an[0])};
+   float u=dot(p-sh,dU),f=dot(p-el,dF),t=dot(p-th,dT),n=dot(p-kn,dS);
+   bool arm=u>.035&&p.x>.19&&p.y>.0,leg=!arm&&p.y<-.1;
+   if(arm){vec3 r=f>0.?p-el-dF*f:p-sh-dU*u;float up=dot(r,vec3(.75,.66,0.));
+    C=mix(C,uSb,st_(max(up+.026,.24-u)));                                              // 手臂內側深色彈性布
+    if(up>0.){float z=abs(r.z+.006);C=mix(C,uSc,st_(z-.017));C=mix(C,uSb,st_(abs(z-.021)-.003));}
+    C=mix(C,uSb,st_(length(p-el-vec3(.03,.02,-.03))-.056));                   // 手肘護墊
+    float cu=dot(p-ha,dF);C=mix(C,uSb,st_(-cu-.055));C=mix(C,uSd,st_(abs(cu+.06)-.004));
+   }else if(leg){vec3 r=n>0.?p-kn-dS*n:p-th-dT*t;
+    if(n<=0.||n<.02){float z=abs(r.z+r.y*.2);if(r.x>.02){C=mix(C,uSc,st_(z-.022));C=mix(C,uSb,st_(abs(z-.027)-.0035));}}
+    C=mix(C,uSb,st_(r.x+.03));                                               // 腿內側
+    if(n>.03){C=mix(uSa,uSb,st_(.115-n));C=mix(C,uSd,st_(abs(n-.115)-.005));}
+    vec3 kc=p-kn-vec3(0.,.0,.055);float kd=length(kc*vec3(1.,.72,1.))-.066;C=mix(C,uSb,st_(kd));C=mix(C,uSd,st_(abs(kd)-.0035));
+    C=mix(C,uSb,st_(max(p.z-kn.z+.03,length(p-kn+vec3(0.,0.,.05))-.075)));     // 膝後彈性布
+   }else{
+    float sd=p.x-.118-.05*smoothstep(.12,.42,p.y)+.03*(1.-smoothstep(-.1,.0,p.y))-.2*smoothstep(.15,.26,p.y);
+    C=mix(C,uSb,st_(-sd));C=mix(C,uSd,st_(abs(sd)-.0035));                     // 身側深色
+    float yk=.405+p.x*.22-p.y;C=mix(C,uSc,st_(yk));C=mix(C,uSb,st_(abs(yk)-.0045)); // 肩部色塊
+    if(q.z>0.)C=mix(C,uSb,st_(p.x-.005));
+    else{float bx=abs(p.x-.034)-.0135,by=abs(q.y-.245)-.066;C=mix(C,uSd,st_(max(bx,by)));
+     }
+    C=mix(C,uSb,st_(abs(p.y-.055)-.006));C=mix(C,uSb,st_(max(.545-p.y,length(p.xz)-.125)));           // 腰線與領口
+   }`)+'diffuseColor.rgb*=C;}')};
+ m.customProgramCacheKey=()=>'suit'+helm;return m}
 function makeBody(fig,ma){
- const g=bodyGeos(),bones=[];for(let i=0;i<11;i++){const b=new T.Bone();b.matrixAutoUpdate=false;fig.add(b);bones.push(b)}
+ const g=bodyGeos(),bones=[];for(let i=0;i<10;i++){const b=new T.Bone();b.matrixAutoUpdate=false;fig.add(b);bones.push(b)}
  const sk_=new T.Skeleton(bones,bones.map(()=>new T.Matrix4())),out={bones};
- for(const k of['shirt','pants','gear','arms']){const m=new T.SkinnedMesh(g[k],ma[k]);m.castShadow=m.receiveShadow=true;m.frustumCulled=false;fig.add(m);m.bind(sk_,new T.Matrix4());out[k]=m}
- return out;
+ for(const k of['suit']){const m=new T.SkinnedMesh(g[k],ma[k]);m.castShadow=m.receiveShadow=true;m.frustumCulled=false;fig.add(m);m.bind(sk_,new T.Matrix4());out[k]=m}
+ out.geo=g;return out;
 }
 const _bq=[0,1,2,3,4,5].map(()=>new T.Quaternion()),_bM=new T.Matrix4(),_bS=new T.Matrix4(),_bX=new V3(),_bY=new V3(),_bZ=new V3(),_bA=new V3(),_bB=new V3(),_bC=new V3(),_bD=new V3(),_bE=new V3(),_bW=new V3(),_bQ=new T.Quaternion();
 // 骨頭 b：由身體座標的 o0（方向 d0、長 L0）對到目前的 o1→e1；骨長不同時只沿骨頭方向伸縮。qp 是上一節的旋轉，結果寫回 q
@@ -6600,17 +6619,13 @@ function setLimb(b,o0,d0,L0,o1,e1,qp,q){
  m.makeRotationFromQuaternion(q).multiply(_bS);_bE.copy(o0).negate().applyMatrix4(m);m.setPosition(_bE.x+o1.x,_bE.y+o1.y,_bE.z+o1.z);
 }
 function setRigid(b,q,o0,o1){const m=b.matrix;m.makeRotationFromQuaternion(q);_bE.copy(o0).negate().applyMatrix4(m);m.setPosition(_bE.x+o1.x,_bE.y+o1.y,_bE.z+o1.z)}
-const _bO=new V3(),_bCh=new V3(0,.5,0),_bHm=new V3(0,.04,0);
-function poseBody(J,shMid,ax,wind){
+const _bO=new V3(),_bCh=new V3(0,.5,0);
+function poseBody(J,shMid,ax){
  const B=RB_BIND,b=sk.body.bones,[fF,fB,kF,kB,hip,,,sF,sB,eF,eB,hF,hB]=J,qC=_bq[0],qP=_bq[1],qA=_bq[2],qB=_bq[3];
  // 胸：肩線與背脊；骨盆：肩線與兩腳連線的平均，背脊與垂直的平均
  _bY.subVectors(shMid,hip).normalize();_bX.copy(ax).addScaledVector(_bY,-ax.dot(_bY)).normalize();_bZ.crossVectors(_bX,_bY);qC.setFromRotationMatrix(_bM.makeBasis(_bX,_bY,_bZ));
  _bW.subVectors(fF,fB).normalize().add(ax);_bY.lerp(UP,.45-.3*sk.mo.hz).normalize();_bX.copy(_bW).addScaledVector(_bY,-_bW.dot(_bY)).normalize();_bZ.crossVectors(_bX,_bY);qP.setFromRotationMatrix(_bM.makeBasis(_bX,_bY,_bZ));
  setRigid(b[0],qP,_bO,hip);setRigid(b[1],qC,_bCh,shMid);
- // 衣襬被風帶著輕輕擺
- const t=sk.mo.tm;_bQ.setFromAxisAngle(_bA.set(1,0,0),(.05+.045*sin(t*TUNE.clothWindFreq*.6)+.03*sin(t*TUNE.clothWindFreq*.93+1))*wind);_bB.copy(_bHm).applyQuaternion(qP).add(hip);qA.copy(qP).multiply(_bQ);setRigid(b[10],qA,_bHm,_bB);
- // 競速時衣襬往上縮、貼住腰臀，從背後看才不會張成一個大洞
- const rc=sk.mo.hz;if(rc>0){const q=1-.27*rc;b[10].matrix.multiply(_bM.makeScale(q,1-.25*rc,q)).multiply(_bS.makeTranslation(0,.1*rc,.012*rc))}
  for(let i=0;i<2;i++){
   const S=i?sB:sF,E=i?eB:eF,H=i?hB:hF,K=i?kB:kF,F=i?fB:fF;
   setLimb(b[2+i],B.sh[i],B.dU[i],.31,S,E,qC,qA);setLimb(b[4+i],B.el[i],B.dF[i],.285,E,H,qA,qB);
@@ -6618,48 +6633,10 @@ function poseBody(J,shMid,ax,wind){
   setLimb(b[6+i],B.th[i],B.dT[i],.44,_bA,K,qP,qA);setLimb(b[8+i],B.kn[i],B.dS[i],.385,K,_bW,qA,qB);
  }
 }
-// 安全帽下緣露出的頭髮：後腦與兩側，下緣長短不一
-function makeHairGeo(){
- const N=22,M_=4,P=[],I=[],r=rng(515);
- for(let i=0;i<=N;i++){
-  const u=i/N*2-1,a=u*2.05,edge=1-abs(u)**3; // a=0 為正後方
-  const bot=-.034-.05*edge-(i%2?.013:0)-r()*.008,out=i%2?.005:0;
-  for(let k=0;k<=M_;k++){
-   const y=lerp(.012,bot,k/M_),q=sqrt(max(.12,1-(y/.128)**2)),R_=.104*q+.013+out*(k/M_)-(k===M_?.007:0);
-   P.push(sin(a)*R_*.97,y,cos(a)*R_*1.06);
-  }}
- for(let i=0;i<N;i++)for(let k=0;k<M_;k++){const a=i*(M_+1)+k,b=a+M_+1;I.push(a,a+1,b,b,a+1,b+1)}
- const q=new T.BufferGeometry();q.setAttribute('position',new T.Float32BufferAttribute(P,3));q.setIndex(I);const n=q.toNonIndexed();n.computeVertexNormals();return n;
-}
-// 背包：圓角包身、前袋、側邊反光條與兩條肩帶；+Y 沿背脊往上、+Z 朝背後、X 為左右
-function makePack(ma){
- const o=new T.Group(),blob=(w,h,d,m,x,y,z)=>{
-  const q=new T.SphereGeometry(1,14,10),p=q.attributes.position,s=v=>Math.sign(v)*abs(v)**.42;
-  for(let i=0;i<p.count;i++)p.setXYZ(i,s(p.getX(i))*w/2,s(p.getY(i))*h/2,s(p.getZ(i))*d/2);
-  q.computeVertexNormals();const e=new T.Mesh(q,m);e.position.set(x,y,z);e.castShadow=e.receiveShadow=true;o.add(e);return e};
- blob(.27,.4,.15,ma.pack,0,0,.075);
- blob(.215,.19,.06,ma.pack2,0,-.075,.158);
- blob(.275,.1,.158,ma.pack2,0,.17,.074);
- const add=(q,m,x,y,z)=>{const e=new T.Mesh(q,m);e.position.set(x,y,z);o.add(e)};
- add(new T.BoxGeometry(.15,.014,.012),ma.refl,0,-.035,.187);
- add(new T.TorusGeometry(.026,.007,5,10,PI),ma.blk,0,.215,.05);
- for(const x of[-.085,.085]){
-  const c=new T.CatmullRomCurve3([[x,.19,.02],[x*1.05,.262,-.1],[x*1.1,.205,-.232],[x*1.18,.09,-.283],[x*1.3,-.01,-.297],[x*2.15,-.1,-.25],[x*2.5,-.155,-.12],[x*1.35,-.165,.04]].map(v=>new V3(...v)));
-  const q=new T.TubeGeometry(c,18,.017,5),e=new T.Mesh(q,ma.blk);e.castShadow=true;o.add(e);
- }
- return o;
-}
-const _pkM=new T.Matrix4(),_pkX=new V3(),_pkY=new V3(),_pkZ=new V3();
-function placePack(o,pHip,pCh,shMid,ax){
- _pkY.subVectors(shMid,pHip).normalize();_pkZ.crossVectors(_pkY,ax).normalize();_pkX.crossVectors(_pkY,_pkZ);
- o.position.copy(pHip).lerp(shMid,.64).addScaledVector(_pkZ,.128);
- o.quaternion.setFromRotationMatrix(_pkM.makeBasis(_pkX,_pkY,_pkZ));
- o.rotateX(sk.mo.pack);o.scale.z=1-.3*sk.mo.hz;o.position.addScaledVector(_pkY,-.05*sk.mo.hz); // 競速時背包貼平、下移，露出安全帽
-}
 /* 主角的「活人感」：看彎道、看來車、回頭看逼車、閃過時縮身、手和頭慢半拍。
    只改關節位置，腳固定在板上；手肘依原本的上下臂長度重新推算，手臂不會忽長忽短。 */
 const _mP={};
-const newMo=()=>({r:0,rt:0,d:0,ds:1,dt:0,hz:0,yaw:0,yv:0,gT:0,gId:null,gW:false,fl:0,fs:0,pack:0,pv:0,hop:0,tm:0,h:[0,1].map(()=>({p:new V3(),v:new V3(),ok:false})),hd:{p:new V3(),v:new V3(),ok:false}});
+const newMo=()=>({r:0,rt:0,d:0,ds:1,dt:0,hz:0,yaw:0,yv:0,gT:0,gId:null,gW:false,fl:0,fs:0,hop:0,tm:0,h:[0,1].map(()=>({p:new V3(),v:new V3(),ok:false})),hd:{p:new V3(),v:new V3(),ok:false}});
 function riderSense(dt,p){
  const m=sk.mo;if(!dt)return;const h=min(dt,.05);m.tm+=h;
  // 競速姿勢：夠快就壓低，轉向時維持；甩尾、騰空、快失控時張手
@@ -6684,7 +6661,6 @@ function riderSense(dt,p){
  }
  for(let i=0,n=Math.ceil(h/.012),e=h/n;i<n;i++){
   m.yv+=((t-m.yaw)*110-m.yv*20)*e;m.yaw+=m.yv*e;
-  const pa=clamp(G.st*.05-(G.hopV||0)*.03*(G.air?1:0),-.14,.14);m.pv+=((pa-m.pack)*160-m.pv*9)*e;m.pack+=m.pv*e;
  }
  m.fl=max(0,m.fl-h/TUNE.riderFlinchT);
 }
@@ -6737,10 +6713,6 @@ function skater(){
   pant:litStd({map:tex.pant,roughness:.85,metalness:0}),
   shirt:litStd({map:tex.shirt,roughness:.82,metalness:0}),
   skin:litStd({color:'#d99a72',roughness:.68,metalness:0}),
-  hair:litStd({color:'#2a1f1a',roughness:.8,metalness:0,side:T.DoubleSide}),
-  pack:litStd({color:'#2f6266',roughness:.86,metalness:0}),
-  pack2:litStd({color:'#26474c',roughness:.86,metalness:0}),
-  refl:litStd({color:'#e8e4d6',roughness:.4,metalness:.1}),
   shoe:litStd({color:'#f3f0e6',roughness:.7,metalness:0}),
   hel:litStd({color:'#ffd23e',roughness:.24,metalness:.08}),
   blk:litStd({color:'#22252b',roughness:.55,metalness:.1}),
@@ -6748,6 +6720,7 @@ function skater(){
   grip:litStd({map:tex.grip,roughness:.95,metalness:0}),
   wood:litStd({map:tex.wood,roughness:.52,metalness:.04})
  };
+ const mg={...ma,shirt:suitM.band=litStd({color:'#222',roughness:.6}),shoe:litStd({color:'#23262b',roughness:.65}),pant:suitM.trim=litStd({color:'#eee',roughness:.6})}; // 手套束帶與鞋側條跟著皮衣配色
  // 詳細長板（砂紙面、層壓楓木側邊、鋁合金輪架＋紅培林、4 顆旋轉滑板輪）
  const deck=new T.Group();fig.add(deck);
  const sh=new T.Shape();sh.moveTo(-.07,-.5);sh.quadraticCurveTo(-.13,-.3,-.125,0);sh.quadraticCurveTo(-.13,.3,-.07,.5);sh.quadraticCurveTo(0,.56,.07,.5);sh.quadraticCurveTo(.13,.3,.125,0);sh.quadraticCurveTo(.13,-.3,.07,-.5);sh.quadraticCurveTo(0,-.56,-.07,-.5);
@@ -6770,32 +6743,20 @@ function skater(){
   }
  }
  // 連續平滑人體曲面（完全取代舊分段圓柱與球體）
- const body=makeBody(fig,{shirt:litStd({vertexColors:true,roughness:.84,metalness:0}),pants:litStd({vertexColors:true,roughness:.86,metalness:0}),gear:litStd({vertexColors:true,roughness:.6,metalness:.03}),arms:litStd({vertexColors:true,roughness:.62,metalness:0})});
- const neck=makeLoftMesh(5,10,ma.skin,true,true);
+ const body=makeBody(fig,{suit:suitMat(0,.42)});
+ const neck=makeLoftMesh(5,10,ma.blk,true,true);
  fig.add(neck);
  // 滑板鞋與下坡磨塊手套
- const shoes=[makeSkateShoe(ma),makeSkateShoe(ma)];
+ const shoes=[makeSkateShoe(mg),makeSkateShoe(mg)];
  shoes[0].userData={a:0};shoes[1].userData={a:1};
- const gloves=[makeSlideGlove(ma),makeSlideGlove(ma)];
+ const gloves=[makeSlideGlove(mg),makeSlideGlove(mg)];
  fig.add(shoes[0],shoes[1],gloves[0],gloves[1]);
- const pack=makePack(ma);fig.add(pack);
- // 細緻頭部與黃色下坡安全帽（含通風槽、內襯邊框、反射護目鏡與綁帶）
+ // 流線型全罩安全帽與深色鏡片
  const head=new T.Group();fig.add(head);
- const face=new T.Mesh(new T.SphereGeometry(.102,16,12),ma.skin);face.scale.set(.94,1.12,1);face.castShadow=true;head.add(face);
- const hair=new T.Mesh(makeHairGeo(),ma.hair);hair.castShadow=true;head.add(hair);
- for(const x of[-1,1]){const ear=new T.Mesh(new T.SphereGeometry(.024,8,6),ma.skin);ear.scale.set(.5,1.15,.75);ear.position.set(x*.1,-.022,-.012);head.add(ear)}
- const hm=new T.Mesh(new T.SphereGeometry(.134,20,14,0,2*PI,0,PI*.59),ma.hel);hm.position.y=.028;hm.scale.set(.96,1.02,1.13);hm.castShadow=true;head.add(hm);
- const hmRim=new T.Mesh(new T.TorusGeometry(.125,.012,8,20),ma.blk);hmRim.rotation.x=PI/2;hmRim.position.set(0,.01,.005);hmRim.scale.set(.96,1.12,1);head.add(hmRim);
- // 安全帽頂部通風孔與深色飾條
- const stripe=new T.Mesh(new T.BoxGeometry(.028,.025,.21),ma.blk);stripe.position.set(0,.152,.01);head.add(stripe);
- // 反射護目鏡與綁帶
- const visor=new T.Mesh(new T.CylinderGeometry(.116,.116,.052,14,1,true,PI*.68,PI*.64),M.vehGlass);
- visor.position.set(0,.02,-.015);visor.scale.set(.98,1,1.08);head.add(visor);
- const strap=new T.Mesh(new T.TorusGeometry(.128,.011,6,18),ma.blk);strap.rotation.x=PI/2;strap.position.set(0,.028,.01);strap.scale.set(.97,1.13,1);head.add(strap);
- // 下巴扣帶
- const chin=new T.Mesh(new T.TorusGeometry(.088,.007,6,14,PI),ma.blk);chin.rotation.z=PI;chin.position.set(0,-.028,-.01);head.add(chin);
+ {const h=new T.Mesh(body.geo.helm,suitMat(1,.2)),v=new T.Mesh(body.geo.visr,litStd({color:'#141b26',roughness:.08,metalness:.55}));h.castShadow=h.receiveShadow=true;head.add(h,v)}
+ pickSuit();
  scene.add(g);
- sk={g,tilt,lean,fig,deck,wheels,body,neck,shoes,gloves,head,pack,mo:newMo(),j:POSE.carve.slice()};
+ sk={g,tilt,lean,fig,deck,wheels,body,neck,shoes,gloves,head,mo:newMo(),j:POSE.carve.slice()};
 }
 const va=new V3(),vb=new V3(),vc=new V3(),vd=new V3(),UP=new V3(0,1,0);
 const _lD1=new V3(),_lD2=new V3(),_lBnd=new V3(),_lA=new V3(),_lB=new V3();
@@ -6820,7 +6781,7 @@ function pose(tk,sl,wob,wobAmt=0,dt=0){
  }
  riderLife(j,tk,a,wobAmt,dt,rc,sl>0?HAND_C.toe:HAND_C.heel,dp,HAND_C[DK]);
  const J=(idx,out)=>out.set(j[idx*3],j[idx*3+1],j[idx*3+2]);
- const tNow=G?G.t:0,wind=G&&!G.dead?clamp(G.v/TUNE.clothWindSpeedRef,0,1):0;
+ 
  // 讀取各關節
  const pFF=J(0,new V3()),pFB=J(1,new V3()),pKF=J(2,new V3()),pKB=J(3,new V3());
  const pHip=J(4,new V3()),pCh=J(5,new V3()),pHd=J(6,new V3());
@@ -6830,12 +6791,11 @@ function pose(tk,sl,wob,wobAmt=0,dt=0){
  if(shAxis.lengthSq()<1e-5)shAxis.set(0,0,-1);else shAxis.normalize();
  const shMid=vb.addVectors(pSF,pSB).multiplyScalar(.5);
  // 1–4. 上衣、褲子與手臂：整片曲面跟著骨骼變形
- poseBody([pFF,pFB,pKF,pKB,pHip,pCh,pHd,pSF,pSB,pEF,pEB,pHF,pHB],shMid,shAxis,wind);
- placePack(sk.pack,pHip,pCh,shMid,shAxis);
+ poseBody([pFF,pFB,pKF,pKB,pHip,pCh,pHd,pSF,pSB,pEF,pEB,pHF,pHB],shMid,shAxis);
  // 5. 平滑短頸部（自然人體比例）
  const nkBot=_p0.copy(shMid).lerp(pHd,.36);
  const nkMid=_p1.copy(nkBot).lerp(pHd,.55);
- updateSplineLoft(sk.neck,nkBot,nkMid,pHd,f=>lerp(.062,.054,f),shAxis,0,1);
+ updateSplineLoft(sk.neck,nkBot,nkMid,pHd,f=>lerp(.088,.074,f),shAxis,0,1);
  // 6. 滑板鞋定位與方向（貼合板面）
  const rs=m.hz;
  sk.shoes[0].position.set(pFF.x,pFF.y-.005,pFF.z);sk.shoes[0].rotation.set(0,-PI*lerp(.38,.2,rs),0,'YXZ');
@@ -6852,7 +6812,7 @@ function pose(tk,sl,wob,wobAmt=0,dt=0){
  orientGlove(sk.gloves[0],pEF,pHF);
  orientGlove(sk.gloves[1],pEB,pHB);
  // 8. 頭部與安全帽
- sk.head.position.set(pHd.x,pHd.y+.012,pHd.z);
+ sk.head.position.set(pHd.x,pHd.y+.012,pHd.z);sk.head.position.lerp(shMid,.1);
 }
 
 /* ---------- 粒子與胎痕 ---------- */
@@ -7577,7 +7537,7 @@ for(const n of['touchmove','gesturestart','contextmenu'])document.addEventListen
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;const k=e.key.toLowerCase();if(mode==='play'){if(k==='arrowleft'||k==='a')keys.l=1;else if(k==='arrowright'||k==='d')keys.r=1;else if(k===' '){keys.sl=1;inp.slide=1}else if(k==='arrowup'||k==='w'){if(!e.repeat)jump()}else if(k==='p'||k==='escape')pause();else return;inp.key=(keys.r||0)-(keys.l||0);e.preventDefault()}else if(mode==='pause'&&(k==='p'||k==='escape'))resume()});
 addEventListener('keyup',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')keys.l=0;if(k==='arrowright'||k==='d')keys.r=0;if(k===' '){keys.sl=0;if(!hold.size)inp.slide=0}inp.key=(keys.r||0)-(keys.l||0)});
 function clearInp(){sp=null;hold.clear();keys.l=keys.r=keys.sl=0;inp.t=inp.key=inp.slide=0;$('st').classList.remove('on')}
-function start(){sfx.init();clearInp();reset(false);mode='play';$('home').hidden=$('over').hidden=true;document.body.classList.add('play');$('pop').style.opacity=0;document.activeElement?.blur();pop(ROUTE[G.startIdx].n+'出發','目標：台東')}
+function start(){sfx.init();clearInp();reset(false);pickSuit();mode='play';$('home').hidden=$('over').hidden=true;document.body.classList.add('play');$('pop').style.opacity=0;document.activeElement?.blur();pop(ROUTE[G.startIdx].n+'出發','目標：台東')}
 function pause(){if(mode!=='play'||G.dead)return;mode='pause';clearInp();sfx.set(0,0,0);sfx.setBike(0,200,0,0);$('hold').hidden=false}
 function resume(){$('egf').hidden=true;mode='play';$('hold').hidden=true;document.activeElement?.blur()}
 function goHome(){clearInp();reset(true);refreshStartUI();mode='home';$('over').hidden=$('hold').hidden=true;$('home').hidden=false;document.body.classList.remove('play');sfx.set(0,0,0);sfx.setBike(0,200,0,0)}
