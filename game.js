@@ -148,6 +148,11 @@ const TUNE={
   riderRaceWait:.35,          // 甩尾、跳躍或失控結束後，多久才重新壓低（秒）
   riderDeepSt:.75,            // 轉向量超過這個值才算壓彎
   riderDeepWait:.7,           // 持續壓彎多久後才壓成深彎姿勢（秒；快速左右閃不會觸發）
+  mistAmt:.82,                // 起霧路段霧帶的濃度（晴天完全不出現）
+  mistRoad:.2,                // 飄過路面那層薄霧相對於兩側霧帶的濃度（太濃會看不到來車）
+  mistNear:[9,24],            // 霧帶離鏡頭多近開始淡出：[完全消失, 完全顯示]（m）
+  mistFar:170,                // 霧帶最遠出現距離（m）
+  beamAmt:.11,                // 隧道出口斜射光束的亮度
   aoCar:.84,                  // 車底路面暗影的濃度
   aoRider:.82,                // 滑板下路面暗影的濃度
   aoFar:95,                   // 超過這個距離不畫暗影（m）
@@ -883,6 +888,60 @@ const SQ={};
 const ditchAt=s=>{const q=sect(s);return q.type==='ditch'&&s>=q.a&&s<=q.b};
 const rampA=s=>{const q=sect(s);return q.type==='ramp'&&s>q.a&&s<q.b?sm(q.a,q.a+14,s)*(1-sm(q.b-27,q.b,s)):0};
 // 山側表面高度：滑壁曲面與原本山壁依比例混合，畫面與物理共用
+/* 霧帶：起霧路段在海側與山側各有一片片會飄的霧，路面只有薄薄一層。位置由里程決定，一次畫完。
+   隧道光束：太陽在前方時，陽光從出口斜斜照進洞內。 */
+const mistSys={m:null,b:null,MAX:52,o:new T.Object3D(),
+ init(){
+  const q=new T.PlaneGeometry(1,1),a=this.a=new T.InstancedBufferAttribute(new Float32Array(this.MAX*2),2).setUsage(T.DynamicDrawUsage);q.setAttribute('aM',a);
+  const uB=this.uB={value:new T.Color()};
+  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,uniforms:{uT:U.t,uC:uB},
+   vertexShader:'attribute vec2 aM;varying vec2 vU,vM;void main(){vU=uv;vM=aM;gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.);}',
+   fragmentShader:NOI+`uniform float uT;uniform vec3 uC;varying vec2 vU,vM;void main(){vec2 p=vU*2.-1.;
+    float e=(1.-smoothstep(.35,1.,abs(p.x)))*(1.-smoothstep(.1,1.,p.y))*smoothstep(-1.,-.45,p.y);
+    float n=ns(vec2(vU.x*4.5+vM.y*17.+uT*.09,vU.y*2.6+vM.y*5.-uT*.03))*.62+ns(vec2(vU.x*11.+vM.y*9.-uT*.13,vU.y*6.+uT*.05))*.38;
+    gl_FragColor=vec4(uC,vM.x*e*smoothstep(.22,.78,n+e*.25));}`});
+  const m=this.m=new T.InstancedMesh(q,mat,this.MAX);m.frustumCulled=false;m.renderOrder=4;m.count=0;m.visible=false;scene.add(m);
+  // 光束：洞內 7 層直立切片，形狀是洞口沿陽光方向往內平移，疊起來就有體積感
+  const N=this.N=7,bg=new T.BufferGeometry(),ix=[],uv=[],l=[];for(let i=0;i<N;i++){uv.push(-1,0,1,0,1,1,-1,1);const k=i*4,q=i/(N-1);l.push(q,q,q,q);ix.push(k,k+1,k+2,k,k+2,k+3)}
+  bg.setAttribute('position',new T.BufferAttribute(new Float32Array(N*12),3).setUsage(T.DynamicDrawUsage));bg.setAttribute('uv',new T.Float32BufferAttribute(uv,2));bg.setAttribute('aL',new T.Float32BufferAttribute(l,1));bg.setIndex(ix);
+  this.uK={value:0};
+  const bm=new T.ShaderMaterial({transparent:true,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending,uniforms:{uT:U.t,uC:U.sunC,uK:this.uK},
+   vertexShader:'attribute float aL;varying vec2 vU;varying float vL,vD;void main(){vU=uv;vL=aL;vD=length(position-cameraPosition);gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);}',
+   fragmentShader:NOI+`uniform float uT,uK;uniform vec3 uC;varying vec2 vU;varying float vL,vD;void main(){
+    float x=vU.x,y=clamp(vU.y,0.,1.),m=(1.-smoothstep(.55,1.,abs(x)))*(1.-smoothstep(.62,1.,y+.18*x*x))*smoothstep(0.,.22,y);
+    float s=smoothstep(.2,.85,ns(vec2(x*2.7+y*.9+uT*.03,3.7))*.72+ns(vec2(x*5.3+y*1.7-uT*.04,9.1))*.28); // 一道一道的光
+    gl_FragColor=vec4(uC*(uK*m*(.55+.75*s)*(1.-vL*.8)*smoothstep(1.5,7.,vD)),1.);}`});
+  const b=this.b=new T.Mesh(bg,bm);b.frustumCulled=false;b.renderOrder=5;b.visible=false;scene.add(b)},
+ put(n,s,x,y,w,h,k,sd){
+  const p=at(s,_mP),o=this.o,C=cos(p.h),N=sin(p.h);o.position.set(p.x+C*x,p.y+y,p.z+N*x);
+  const dx=cam.position.x-o.position.x,dz=cam.position.z-o.position.z,d=Math.hypot(dx,dz);
+  k*=sm(TUNE.mistNear[0],TUNE.mistNear[1],d-abs(w)*.12)*sm(-30,-6,s-G.s)*(1-sm(TUNE.mistFar*.6,TUNE.mistFar*.88,s-G.s))*(1-sm(TUNE.mistFar*.7,TUNE.mistFar,d));if(k<.012)return n;
+  o.rotation.set(0,Math.atan2(dx,dz),0);o.scale.set(w,h,1);o.updateMatrix();this.m.setMatrixAt(n,o.matrix);this.a.setXY(n,k,sd);return n+1},
+ draw(){
+  if(!this.m)this.init();
+  const f=WX.fog*(1-WX.shed);let n=0;
+  if(f>.03){
+   const D=postOn?15:22,A=TUNE.mistAmt*f; // 手機較慢時（後製已關）霧帶減量
+   this.uB.value.copy(U.fogA.value).lerp(U.fogB.value,.35).multiplyScalar(1.12).addScalar(.05);
+   for(let i=Math.floor((G.s+TUNE.mistFar)/D),e=Math.floor((G.s-48)/D);i>=e&&n<this.MAX-3;i--){ // 由遠畫到近
+    const s=i*D+h2(i,811)*D*.8;if(s<4||nearTunnel(s,10))continue;const u=h2(i,812),v=h2(i,813),dr=sin(G.t*.11+i)*2.5;
+    n=this.put(n,s,-(15+u*34)-(divA(s)>.1?8:0)+dr,-1.5+v*3,34+v*26,7+u*6,A,h2(i,814));
+    if(h2(i,815)<.75)n=this.put(n,s+5,15+v*20+dr,3+u*7+v*4,26+u*20,6+v*5,A*.85,h2(i,816));
+    if(h2(i,817)<.42)n=this.put(n,s+2,(u-.5)*5+dr,.55,15+v*9,2.3,A*TUNE.mistRoad,h2(i,818));
+   }
+  }
+  this.m.count=n;this.m.visible=n>0;if(n){this.m.instanceMatrix.needsUpdate=true;this.a.needsUpdate=true}
+  // 光束
+  const tn=TUNNELS.find(q=>q.b>G.s-1&&q.b-G.s<70&&G.s>q.a-20);let k=0;
+  if(tn){
+   const p=at(tn.b,_mP),C=cos(p.h),N=sin(p.h),S=U.sun.value,fw=S.x*N-S.z*C; // 太陽在出口前方的程度
+   k=TUNE.beamAmt*sm(.15,.6,fw)*(1-WX.rain*.85)*(1-WX.fog*.6)*(1-sm(50,70,tn.b-G.s))*sm(-1,3,tn.b-G.s);
+   if(k>.003){const P_=this.b.geometry.attributes.position,sl=(S.x*C+S.z*N)/fw,sy=S.y/fw;for(let i=0;i<this.N;i++){ // 由內往外疊
+     const l=.8+i*2.3,cx=-sl*l,y0=.15-sy*l*.5,y1=6.1-sy*l,c=(q,x_,y_)=>P_.setXYZ(i*4+q,p.x+C*x_-N*l,p.y+max(.06,y_),p.z+N*x_+C*l);
+     const xa=clamp(cx-5,-5.15,5.15),xb=clamp(cx+5,-5.15,5.15);c(0,xa,y0);c(1,xb,y0);c(2,xb,y1);c(3,xa,y1)}
+    P_.needsUpdate=true}else k=0;
+  }
+  this.uK.value=k;this.b.visible=k>0}};
 /* 接觸暗影：車底與滑板下的路面鋪一塊柔邊深色，物體才不會像浮著。全部一次畫完。 */
 const aoSys={m:null,n:0,MAX:72,o:new T.Object3D(),
  init(){
@@ -7496,6 +7555,7 @@ function view(dt){
  let sSlope=(sp1.y-sp0.y)/max(sp0.z-sp1.z,180);
  for(const ds of[180,320,460,600]){const pk=at(G.s+ds,{}),dz=sp0.z-pk.z;if(dz>40)sSlope=min(sSlope,(pk.y-6.5-baseSea)/dz)}
  U.sea.value=baseSea;U.seaZ.value=sp0.z;U.seaSlope.value=clamp(sSlope,-.06,0);
+ mistSys.draw();
  seaM.position.set(cam.position.x,U.sea.value,cam.position.z);skyM.position.copy(cam.position);
  const seaFarY=U.sea.value+U.seaSlope.value*680;
  ridges.forEach(m=>m.position.set(cam.position.x,seaFarY,cam.position.z));isle.position.set(cam.position.x-1900,seaFarY,cam.position.z-2300);isle.rotation.y=.69;
