@@ -148,6 +148,11 @@ const TUNE={
   riderRaceWait:.35,          // 甩尾、跳躍或失控結束後，多久才重新壓低（秒）
   riderDeepSt:.75,            // 轉向量超過這個值才算壓彎
   riderDeepWait:.7,           // 持續壓彎多久後才壓成深彎姿勢（秒；快速左右閃不會觸發）
+  aoCar:.84,                  // 車底路面暗影的濃度
+  aoRider:.82,                // 滑板下路面暗影的濃度
+  aoFar:95,                   // 超過這個距離不畫暗影（m）
+  riderRim:.13,               // 主角輪廓光強度（背光時最明顯，雨霧自動減弱）
+  riderRimTun:.12,            // 隧道內由燈帶打出的輪廓光強度
   riderSway:.013,             // 身體自然晃動的幅度（m）
   riderFlinchT:.5,            // 驚險閃過時縮身的時間（秒）
   glassBaseTint:0.78,         // 車窗天空反射強度倍率（保留深色玻璃質感不變灰米色）
@@ -878,6 +883,24 @@ const SQ={};
 const ditchAt=s=>{const q=sect(s);return q.type==='ditch'&&s>=q.a&&s<=q.b};
 const rampA=s=>{const q=sect(s);return q.type==='ramp'&&s>q.a&&s<q.b?sm(q.a,q.a+14,s)*(1-sm(q.b-27,q.b,s)):0};
 // 山側表面高度：滑壁曲面與原本山壁依比例混合，畫面與物理共用
+/* 接觸暗影：車底與滑板下的路面鋪一塊柔邊深色，物體才不會像浮著。全部一次畫完。 */
+const aoSys={m:null,n:0,MAX:72,o:new T.Object3D(),
+ init(){
+  const q=new T.PlaneGeometry(1,1);q.rotateX(-PI/2);
+  const a=this.a=new T.InstancedBufferAttribute(new Float32Array(this.MAX*3),3).setUsage(T.DynamicDrawUsage);q.setAttribute('aA',a);
+  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-4,uniforms:{uDen:U.den},
+   vertexShader:'attribute vec3 aA;varying vec2 vU;varying vec3 vA;varying float vL;void main(){vU=uv*2.-1.;vA=aA;vec4 w=modelMatrix*instanceMatrix*vec4(position,1.);vL=length(w.xyz-cameraPosition);gl_Position=projectionMatrix*viewMatrix*w;}',
+   fragmentShader:'uniform float uDen;varying vec2 vU;varying vec3 vA;varying float vL;void main(){vec2 q=max(abs(vU)-(1.-vA.yz),0.)/vA.yz;float d=1.-clamp(length(q),0.,1.);d=d*d*(3.-2.*d);float f=exp(-pow(vL*uDen,1.7));gl_FragColor=vec4(.012,.014,.022,d*vA.x*f*(1.-smoothstep(70.,95.,vL)));}'});
+  const m=this.m=new T.InstancedMesh(q,mat,this.MAX);m.frustumCulled=false;m.renderOrder=1;m.count=0;m.instanceMatrix.setUsage(T.DynamicDrawUsage);scene.add(m)},
+ // w、l：物體半寬半長；e：往外暈開的寬度
+ put(x,y,z,ry,rx,rz,w,l,e,k){if(this.n>=this.MAX||k<.02)return;const o=this.o,W=w+e,H=l+e;o.position.set(x,y,z);o.rotation.set(rx,ry,rz,'YXZ');o.scale.set(W*2,1,H*2);o.updateMatrix();this.m.setMatrixAt(this.n,o.matrix);this.a.setXYZ(this.n++,k,min(1,e*1.35/W),min(1,e*1.35/H))},
+ draw(X,Y,Z,hd,p,inF){
+  if(!this.m)this.init();this.n=0;
+  if(!inF){const h=max(0,G.hopY||0);this.put(X,Y-h+.004,Z,-hd-(G.dead?0:G.sl*1.15),Math.atan(p.g)*cos(G.sl*1.15),G.dead?0:-(G.bank||0),.15,.5,.15+h*.12,TUNE.aoRider*exp(-h*1.1)*(G.dead?.5:1))}
+  for(const c of cars){const d=c.s-G.s;if(d<-12||d>TUNE.aoFar||!c.m||c.fall>0)continue;const v=VT[c.k],q=c.m.position,wy=c.wreck?c.wreck.y:0;
+   const x=c.cx??c.x,two=c.hw<.6,cr=.05*(1-min(1,abs(x)/ROADW));
+   this.put(q.x,q.y-wy+cr+.012,q.z,c.m.rotation.y,c.wreck?0:c.m.rotation.x,(c.v<0?-1:1)*.0104*Math.sign(-x),two?.13:c.hw*.86,c.hl*(two?.8:.93),two?.2:.34,TUNE.aoCar*(two?.75:1)*exp(-wy*1.4))}
+  this.m.count=this.n;this.m.instanceMatrix.needsUpdate=true;this.a.needsUpdate=true}};
 function rampH(s,x){
  const A=rampA(s);if(A<=0||x<=4.55)return 0;
  const u=x-4.55,wall=x<5.9?0:wallH(s)*min((x-5.9)/.4,1);
@@ -1195,6 +1218,7 @@ const M={};
 const ICO=[0,1].map(d=>{const g=new T.IcosahedronGeometry(1,d);return g.attributes.position.array});
 class Geo{constructor(){this.p=[];this.n=[];this.c=[]}
  tri(a,b,c,k){const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];let x=uy*vz-uz*vy,y=uz*vx-ux*vz,z=ux*vy-uy*vx;const l=sqrt(x*x+y*y+z*z)||1;x/=l;y/=l;z/=l;this.p.push(...a,...b,...c);this.n.push(x,y,z,x,y,z,x,y,z);this.c.push(...k,...k,...k)}
+ quadV(a,b,c,d,ka,kb,kc,kd){this.quad(a,b,c,d,ka);this.c.length-=18;this.c.push(...ka,...kb,...kc,...ka,...kc,...kd)} // 四角各自給色
  quad(a,b,c,d,k,k2){this.tri(a,b,c,k);this.tri(a,c,d,k2||k)}
  box(f,x,y,z,w,h,d,k,tw=1,td=1){w/=2;d/=2;const y1=y+h,W=w*tw,D=d*td,a=f(x-w,y,z+d),b=f(x+w,y,z+d),c=f(x+w,y,z-d),e=f(x-w,y,z-d),A=f(x-W,y1,z+D),B=f(x+W,y1,z+D),C=f(x+W,y1,z-D),E=f(x-W,y1,z-D);
   this.quad(a,b,B,A,k);this.quad(b,c,C,B,k);this.quad(c,e,E,C,k);this.quad(e,a,A,E,k);this.quad(A,B,C,E,k);if(y>.05)this.quad(e,c,b,a,k)}
@@ -2394,17 +2418,18 @@ function buildChunk(ci){
  const T_ROOF=[[-6.8,7.6],[-4.8,8.7],[-2.0,9.15],[2.0,9.15],[4.8,8.7],[6.8,7.6]];
  const tLed=mul(K.white,2.2),tWhite=mul(K.white,.92),tBand=mul(K.conc2,.72);
  for(let i=0;i<n;i++){const s=s0+i*DS,tn=tunnelAt(s);if(!tn)continue;const p=at(s),q=at(s+DS),sh=.95+.08*h2(i,ci);
-  const kc=mul(K.conc,.88*sh),kc2=mul(K.conc2,.86*sh),kw=mul(tWhite,sh);
+  const kc=mul(K.conc,.88*sh),kc2=mul(K.conc2,.86*sh),kw=mul(tWhite,sh),kwD=mul(kw,.52),cD=mul(K.conc,.5),cL=mul(K.conc,.95);
   // 兩側緣石（不侵入 ±4.8 路面）
   g.quad(L(p,-4.85,0),L(q,-4.85,0),L(q,-4.85,.28),L(p,-4.85,.28),mul(K.conc2,.8));
-  g.quad(L(p,-4.85,.28),L(q,-4.85,.28),L(q,-5.2,.28),L(p,-5.2,.28),K.conc);
+  g.quadV(L(p,-4.85,.28),L(q,-4.85,.28),L(q,-5.2,.28),L(p,-5.2,.28),cL,cL,cD,cD);
   g.quad(L(p,4.85,.28),L(q,4.85,.28),L(q,4.85,0),L(p,4.85,0),mul(K.conc2,.8));
-  g.quad(L(p,5.2,.28),L(q,5.2,.28),L(q,4.85,.28),L(p,4.85,.28),K.conc);
+  g.quadV(L(p,5.2,.28),L(q,5.2,.28),L(q,4.85,.28),L(p,4.85,.28),cD,cD,cL,cL);
   // 左內牆（法線朝 +x）與右內牆（法線朝 -x）：下半白色、上半水泥色
-  g.quad(L(p,-5.2,.28),L(q,-5.2,.28),L(q,-5.2,2.0),L(p,-5.2,2.0),kw);
+  // 牆角接觸暗部：貼地處較暗，往上漸亮
+  g.quadV(L(p,-5.2,.28),L(q,-5.2,.28),L(q,-5.2,1.05),L(p,-5.2,1.05),kwD,kwD,kw,kw);g.quad(L(p,-5.2,1.05),L(q,-5.2,1.05),L(q,-5.2,2.0),L(p,-5.2,2.0),kw);
   g.quad(L(p,-5.2,2.0),L(q,-5.2,2.0),L(q,-5.2,2.1),L(p,-5.2,2.1),tBand);
   g.quad(L(p,-5.2,2.1),L(q,-5.2,2.1),L(q,-5.2,4.6),L(p,-5.2,4.6),kc);
-  g.quad(L(p,5.2,2.0),L(q,5.2,2.0),L(q,5.2,.28),L(p,5.2,.28),kw);
+  g.quadV(L(p,5.2,1.05),L(q,5.2,1.05),L(q,5.2,.28),L(p,5.2,.28),kw,kw,kwD,kwD);g.quad(L(p,5.2,2.0),L(q,5.2,2.0),L(q,5.2,1.05),L(p,5.2,1.05),kw);
   g.quad(L(p,5.2,2.1),L(q,5.2,2.1),L(q,5.2,2.0),L(p,5.2,2.0),tBand);
   g.quad(L(p,5.2,4.6),L(q,5.2,4.6),L(q,5.2,2.1),L(p,5.2,2.1),kc);
   // 兩側各一條連續燈帶（併入區塊幾何，零額外繪製呼叫）
@@ -6590,13 +6615,13 @@ const SUITS=[
  {a:'#1b1d21',b:'#33373e',c:'#ff7a1a',d:'#e9e6de'},
  {a:'#e8e6df',b:'#1b2026',c:'#12908a',d:'#ff6a2b'}];
 // 每次開始隨機換一款，不連續兩次相同；四款共用同一份網格，只換顏色
-const suitU={uSa:{value:new T.Color()},uSb:{value:new T.Color()},uSc:{value:new T.Color()},uSd:{value:new T.Color()}},suitM={};let suitI=-1;
+const suitU={uRim:{value:new T.Color()},uSa:{value:new T.Color()},uSb:{value:new T.Color()},uSc:{value:new T.Color()},uSd:{value:new T.Color()}},suitM={};let suitI=-1;
 function pickSuit(i){if(i===undefined){i=floor(Math.random()*(SUITS.length-(suitI<0?0:1)));if(suitI>=0&&i>=suitI)i++}suitI=i;const S=SUITS[i];for(const k of'abcd')suitU['uS'+k].value.set(S[k]);if(suitM.band){suitM.band.color.set(S.b);suitM.trim.color.set(S.c)}}
 function suitMat(helm,rough){
  const B=RB_BIND,v=q=>`vec3(${q.x.toFixed(4)},${q.y.toFixed(4)},${q.z.toFixed(4)})`,m=litStd({vertexColors:true,roughness:rough,metalness:.04}),base=m.onBeforeCompile;
  m.onBeforeCompile=s=>{base(s);Object.assign(s.uniforms,suitU);
   s.vertexShader='varying vec3 vB;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvB=position;');
-  s.fragmentShader='varying vec3 vB;uniform vec3 uSa,uSb,uSc,uSd;float st_(float v){float w=max(fwidth(v),1e-5);return clamp(.5-v/w,0.,1.);}\n'+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n{vec3 p=vec3(abs(vB.x),vB.yz),q=vB,C=uSa;'+(helm?`
+  s.fragmentShader='varying vec3 vB;uniform vec3 uSa,uSb,uSc,uSd,uRim;float st_(float v){float w=max(fwidth(v),1e-5);return clamp(.5-v/w,0.,1.);}\n'+s.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n{vec3 p=vec3(abs(vB.x),vB.yz),q=vB,C=uSa;'+(helm?`
    float lo=p.y+.045-.1375*max(p.z,0.);
    C=mix(C,uSb,st_(lo));C=mix(C,uSd,st_(abs(lo-.006)-.004));
    float w=.02+.022*smoothstep(-.1,.28,p.z);C=mix(C,uSc,st_(max(p.x-w,-p.y)));C=mix(C,uSb,st_(max(abs(p.x-w-.005)-.0035,-p.y)));
@@ -6624,8 +6649,10 @@ function suitMat(helm,rough){
     else{float bx=abs(p.x-.034)-.0135,by=abs(q.y-.245)-.066;C=mix(C,uSd,st_(max(bx,by)));
      }
     C=mix(C,uSb,st_(abs(p.y-.055)-.006));C=mix(C,uSb,st_(max(.545-p.y,length(p.xz)-.125)));           // 腰線與領口
-   }`)+'diffuseColor.rgb*=C;}')};
- m.customProgramCacheKey=()=>'suit'+helm;return m}
+   }`)+'diffuseColor.rgb*=C;}')
+   // 輪廓光：背光時太陽色沿輪廓包過來，讓主角從路面跳出來
+   .replace('outgoingLight=haze(outgoingLight,dd,ll);','{float e_=1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.);outgoingLight+=uRim*(e_*e_*e_*e_)*(.15+.85*max(dot(dd,uSun),0.))*(.45+.55*clamp(normal.y+.35,0.,1.));}\noutgoingLight=haze(outgoingLight,dd,ll);')};
+ m.customProgramCacheKey=()=>'suit2'+helm;return m}
 function makeBody(fig,ma){
  const g=bodyGeos(),bones=[];for(let i=0;i<10;i++){const b=new T.Bone();b.matrixAutoUpdate=false;fig.add(b);bones.push(b)}
  const sk_=new T.Skeleton(bones,bones.map(()=>new T.Matrix4())),out={bones};
@@ -7443,6 +7470,8 @@ function view(dt){
  if(!G.dead&&!G.air&&a>.7&&G.v>9&&dt&&Math.random()<dt*75*(1-WX.rain*.8)){sk.gloves[1].getWorldPosition(wp);if(wp.y-Y<.2)puff({x:wp.x,y:wp.y-.03,z:wp.z},[sin(hd)*G.v*.55+(Math.random()-.5)*2,.4+Math.random()*1.3,-cos(hd)*G.v*.55+(Math.random()-.5)*2],[5,2.6,.7,1],.085,.34,9)} // 磨塊撐地的火花
  if(G.scr>0&&dt)for(let i=0;i<2;i++)puff({x:X+rx*Math.sign(G.x)*.4,y:Y+.5,z:Z+rz*Math.sign(G.x)*.4},[(Math.random()-.5)*4+sin(hd)*G.v*.6,Math.random()*3,(Math.random()-.5)*4-cos(hd)*G.v*.6],[4,2,.6,1],.07,.4,9);
  fx(dt);
+ aoSys.draw(X,Y,Z,hd,p,inFL||inFR);
+ {const g=max(WX.rain,WX.fog);suitU.uRim.value.copy(U.sunC.value).multiplyScalar(TUNE.riderRim*5*(1-g*.7)*(1-WX.shed)).add(tc.setRGB(1,.96,.88).multiplyScalar(TUNE.riderRimTun*WX.shed))}
  // 鏡頭
  const por=cam.aspect<1,hc=p.h+G.phi*.45,D=(por?4.3:3.7)+k*.5+(G.kz=(G.kz||0)+((G.fl?1.1:0)-(G.kz||0))*min(1,dt*4)),H=(por?1.95:1.65)+(1-k)*.15;at(G.s+9,P1);
  const wx=leftShift(G.s)>0?min(0,G.x+LIM):0; // 跨到對向車道時，鏡頭跟著人物移過去
