@@ -690,6 +690,7 @@ function seg(s){
 let R,rr,seed=7;
 // 地標：s 為遊戲位置、km 為真實里程；half 為要整平或淨空的半長（m），side 1 山側、-1 海側
 const LANDMARKS=[
+ {k:'view',n:'芭崎眺望台',km:'31.5K',s:1790,side:-1,half:10,clear:26},             // 模型由 vilSys 擺放
  {k:'tropic',n:'北回歸線標',km:'70.5K',s:3663,side:-1,half:7,clear:26},
  {k:'road',n:'金剛大道',km:'85K',s:4140,side:0,half:0,clear:0},            // 長直路，沒有模型
  {k:'bridge',n:'三仙台八拱橋',km:'111K',s:5211,side:-1,half:0,clear:70,say:135},
@@ -698,8 +699,8 @@ const LANDMARKS=[
 const STRAIGHT=[4070,4262]; // 金剛大道：這一段道路打直
 // 三仙台前：先把方向帶回正前方、拉直，再微微右彎，讓外海的八拱橋一路留在畫面左前方
 const lmCurve=(s,h)=>s>=STRAIGHT[0]&&s<=STRAIGHT[1]?0:s>=4950&&s<5045?clamp(-h/30,-1/80,1/80):s>=5045&&s<5200?0:s>=5200&&s<5340?1/200:null;
-// 聚落：沿山側排一列房子。k 依序是房型（tin 鐵皮加蓋、shop 店面、old 平房、iron 鐵皮屋、bun 包子店、banana 香蕉攤），at 是第一間的起點
-const VIL_W={tin:6.5,shop:8.4,old:10.5,iron:9.5,bun:10.2,banana:4.6},VIL_GAP=1.7;
+// 聚落：沿山側排一列房子。k 依序是房型（tin 鐵皮加蓋、shop 店面、old 平房、iron 鐵皮屋、bun 包子店、banana 香蕉攤、stall 烤飛魚攤、rack 曬魚架、hwhite 白色民宿、hwood 木屋民宿），at 是第一間的起點
+const VIL_W={tin:6.5,shop:8.4,old:10.5,iron:9.5,bun:10.2,banana:4.6,stall:4.8,rack:5.6,hwhite:11.2,hwood:9.4},VIL_GAP=1.7;
 const VILLAGES=[
  {n:'鹽寮',at:752,k:['old','iron','tin']},
  {n:'水璉',at:1322,k:['shop','tin','old']},
@@ -707,14 +708,17 @@ const VILLAGES=[
  {n:'磯崎',at:2040,k:['iron','tin','old']},
  {n:'豐濱',at:2724,k:['tin','shop','tin','iron']},
  {n:'石梯坪',at:3430,k:['old','iron','tin']},
+ {n:'石梯坪飛魚',at:3485,k:['stall','rack','rack'],pre:10},
  {n:'長濱',at:4322,k:['shop','old','tin','iron']},
+ {n:'長濱民宿',at:4398,k:['hwhite','hwood'],pre:10},
  {n:'成功',at:5606,k:['shop','tin','iron','tin','old']},
  {n:'東河',at:6396,k:['tin','bun','shop']},
  {n:'台東',at:7790,k:['tin','shop','iron','tin']}
 ].map(v=>{let a=v.at;const L=v.k.map(k=>{const w=VIL_W[k],o={k,s:a+w/2,w};a+=w+VIL_GAP;return o});a-=VIL_GAP;return{...v,L,b:a,s:(v.at-(v.pre||7)+a)/2,half:(a-v.at+(v.pre||7))/2+1}}) /* pre：第一間前面多整平一段，免得被擋土牆遮住 */;
 const vilAt=(s,m)=>VILLAGES.some(v=>s>v.at-m&&s<v.b+m);
+const VIEW_S=LANDMARKS[0].s; // 芭崎眺望台
 // 聚落前後的彎道放緩，房子才能排成一列；港口前先朝海邊彎（港口出現在正前方），到港邊再轉回來並拉直
-const vilCurve=(s,h,k)=>s>=HARBOR.s-215&&s<HARBOR.s-102?clamp((-HARBOR.turn-h)/24,-1/70,1/70):s>=HARBOR.s-102&&s<HARBOR.s-50?clamp(-h/20,-1/70,1/70):s>=HARBOR.s-50&&s<HARBOR.s+62?clamp(-h/20,-1/200,1/200):VILLAGES.some(v=>s>v.at-30&&s<v.b+8)?clamp(k,-1/120,1/120):k;
+const vilCurve=(s,h,k)=>s>=HARBOR.s-215&&s<HARBOR.s-102?clamp((-HARBOR.turn-h)/24,-1/70,1/70):s>=HARBOR.s-102&&s<HARBOR.s-50?clamp(-h/20,-1/70,1/70):s>=HARBOR.s-50&&s<HARBOR.s+62?clamp(-h/20,-1/200,1/200):VILLAGES.some(v=>s>v.at-30&&s<v.b+8)||abs(s-VIEW_S)<28?clamp(k,-1/120,1/120):k;
 const lmClear=s=>vilAt(s,12)||abs(s-HARBOR.s)<HARBOR.half+22||LANDMARKS.some(o=>abs(s-o.s)<o.clear);              // 不排田地
 const lmPad=(s,side)=>{let m=0;for(const o of LANDMARKS)if(o.side===side&&o.half){const u=abs(s-o.s);if(u<o.half+8)m=max(m,1-sm(o.half,o.half+8,u))}if(side>0)for(const o of VILLAGES){const u=abs(s-o.s);if(u<o.half+8)m=max(m,1-sm(o.half,o.half+8,u))}return m};
 // 階段 5／6D：田地區段（依路段表、seed 與里程決定；避開隧道前後 20m 與急彎 |k|>1/40，不呼叫 sect）
@@ -2594,7 +2598,7 @@ function buildChunk(ci){
  const putInst=(s,d0,sg,name,sc,tintHex,sink=.18)=>{
   if(sg>0&&exP&&abs(s-exP.s)<5&&d0<11.5)return false; // 廟與小攤周圍淨空
   if(sg<0&&harbW(s)>.02&&d0>8)return false; // 漁港邊坡與碼頭不種樹
-  if(sg<0&&s>HARBOR.s-175&&s<HARBOR.s+70&&d0<30)return false; // 進港前的海側留出視野
+  if(sg<0&&d0<30&&(s>HARBOR.s-175&&s<HARBOR.s+70||s>VIEW_S-50&&s<VIEW_S+12))return false; // 進港前的海側留出視野
   if(lmPad(s,sg)>.02&&!(d0>25&&vilAt(s,9)))return false; // 地標周圍淨空（房子後方的山坡照常長樹）
   const b=plantSys.calcBounds(name,sc);
   const radChk=b.r+.04;
@@ -2841,7 +2845,7 @@ function buildChunk(ci){
    const b=board('',256,96,(c,w,h)=>{c.fillStyle='#d3222a';c.fillRect(0,0,w,h);c.fillStyle='#fff6d0';c.textAlign='center';c.font='900 68px '+FT;c.fillText(STALL[ci%3],w/2,72)}),q=f(0,3.05,1.3);b.position.set(...q);b.scale.set(2.6,.95,1);b.rotation.y=-(px.h+PI/2-.35);b.userData.own=1;grp.add(b)}}
  // 地標與觀光指示牌
  for(const o of LANDMARKS){
-  if(o.s>=s0&&o.s<s0+CL&&o.k!=='road'&&lmSys.on){
+  if(o.s>=s0&&o.s<s0+CL&&o.k!=='road'&&o.k!=='view'&&lmSys.on){
    if(o.k==='bridge')lmSys.placeBridge(ci,o);
    else{
     const p=at(o.s),d=(o.k==='tropic'?11.4:14.6)+(o.side<0?leftShift(o.s):0),yaw=o.side*(PI/2-(o.k==='tropic'?.38:.07)),hw=o.k==='tropic'?3.9:9.6,hd=o.k==='tropic'?3.4:6.7;
@@ -3252,14 +3256,14 @@ const propSys={
 };
 /* ---------- 聚落：民房、包子店、香蕉攤、成功漁港（villages.js，由使用者提供的 GLB 轉出） ---------- */
 // 招牌文字共用一張貼圖：[x,y,寬,高]（1024 見方）；店名都是虛構的
-const VIL_SIGN={shop0:[0,0,800,128],shop1:[0,128,800,128],shop2:[0,256,800,128],shop3:[0,384,800,128],bunV:[850,0,120,480],bun:[0,520,900,128],market:[0,656,1024,64],banana:[0,730,150,207],ice:[170,730,200,72],ban2:[400,730,530,110]};
+const VIL_SIGN={shop0:[0,0,800,128],shop1:[0,128,800,128],shop2:[0,256,800,128],shop3:[0,384,800,128],bunV:[850,0,120,480],bun:[0,520,900,128],market:[0,656,1024,64],banana:[0,730,150,207],ice:[170,730,200,72],ban2:[400,730,530,110],fish:[0,940,420,84],stay:[430,850,92,160],view:[560,850,251,160]};
 const vilSys={
  on:false,harb:null,boat:null,mat:null,
  init(){
   const D=window.VILDATA;if(!D||!propSys.on)return;this.on=true;
   const pool=(k,geo,cap)=>{const m=new T.InstancedMesh(geo,M.obj,cap);m.count=0;m.visible=false;m.castShadow=m.receiveShadow=true;m.frustumCulled=false;scene.add(m);propSys.pools[k]={m,cap,it:[],dirty:false}};
   const G_=k=>packGeo(D.v[k].g,D.v[k].q,D.pal);
-  for(const[k,f,cap]of[['tin','house_tin',8],['shop','house_shop',5],['old','house_old',5],['iron','house_iron',5],['bun','bun_shop',1],['banana','banana_stand',1]])pool('v_'+k,G_(f),cap);
+  for(const[k,f,cap]of[['tin','house_tin',8],['shop','house_shop',5],['old','house_old',5],['iron','house_iron',5],['bun','bun_shop',1],['banana','banana_stand',1],['stall','fish_stall',1],['rack','fish_rack',2],['hwhite','homestay_white',1],['hwood','homestay_wood',1]])pool('v_'+k,G_(f),cap);
   // 排隊的人：五個人合成一排，一次畫完。排在店門前、沿著騎樓，面向櫃台
   const g=new Geo();
   [['queue_hat_oldman',-1.1,4.9,PI-.2],['queue_mom_kid',-.1,5.05,-PI/2-.5],['queue_phone',1.2,4.95,-PI/2+.15],['queue_bag',2.1,5.1,-PI/2-.3],['queue_pockets',3.1,4.9,-PI/2+.5],['queue_phone',4.05,5.2,-PI/2-.1]].forEach(([k,x,z,ry])=>this.add(g,G_(k),x,0,z,ry));
@@ -3267,6 +3271,10 @@ const vilSys={
   // 停著的機車：沿用 VEHDATA 的車身，不載騎士
   const S=window.VEHDATA;
   if(S)for(const[n,j]of[['vespa',0],['dax',1]]){const v=S.v[n];if(!v)continue;const h=new Geo(),e=k=>packGeo(v.g[k],v.q,S.pal);this.add(h,e('body'),0,0,0,0);this.add(h,e('tail'),0,0,0,0);for(const[q,y,z]of v.w)this.add(h,e(q),0,y,z,0);pool('v_moto'+j,h.make(),12)}
+  // 芭崎眺望台：平台與遊客合成一個模型，原點在地面；+Z 朝海
+  const w=new Geo();this.add(w,G_('viewpoint'),0,-.6,0,0);
+  for(const[k,x,y,z,a]of[['tourist_leaning',-.2,.22,2.75,.1],['tourist_phone',4.75,.22,2.3,-.25],['tourist_couple',1.2,.22,.35,2.7],['tourist_cyclist',-7.6,0,-1.2,.9]])this.add(w,G_(k),x,y,z,a);
+  pool('v_view',w.make(),1);
   this.harbor(G_);
   const c=document.createElement('canvas');c.width=c.height=1024;const x=c.getContext('2d');
   const cell=(k,bg,fg,t,fs,vert)=>{const[a,b,w,h]=VIL_SIGN[k];x.fillStyle=bg;x.fillRect(a,b,w,h);x.fillStyle=fg;x.textAlign='center';x.textBaseline='middle';x.font=`900 ${fs}px `+FT;const L=vert?[...t]:t.split('|');L.forEach((q,i)=>x.fillText(q,a+w/2,b+h*(i+.54)/L.length,w*.94))};
@@ -3275,6 +3283,7 @@ const vilSys={
   cell('market','#f0ede2','#15507f','成功漁港　魚市場',58);cell('ice','#eef1f0','#15507f','製冰廠',60);
   cell('banana','#d9c49a','#3a2716','香蕉|一串50|自己投錢',46);
   cell('ban2','#f3e3a2','#7a2a12','水璉　良心香蕉',78);
+  cell('fish','#15507f','#fff','現烤飛魚',66);cell('stay','#2f6ea6','#fff','看海民宿',34,true);cell('view','#2f5b46','#fff','芭崎|眺望台',58);
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;this.mat=lit({map:t,side:T.DoubleSide});
   // 港口的兩面招牌
   const q=new SignGeo();q.put((X,Y,Z)=>[-31.5+Z,this.Q+Y,10-X],0,5.65,4.84,17,1.05,0,'market');q.put((X,Y,Z)=>[-31+Z,this.Q+Y,38-X],0,5.68,1.5,2.1,.76,0,'ice');
@@ -3315,7 +3324,7 @@ const vilSys={
   const q=new SignGeo();this.mi=ci;
   for(const v of VILLAGES)for(let i=0;i<v.L.length;i++){
    const o=v.L[i];if(o.s<s0||o.s>=s0+CL)continue;
-   const ban=o.k==='banana',bun=o.k==='bun',p=at(o.s),d=ban?8.9:bun?14.3:12.3,yaw=PI/2,c=side(p,d,1),y=.16,hz=ban?1.5:3.95,ap=ban?0:bun?3:.9; // ap：門前多鋪的水泥地
+   const ban=o.k==='banana',bun=o.k==='bun',home=o.k[0]==='h',sm_=ban||o.k==='stall'||o.k==='rack',p=at(o.s),d=ban?8.9:o.k==='stall'?10:o.k==='rack'?8.9:bun?14.3:home?12.9:12.3,yaw=PI/2,c=side(p,d,1),y=.16,hz=o.k==='rack'?.8:o.k==='stall'?2.3:ban?1.5:home?4.5:3.95,ap=sm_||home?0:bun?3:.9; // ap：門前多鋪的水泥地
    const f=F(p,0,y,yaw,1,c);
    g.box(f,0,-.9,ap/2,o.w+.5,.88,hz*2+ap,K.conc);
    propSys.add(ci,'v_'+o.k,c[0],p.y+y,c[1],-(p.h+yaw),1);
@@ -3324,7 +3333,14 @@ const vilSys={
     q.put(f,0,4.32,3.69,8.8,1.25,0,'bun');q.put(f,4.52,3.3,3.12,.82,3.3,0,'bunV')}
    else if(o.k==='shop'){q.put(f,0,4.05,3.64,6.6,1.05,0,'shop'+(VILLAGES.indexOf(v)+i)%4);park(-3.5,4.1,.15)}
    else if(ban){q.put((X,Y,Z)=>f(X,Y,Z-(Y-.76)*.12),1.515,.76,.81,.7,1,-.245,'banana');for(const x of[-1,1])g.box(f,x,2.7,1.1,.07,.75,.07,K.trunk);g.box(f,0,2.98,1.13,2.7,.62,.05,K.trunk);q.put(f,0,3.29,1.17,2.6,.54,0,'ban2')}
-   else if(h2(ci,o.s*3)<.6)park(o.k==='iron'?-1.4:1.2,o.k==='old'?3.9:3.6,.2);
+   else if(o.k==='stall')q.put(f,0,2.32,1.6,2.9,.6,0,'fish');
+   else if(o.k==='hwhite')q.put(f,-4.05,1.13,3.23,.9,1.58,0,'stay');
+   else if(!sm_&&!home&&h2(ci,o.s*3)<.6)park(o.k==='iron'?-1.4:1.2,o.k==='old'?3.9:3.6,.2);
+  }
+  if(VIEW_S>=s0&&VIEW_S<s0+CL){
+   const p=at(VIEW_S),c=side(p,11.9,-1),f=F(p,0,.02,PI/2,1,c),y=.02;
+   propSys.add(ci,'v_view',c[0],p.y+y,c[1],-(p.h+PI/2),1);
+   q.put(f,1.35,1.3,2.13,1.5,.95,PI,'view');
   }
   if(q.n){const m=new T.Mesh(q.make(),this.mat);m.receiveShadow=true;grp.add(m)} // 共用材質，不標 userData.own
   if(HARBOR.s>=s0&&HARBOR.s<s0+CL){const p=at(HARBOR.s);for(const o of[this.harb,this.boat]){o.position.set(p.x,p.y-seaD(HARBOR.s),p.z);o.rotation.set(Math.atan((at(HARBOR.s+45,{}).y-at(HARBOR.s-45,{}).y)/90),-p.h,0,'YXZ');o.visible=true;o.userData.ci=ci}}
