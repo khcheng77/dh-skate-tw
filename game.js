@@ -128,6 +128,16 @@ const TUNE={
   plantFlutterLeaf:0.06,      // 葉片細微抖動最大水平位移（m）
   plantFlutterGrass:0.05,     // 芒草葉梢抖動最大水平位移（m）
   plantTransAmt:1.05,         // 逆光透光強度
+  forestDark:.34,             // 山側樹林底下地面壓暗的程度（0 不壓暗、1 最暗）
+  forestLitter:.62,           // 林下落葉與腐土斑塊的比例
+  plantFarPow:1.8,            // 山坡血桐的遠近分布：越大越集中在近處（總數不變）
+  plantNearShrub:34,          // 每 60m 山側路邊多種的灌木（嘗試次數）
+  plantNearGrass:28,          // 每 60m 山側路邊多種的芒草
+  plantSeaLow:8,              // 每 60m 海側多種的低矮芒草（刻意壓低，不擋海）
+  vineGap:1.15,               // 擋土牆藤蔓的間距（m）
+  vineCover:.62,              // 擋土牆有藤蔓的比例
+  canopyBottomDark:.42,       // 樹冠下半部壓暗的程度
+  leafAlphaDist:.75,          // 遠處葉片的不透明度補償，避免遠樹變薄
   plantPlumeTrans:0.62,       // 芒草羽狀花穗逆光透光加成
   plantClearScan:56,          // 植物淨空沿線檢查半寬（m，涵蓋急彎內側大型樹冠）
   // 階段 3 第 2 批：人物、車輛、重機細緻化與防穿模
@@ -719,7 +729,9 @@ const vilAt=(s,m)=>VILLAGES.some(v=>s>v.at-m&&s<v.b+m);
 const VIEW_S=LANDMARKS[0].s; // 芭崎眺望台
 // 聚落前後的彎道放緩，房子才能排成一列；港口前先朝海邊彎（港口出現在正前方），到港邊再轉回來並拉直
 const vilCurve=(s,h,k)=>s>=HARBOR.s-215&&s<HARBOR.s-102?clamp((-HARBOR.turn-h)/24,-1/70,1/70):s>=HARBOR.s-102&&s<HARBOR.s-50?clamp(-h/20,-1/70,1/70):s>=HARBOR.s-50&&s<HARBOR.s+62?clamp(-h/20,-1/200,1/200):VILLAGES.some(v=>s>v.at-30&&s<v.b+8)||abs(s-VIEW_S)<28?clamp(k,-1/120,1/120):k;
-const lmClear=s=>vilAt(s,12)||abs(s-HARBOR.s)<HARBOR.half+22||LANDMARKS.some(o=>abs(s-o.s)<o.clear);              // 不排田地
+// 樹冠框景：全線只有這一小段（新豐隧道出口後），兩側的樹彎到路面上方
+const CANOPY={s:2332,half:36};
+const lmClear=s=>vilAt(s,12)||abs(s-CANOPY.s)<CANOPY.half+14||abs(s-HARBOR.s)<HARBOR.half+22||LANDMARKS.some(o=>abs(s-o.s)<o.clear);              // 不排田地
 const lmPad=(s,side)=>{let m=0;for(const o of LANDMARKS)if(o.side===side&&o.half){const u=abs(s-o.s);if(u<o.half+8)m=max(m,1-sm(o.half,o.half+8,u))}if(side>0)for(const o of VILLAGES){const u=abs(s-o.s);if(u<o.half+8)m=max(m,1-sm(o.half,o.half+8,u))}return m};
 // 階段 5／6D：田地區段（依路段表、seed 與里程決定；避開隧道前後 20m 與急彎 |k|>1/40，不呼叫 sect）
 const fieldCache=new Map();
@@ -896,7 +908,7 @@ function sect(s){
   for(let o=12;o+len<SEC-9&&q===SEC_NONE;o+=15){
    const a=i*SEC+o,b=a+len;let ok=true;
    for(let u=a-6;u<=b+6&&ok;u+=6){
-    if(shed(u)||shed(u+6)||shed(u-6)||abs(at(u,SQ).k)>kMax||nearStop(u,9)||lmPad(u,1)>0||fieldSec(u)?.right||fieldSec(u-6)?.right||fieldSec(u+6)?.right)ok=false;
+    if(shed(u)||shed(u+6)||shed(u-6)||abs(at(u,SQ).k)>kMax||nearStop(u,9)||lmPad(u,1)>0||abs(u-CANOPY.s)<CANOPY.half+12||fieldSec(u)?.right||fieldSec(u-6)?.right||fieldSec(u+6)?.right)ok=false;
    }
    if(ok)q={type,a,b};
   }
@@ -1128,6 +1140,14 @@ function makeTerrainMat(){
      _grassCol=mix(_grassCol,_grassCol*vec3(1.16,1.02,.74),smoothstep(.66,.92,_n2)*.34);
      vec3 _out=mix(_grassCol,_soil,_wDirt*.82);
      _out=mix(_out,_rockCol,_wRock*.90);
+     // 樹林底下：整體壓暗，混入落葉腐土與蕨類斑塊
+     float _fo=clamp(-vCrop,0.,1.)*(1.-_wField);
+     if(_fo>.01){
+      float _lt=ns(vWp.xz*.31+11.)*.6+ns(vWp.xz*1.3)*.4;
+      vec3 _duff=mix(vec3(.034,.062,.022),vec3(.092,.082,.042),smoothstep(.35,.7,_n2*.6+_n3*.4));
+      _out*=1.-_fo*${TUNE.forestDark.toFixed(2)};
+      _out=mix(_out,_duff,_fo*smoothstep(.34,.62,_lt)*${TUNE.forestLitter.toFixed(2)}*(1.-_wRock*.45));
+     }
      if(_wField>.001){
       float _fs=vMeta.x,_fd=abs(vMeta.y),_fSide=vMeta.y>=0.?1.:-1.;
       float _cell=${TUNE.fieldBundCell.toFixed(1)},_jit=${TUNE.fieldBundJitter.toFixed(1)},_bw=${(TUNE.fieldBundWidth*.5).toFixed(3)};
@@ -1503,7 +1523,43 @@ function createFoliageTextures(){
   gb.stroke();
   gb.restore();
  }
+ gb.fillStyle='#1e3d1e';gb.fillRect(0,0,9,9); // 左上角一小塊純深色，給樹冠內芯取色
  const idB=gb.getImageData(0,0,S,S);bleedAlpha(idB,S,5);gb.putImageData(idB,0,0);
+
+ // 貼圖 B2：灌木專用的小葉叢（數百片小橢圓葉、深淺雜色、少量枯黃，輪廓不規則）
+ const cS=document.createElement('canvas');cS.width=cS.height=S;
+ const gs=cS.getContext('2d'),rs=rng(7331);
+ const leaf=(x,y,l,w,a,c)=>{gs.save();gs.translate(x,y);gs.rotate(a);gs.fillStyle=c;gs.beginPath();gs.moveTo(0,-l);gs.quadraticCurveTo(w,-l*.1,0,l);gs.quadraticCurveTo(-w,-l*.1,0,-l);gs.fill();gs.restore()};
+ gs.lineCap='round';
+ const tips=[];
+ for(let i=0;i<30;i++){ // 細枝由底部往外放射，葉子長在枝條上，邊緣自然參差
+  const a=-PI/2+(i/29-.5)*3.5+(rs()-.5)*.2,L=(.62+rs()*.38)*(232-abs(a+PI/2)*26),x1=256+cos(a)*L*.96,y1=clamp(330+sin(a)*L*1.2,24,486);
+  gs.strokeStyle='#4a3f2c';gs.lineWidth=2.5+rs()*2;gs.beginPath();gs.moveTo(256,420);gs.quadraticCurveTo(256+cos(a)*L*.4,360+sin(a)*L*.4,x1,y1);gs.stroke();
+  tips.push([x1,y1]);
+ }
+ for(let i=0;i<620;i++){
+  const t=i/620,[tx,ty]=tips[floor(rs()*tips.length)],q=Math.pow(rs(),.7),x=lerp(256,tx,q)+(rs()-.5)*64,y=lerp(390,ty,q)+(rs()-.5)*64;
+  if(x<20||x>492||y<20||y>494)continue;
+  const sun=clamp(t*.7+(1-y/512)*.38+(rs()-.5)*.34,0,1),dry=rs();
+  const c=dry<.035?[132,108,52]:dry<.10?[lerp(84,150,sun),lerp(108,168,sun),44]:[lerp(36,122,sun),lerp(76,178,sun),lerp(34,62,sun)];
+  leaf(x,y,lerp(13,21,rs()),lerp(7,12,rs()),rs()*PI*2,`rgb(${c.map(v=>v|0).join(',')})`);
+ }
+ gs.fillStyle='#32562a';gs.fillRect(0,0,9,9);
+ const idS=gs.getImageData(0,0,S,S);bleedAlpha(idS,S,5);gs.putImageData(idS,0,0);
+
+ // 貼圖 B3：擋土牆垂掛的藤蔓（上緣濃密，往下變成長短不一的藤條）
+ const V=256,cV=document.createElement('canvas');cV.width=cV.height=V;
+ const gv=cV.getContext('2d'),rv_=rng(8117);
+ const vl=(x,y,z,a,c)=>{gv.save();gv.translate(x,y);gv.rotate(a);gv.fillStyle=c;gv.beginPath();gv.moveTo(0,-z);gv.quadraticCurveTo(z*.95,-z*.2,0,z);gv.quadraticCurveTo(-z*.95,-z*.2,0,-z);gv.fill();gv.restore()};
+ for(let i=0;i<22;i++){
+  const x0=16+i/21*224+(rv_()-.5)*10,L=lerp(95,246,Math.pow(rv_(),.8))*(1-Math.pow(abs(i/21-.5)*2,3)*.4),dr=(rv_()-.5)*26;
+  gv.strokeStyle='#3c4026';gv.lineWidth=2.2;gv.beginPath();gv.moveTo(x0,0);gv.quadraticCurveTo(x0-dr*.4,L*.5,x0+dr,L);gv.stroke();
+  for(let y=2;y<L;y+=6.2){
+   const f=y/L,sun=clamp(.25+rv_()*.6-f*.12,0,1),dry=rv_()<.05;
+   vl(clamp(x0+dr*f*f+(rv_()-.5)*17,7,249),y+5,lerp(9.5,5.5,f)*(.8+rv_()*.5),rv_()*PI*2,dry?'#8b7740':`rgb(${lerp(26,98,sun)|0},${lerp(60,146,sun)|0},${lerp(28,54,sun)|0})`);
+  }
+ }
+ const idV=gv.getImageData(0,0,V,V);bleedAlpha(idV,V,4);gv.putImageData(idV,0,0);
 
  // 貼圖 C：128x256 樹幹與自然起伏環紋貼圖
  const cC=document.createElement('canvas');cC.width=128;cC.height=256;
@@ -1629,7 +1685,7 @@ function createFoliageTextures(){
   gd.restore();
  }
  const idD=gd.getImageData(0,0,S,S);bleedAlpha(idD,S,5);gd.putImageData(idD,0,0);
- return{palmAtlas:makeCanvasTex(cA,true),leafTex:makeCanvasTex(cB,true),barkTex,cropTex:makeCanvasTex(cD,true)};
+ return{palmAtlas:makeCanvasTex(cA,true),leafTex:makeCanvasTex(cB,true),shrubTex:makeCanvasTex(cS,true),vineTex:makeCanvasTex(cV,true),barkTex,cropTex:makeCanvasTex(cD,true)};
 }
 
 function makePlantMat(opts){
@@ -1649,7 +1705,9 @@ function makePlantMat(opts){
    uSwayFrac:{value:sway},
    uFlutter:{value:flut},
    uTransAmt:{value:TUNE.plantTransAmt},
-   uPlumeTrans:{value:plume}
+   uPlumeTrans:{value:plume},
+   uBot:{value:new T.Vector3(...(opts.bot||[0,0,1]))},
+   uADist:{value:opts.aDist||0}
   });
   // 風吹擺動嚴格以 uSwayFrac * (uNormH * sy) + uFlutter 為水平最大上限
   sh.vertexShader='uniform float uT,uNormH,uSwayFrac,uFlutter;varying vec3 vWp;varying float vLeafH;\n'+sh.vertexShader
@@ -1670,19 +1728,22 @@ function makePlantMat(opts){
      transformed.z+=dot(vec3(instanceMatrix[2][0],instanceMatrix[2][1],instanceMatrix[2][2]),_wd)/max(_sz*_sz,1e-4);
     #endif`)
    .replace('#include <project_vertex>','#include <project_vertex>\n#ifdef USE_INSTANCING\nvWp=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;\n#else\nvWp=(modelMatrix*vec4(transformed,1.)).xyz;\n#endif');
-  sh.fragmentShader=FOG+`varying float vLeafH;uniform float uTransAmt,uPlumeTrans;\n`+sh.fragmentShader;
+  sh.fragmentShader=FOG+`varying float vLeafH;uniform float uTransAmt,uPlumeTrans,uADist;uniform vec3 uBot;\n`+sh.fragmentShader;
+  // 遠處 mipmap 會把葉片邊緣平均成半透明而被裁掉，依距離補回不透明度
+  if(isLeaf)sh.fragmentShader=sh.fragmentShader.replace('#include <alphatest_fragment>','diffuseColor.a*=1.+uADist*smoothstep(16.,95.,length(vWp-cameraPosition));\n#include <alphatest_fragment>');
   if(noFlip){
    // DoubleSide 作物不翻轉背面法線，避免同一叢有一半葉片朝下未受光而近乎黑色
    sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>','float faceDirection=1.;vec3 normal=normalize(vNormal);vec3 nonPerturbedNormal=normal;');
   }
   sh.fragmentShader=sh.fragmentShader
    .replace('#include <opaque_fragment>',`vec3 dd=vWp-cameraPosition;float ll=length(dd);dd/=ll;
-    ${isLeaf?`float leaf=max(smoothstep(0.,.06,diffuseColor.g-max(diffuseColor.r*.92,diffuseColor.b)),uPlumeTrans*smoothstep(.3,.88,vLeafH));
+    ${isLeaf?`outgoingLight*=mix(1.-uBot.x,1.,smoothstep(uBot.y,uBot.z,vLeafH)); // 樹冠下半部光線衰減（逆光透光另外加，不受影響）
+    float leaf=max(smoothstep(0.,.06,diffuseColor.g-max(diffuseColor.r*.92,diffuseColor.b)),uPlumeTrans*smoothstep(.3,.88,vLeafH));
     outgoingLight+=diffuseColor.rgb*uSunC*leaf*pow(max(dot(dd,uSun),0.),2.)*uTransAmt;`:''}
     outgoingLight=haze(outgoingLight,dd,ll);
     #include <opaque_fragment>`);
  };
- m.customProgramCacheKey=()=>'plant_'+(isLeaf?'L':'B')+(noFlip?'_NF':'');
+ m.customProgramCacheKey=()=>'plant2_'+(isLeaf?'L':'B')+(noFlip?'_NF':'');
  return m;
 }
 
@@ -1759,6 +1820,12 @@ function makeLeafGeo(P,N,UV){
  return g;
 }
 
+// 樹冠暗色內芯：低面數團塊，取貼圖左上角的純深色。併在葉叢幾何裡，不增加繪圖呼叫
+function pushCore(P,N,UV,c,rad){
+ const q=new T.IcosahedronGeometry(1,0),p=(q.index?q.toNonIndexed():q).attributes.position.array;
+ for(let i=0;i<p.length;i+=3){P.push(c[0]+p[i]*rad[0],c[1]+p[i+1]*rad[1],c[2]+p[i+2]*rad[2]);N.push(p[i],p[i+1],p[i+2]);UV.push(4.5/512,1-4.5/512)}
+ q.dispose();
+}
 function buildSpeciesGeos(){
  const specs={};
  // 1. 椰子樹（彎曲環紋樹幹＋11 片拱垂羽狀複葉＋3 顆椰子）
@@ -1823,7 +1890,7 @@ function buildSpeciesGeos(){
    }
   }
   const leafGeo=makeLeafGeo(P,N,UV);
-  specs.pandanus={trunkGeo,leafGeo,normH:H,swayFrac:TUNE.plantWindPandanus,flutter:TUNE.plantFlutterLeaf,plumeTrans:0,cap:260,...measureGeo([trunkGeo,leafGeo])};
+  specs.pandanus={bot:[TUNE.canopyBottomDark*.7,.4,.9],trunkGeo,leafGeo,normH:H,swayFrac:TUNE.plantWindPandanus,flutter:TUNE.plantFlutterLeaf,plumeTrans:0,cap:320,...measureGeo([trunkGeo,leafGeo])};
  }
  // 4. 芒草（6 片彎曲葉簇＋蓬鬆花穗面片，右下象限 u: 0.5..1, v: 0..0.5）
  {
@@ -1834,7 +1901,7 @@ function buildSpeciesGeos(){
    pushDomeCard(P,N,UV,ox,.92,oz,a,.12,.76,.96,.22,.51,.99,.01,.49,[0,.1,0]);
   }
   const leafGeo=makeLeafGeo(P,N,UV);
-  specs.grass={trunkGeo:null,leafGeo,normH:H,swayFrac:TUNE.plantWindGrass,flutter:TUNE.plantFlutterGrass,plumeTrans:TUNE.plantPlumeTrans,cap:640,...measureGeo([leafGeo])};
+  specs.grass={bot:[TUNE.canopyBottomDark*.8,0,.5],trunkGeo:null,leafGeo,normH:H,swayFrac:TUNE.plantWindGrass,flutter:TUNE.plantFlutterGrass,plumeTrans:TUNE.plantPlumeTrans,cap:1000,...measureGeo([leafGeo])};
  }
  // 5. 血桐（分枝樹幹＋傘狀闊葉樹冠，球面法線呈現茂密立體樹林）
  {
@@ -1859,8 +1926,9 @@ function buildSpeciesGeos(){
    [.15,4.55,.25,2.6,.04,1.55,1.22,.3]
   ];
   for(const[cx,cy,cz,yw,pt,w,h,bd]of cards)pushDomeCard(P,N,UV,cx,cy,cz,yw,pt,w,h,bd,.02,.98,.02,.98,ctr);
+  pushCore(P,N,UV,[0,4.0,0],[1.5,.85,1.4]);
   const leafGeo=makeLeafGeo(P,N,UV);
-  specs.macaranga={trunkGeo,leafGeo,normH:H,swayFrac:TUNE.plantWindMacaranga,flutter:TUNE.plantFlutterLeaf,plumeTrans:0,cap:960,...measureGeo([trunkGeo,leafGeo])};
+  specs.macaranga={bot:[TUNE.canopyBottomDark,.44,.86],trunkGeo,leafGeo,normH:H,swayFrac:TUNE.plantWindMacaranga,flutter:TUNE.plantFlutterLeaf,plumeTrans:0,cap:960,...measureGeo([trunkGeo,leafGeo])};
  }
  // 6. 山坡與路邊闊葉灌木叢（取代舊多面體石塊灌木）
  {
@@ -1875,8 +1943,30 @@ function buildSpeciesGeos(){
    [0,.86,.58,.0,.1,.95,.76,.22]
   ];
   for(const[cx,cy,cz,yw,pt,w,h,bd]of cards)pushDomeCard(P,N,UV,cx,cy,cz,yw,pt,w,h,bd,.02,.98,.02,.98,ctr);
+  pushCore(P,N,UV,[0,.72,0],[.74,.42,.7]);
   const leafGeo=makeLeafGeo(P,N,UV);
-  specs.shrub={trunkGeo:null,leafGeo,normH:H,swayFrac:TUNE.plantWindShrub,flutter:TUNE.plantFlutterLeaf,plumeTrans:0,cap:640,...measureGeo([leafGeo])};
+  specs.shrub={texKey:'shrubTex',bot:[TUNE.canopyBottomDark,.02,.62],trunkGeo:null,leafGeo,normH:H,swayFrac:TUNE.plantWindShrub,flutter:TUNE.plantFlutterLeaf,plumeTrans:0,cap:1000,...measureGeo([leafGeo])};
+ }
+ // 6b. 擋土牆藤蔓：原點在牆頂，+Z 朝馬路；往上翻過牆頂一小段，再貼著牆面垂下
+ {
+  const P=[],N=[],UV=[],rows=[[-.6,.16,1],[.1,.1,.8],[.42,-.7,.4],[.67,-1.5,.0]];
+  for(let i=0;i<3;i++){const[z0,y0,v0]=rows[i],[z1,y1,v1]=rows[i+1];
+   for(let k=0;k<2;k++){const x0=-.9+k*.9,x1=x0+.9,b=q=>abs(q)<.1&&i>0?.07:0,u0=k*.5,u1=u0+.5;
+    pushCard(P,N,UV,[[x0,y1,z1+b(x0)],[x1,y1,z1+b(x1)],[x1,y0,z0+b(x1)],[x0,y0,z0+b(x0)]],[[u0,v1],[u1,v1],[u1,v0],[u0,v0]],v=>[v[0]*.25,.5,.84])}}
+  const leafGeo=makeLeafGeo(P,N,UV);
+  specs.vine={trunkGeo:null,leafGeo,normH:2,swayFrac:0,flutter:0,plumeTrans:0,castShadow:false,texKey:'vineTex',cap:620,...measureGeo([leafGeo])};
+ }
+ // 6c. 樹冠框景用的斜樹：樹幹從路邊彎向路面上方（+X 朝馬路），樹冠整個在淨空高度之上
+ {
+  const H=8.6,tg=new Geo(),cv=t=>{const u=max(0,(t*12.4-4)/8.4);return[4.1*Math.pow(u,2.3),.35*sin(u*3)]};
+  for(let i=0;i<9;i++){const a=i/9,b=(i+1)/9,[xa,za]=cv(a),[xb,zb]=cv(b),ya=-4+a*11.4,yb=-4+b*11.4,ra=lerp(.3,.12,a),rb=lerp(.3,.12,b);
+   for(let j=0;j<6;j++){const p=j/6*2*PI,q=(j+1)/6*2*PI,v=(x,y,z,r,t)=>[x+cos(t)*r,y,z+sin(t)*r];tg.quad(v(xa,ya,za,ra,p),v(xa,ya,za,ra,q),v(xb,yb,zb,rb,q),v(xb,yb,zb,rb,p),col(i%2?'#6f5c47':'#5f4f3d'))}}
+  for(const[x,y,z]of[[1.9,7.5,1.9],[5.9,7.7,1.3],[5.6,7.5,-1.6],[2.2,7.8,-1.8]])tg.cyl(idf,2.7,6.1,.2,.1,.05,y-6.1,4,col('#5f4f3d'),x-2.7,z-.2);
+  const trunkGeo=addGeoUV(tg.make(),1,.45),P=[],N=[],UV=[],ctr=[3.9,6.6,0];
+  for(const[cx,cy,cz,yw,pt,w,h,bd]of[[3.9,8.5,0,.3,-1.3,2.1,2.0,.4],[6.2,7.6,.6,1.3,-1.02,1.9,1.7,.4],[5.6,7.5,-1.9,.5,-1.05,1.9,1.7,.4],[5.2,7.5,2.1,2.5,-1.02,1.9,1.6,.4],[2.2,7.7,2.2,3.6,-1.0,1.9,1.6,.4],[1.8,7.6,-2.0,5.2,-1.0,1.9,1.6,.4],[3.6,7.0,-.6,4.2,-1.25,2.0,1.8,.3],[4.6,7.1,.9,.9,-1.25,2.0,1.8,.3]])pushDomeCard(P,N,UV,cx,cy,cz,yw,pt,w,h,bd,.02,.98,.02,.98,ctr);
+  pushCore(P,N,UV,[3.9,7.5,0],[1.9,.55,1.7]);
+  const leafGeo=makeLeafGeo(P,N,UV);
+  specs.arch={trunkGeo,leafGeo,texKey:'leafTex',bot:[TUNE.canopyBottomDark*.8,.72,1],normH:H,swayFrac:.008,flutter:.03,plumeTrans:0,cap:36,...measureGeo([trunkGeo,leafGeo])};
  }
  // 7. 水稻叢列（單一 instance 為沿路排列的 3 叢稻，高約 0.72m，各角度飽滿且僅佔 18 個三角形）
  {
@@ -1939,7 +2029,7 @@ const plantSys={
   const specs=buildSpeciesGeos();
   for(const[name,sp]of Object.entries(specs)){
    const map=sp.texKey?this.tex[sp.texKey]:(name==='macaranga'||name==='shrub'?this.tex.leafTex:this.tex.palmAtlas);
-   const leafMat=makePlantMat({map,alphaTest:.42,side:T.DoubleSide,normH:sp.normH,swayFrac:sp.swayFrac,flutter:sp.flutter,plumeTrans:sp.plumeTrans,noFlipNorm:sp.noFlipNorm});
+   const leafMat=makePlantMat({map,alphaTest:.42,side:T.DoubleSide,normH:sp.normH,swayFrac:sp.swayFrac,flutter:sp.flutter,plumeTrans:sp.plumeTrans,noFlipNorm:sp.noFlipNorm,bot:sp.bot,aDist:sp.texKey==='cropTex'?0:TUNE.leafAlphaDist});
    let trunkMat=null,trunkMesh=null;
    if(sp.trunkGeo){
     trunkMat=makePlantMat({map:this.tex.barkTex,vertexColors:true,normH:sp.normH,swayFrac:sp.swayFrac,flutter:0});
@@ -2330,7 +2420,7 @@ function buildChunk(ci){
   tKnd.push(kda,kdb,kdc);tMet.push(...ma,...mb,...mc);tCrp.push(cp,cp,cp);
  };
  const tQuadV=(a,b,c,d,k,k2,kda,kdb,kdc,kdd,ma,mb,mc,md,cp=0)=>{tTriV(a,b,c,k,kda,kdb,kdc,ma,mb,mc,cp);tTriV(a,c,d,k2||k,kda,kdc,kdd,ma,mc,md,cp)};
- const tQuad=(a,b,c,d,k,k2,kd,ma,mb,mc,md)=>{tQuadV(a,b,c,d,k,k2,kd,kd,kd,kd,ma,mb,mc,md,0)};
+ const tQuad=(a,b,c,d,k,k2,kd,ma,mb,mc,md,cp=0)=>{tQuadV(a,b,c,d,k,k2,kd,kd,kd,kd,ma,mb,mc,md,cp)};
  const sfP=[],sfU=[],sfPh=[],sfKd=[];
  const sfQuad=(a,b,c,d,ua,ub,uc,ud,ph,kd)=>{
   sfP.push(...a,...b,...c,...a,...c,...d);
@@ -2345,7 +2435,7 @@ function buildChunk(ci){
   const A=col_(sa,pa,na),B=col_(sb,pb,nb),odd=floor(sa/6)%2;
   for(let j=0;j<7;j++){
    const k=j===0?(odd?K.yel:K.white):j===6?K.dirt:mul(K.conc,1.12+.06*h2(floor(sa),j));
-   tQuad(A[j],A[j+1],B[j+1],B[j],k,k,j===6?2:1,[sa,j/7],[sa,(j+1)/7],[sb,(j+1)/7],[sb,j/7]);
+   tQuad(A[j],A[j+1],B[j+1],B[j],j===6?K.g1:k,j===6?K.g2:k,j===6?4:1,[sa,j/7],[sa,(j+1)/7],[sb,(j+1)/7],[sb,j/7],j===6?-.9:0);
   }
   // 頭尾封板：滑壁起點較低，和旁邊山壁斷面之間補一片，才不會露出後面的海
   for(const[ss,P,row,col]of[[sa,pa,ra,A],[sb,pb,rb,B]]){
@@ -2380,6 +2470,7 @@ function buildChunk(ci){
   if(pr){const w=wallH(s),rCell=rampA(s)>0||rampA(psPrev)>0,dCell=ditchAt(s)&&ditchAt(psPrev),frCell=fieldR(s)>0||fieldR(psPrev)>0,flCell=fieldL(s)>0||fieldL(psPrev)>0;
    const secR=frCell?(fieldSec(s)?.right?fieldSec(s):fieldSec(psPrev)):null,cpR=secR?fieldCropCode(secR,false):0;
    const secL=flCell?(fieldSec(s)?.left?fieldSec(s):fieldSec(psPrev)):null,cpL=secL?fieldCropCode(secL,true):0;
+   let foF=1;for(let u=0;u<=36;u+=6)if(fieldR(s+u)>0||fieldR(s-u)>0){foF=sm(0,36,u);break} // 靠近田地時林下暗色漸淡，交界不留硬邊
    for(let j=0;j<RO.length-1;j++){let k,k2,kd=4;const e=h2(i+ci*40,j),nn=noise((s+j*31)/26,j*1.7+RO[j]/20);
     if(j===0){k=k2=mul(K.conc2,.88+e*.12);kd=0}
     else if(j===1){if(w>1&&fieldR(s)<.15&&fieldR(psPrev)<.15){k=k2=mul(K.conc,.84+.18*noise(s/5,2));kd=1}else{k=k2=K.dirt;kd=2}}
@@ -2394,7 +2485,8 @@ function buildChunk(ci){
       continue;
      }
     }
-    tQuad(pr[j],pr[j+1],a[j+1],a[j],k,k2,kd,[psPrev,0],[psPrev,1],[s,1],[s,0])}
+    // aCrop 為負值＝樹林底下（越負越暗）；房屋與地標的平地不壓暗
+    tQuad(pr[j],pr[j+1],a[j+1],a[j],k,k2,kd,[psPrev,0],[psPrev,1],[s,1],[s,0],kd>=2?-foF*(j===1?.95:1)*(1-max(lmPad(s,1),padAt(s))*(RO[j]<21?1:.3)):0)}
    for(let j=0;j<LO.length-1;j++){const jn=max(0,j-3),e=h2(i+ci*40,jn+50),nn=noise((s+jn*17)/20,jn*1.3+40),dL=LO[j];
     let k,kd;if(tunnelBerm(s)>.2&&dL<25){k=mix(K.g2,K.g1,e*.7+nn*.3);kd=4}else if(dL<5.7){k=mul(K.conc2,.9);kd=0}else if(dL<9.5){k=mix(K.g1,K.g3,e);kd=4}else if(dL<18){if(nn>.48){k=mix(K.rock,K.rock2,e);kd=3}else{k=mix(K.g2,K.g1,e);kd=4}}else{k=mix(K.rock2,K.rock,e*.7);kd=3}
     // 左側地形向外法線：pl[j] → b[j] → b[j+1] → pl[j+1]
@@ -2627,15 +2719,15 @@ function buildChunk(ci){
   }
   return false;
  };
- const LEAF_TINTS=[0xffffff,0xf3f9e4,0xe4f1cd,0xd4e8b8,0xf8efd9,0xc7dfa8,0xeef6de];
- const PALM_TINTS=[0xffffff,0xf1f7e0,0xe5f0cb,0xf6eed6];
- const GRASS_TINTS=[0xffffff,0xf5f2dc,0xe9f0cf,0xfbf3e0];
+ const LEAF_TINTS=[0xc3d4ab,0xa9c092,0xb6c89a,0x96b184,0xa3b98a,0xd0d6a2,0x8aa67c,0xe6efcf,0xcdd9b4,0xd9c795]; // 深綠佔多數，黃綠與偏暖少數
+ const PALM_TINTS=[0xe8efd6,0xcfdcb6,0xdde6c4,0xe6dcb8,0xbccda4];
+ const GRASS_TINTS=[0xf3eedb,0xdfe3c2,0xcfd9b0,0xf0e4c4,0xc2cda2];
  const pickTint=arr=>arr[floor(r()*arr.length)];
  // 右側山坡：茂密血桐樹林（近到遠自然放大形成連續樹冠）
  for(let i=0;i<56;i++){
-  const s=s0+r()*CL,d0=10+Math.pow(r(),1.35)*98;
+  const s=s0+r()*CL,d0=10+Math.pow(r(),TUNE.plantFarPow)*98;
   if(inShed(s)&&d0<17)continue;
-  const sc=lerp(.92,2.4,clamp(d0/86,0,1))*(.84+.38*r());
+  const sc=lerp(.92,2.6,clamp(d0/80,0,1))*(.84+.38*r());
   putInst(s,d0,1,'macaranga',sc,pickTint(LEAF_TINTS),.55);
  }
  // 右側坡腳與下層林下灌木叢
@@ -2670,6 +2762,36 @@ function buildChunk(ci){
  for(let i=0;i<22;i++){
   const s=s0+r()*CL;if(inShed(s))continue;
   putInst(s,6.0+r()*2.6,-1,'grass',.72+r()*.28,pickTint(GRASS_TINTS),.15);
+ }
+ // 山側路邊：沿路連續的灌木與芒草，高低錯落；分格取點再打散，不會等距排隊
+ const inCan=s=>abs(s-CANOPY.s)<CANOPY.half;
+ for(let i=0;i<TUNE.plantNearShrub;i++){
+  const s=s0+(i+r())*CL/TUNE.plantNearShrub;if(inShed(s))continue;
+  const k=r();putInst(s,6.3+k*k*5.5,1,'shrub',lerp(.42,1,r())*(inCan(s)?1.15:1),pickTint(LEAF_TINTS),.28);
+ }
+ for(let i=0;i<TUNE.plantNearGrass;i++){
+  const s=s0+(i+r())*CL/TUNE.plantNearGrass;if(inShed(s))continue;
+  const k=r();putInst(s,6.1+k*3.2,1,'grass',.38+k*.34+r()*.22,pickTint(GRASS_TINTS),.14);
+ }
+ for(let i=0;i<TUNE.plantSeaLow;i++){
+  const s=s0+(i+r())*CL/TUNE.plantSeaLow;if(inShed(s))continue;
+  putInst(s,6.2+r()*3.6,-1,'grass',.34+r()*.26,pickTint(GRASS_TINTS),.12);
+ }
+ // 擋土牆藤蔓：貼著牆面，自己檢查（不能走 putInst，會被推離牆面）
+ for(let s=s0+r()*.6;s<s0+CL;s+=TUNE.vineGap*(.7+r()*.6)){
+  const w=wallH(s),q=r(),sc0=r();
+  if(w<1.35||noise(s/13,71)*.75+q*.25>TUNE.vineCover||inShed(s-1)||inShed(s+1)||rampA(s-1.5)>0||rampA(s+1.5)>0||fieldR(s)>.1||wallH(s-1)<1.2||wallH(s+1)<1.2||padAt(s)>.02||lmPad(s,1)>.02)continue;
+  if(speedSignList().some(u=>abs(s-u)<2.5))continue;
+  if(at(s,P_CHK).k<-1/70){const m=(s-s0)%9;if(signKind(s)==='row'||signKind(s-4)==='row'||signKind(s+4)==='row'||m<2.4||m>6.6)continue} // 不穿過彎道標誌
+  if(abs(s-Math.round(s/30)*30)<1.15)continue; // 不蓋住電線桿的黃黑警示
+  const sc=min(1.2,w*lerp(.3,.62,sc0)),p=at(s,P_CHK),c=side(p,6.24,1);
+  plantSys.add(ci,'vine',c[0],p.y+w+.02,c[1],Math.atan2(-cos(p.h),-sin(p.h)),sc,pickTint(LEAF_TINTS));
+ }
+ // 樹冠框景：山側密、海側疏，樹冠高度固定在淨空之上，樹幹往下伸進地面
+ for(const[sg,gap,d,o]of[[1,6.5,8.2,2],[-1,13,8.4,6]])for(let s=CANOPY.s-CANOPY.half+o;s<=CANOPY.s+CANOPY.half;s+=gap){
+  if(s<s0||s>=s0+CL)continue;
+  const u=h2(s,sg+83),p=at(s,P_CHK),c=side(p,d+u*.9,sg);
+  plantSys.add(ci,'arch',c[0],p.y-.1+h2(s,sg+84)*.9,c[1],(sg>0?PI-p.h:-p.h)+(u-.5)*.5,.96+h2(s,sg+85)*.12,pickTint(LEAF_TINTS));
  }
  // 左側海岸灌木叢
  for(let i=0;i<6;i++){
